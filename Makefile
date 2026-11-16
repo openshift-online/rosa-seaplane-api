@@ -12,7 +12,10 @@
 	image-api image-operator image-push-api image-push-operator
 
 helm-lint: ## Lint the platform-api Helm chart
-	helm lint seaplane-api/charts
+	helm lint seaplane-api/charts \
+	  --set authz.tables.policies=lint-policies \
+	  --set authz.tables.global=lint-global \
+	  --set authz.tables.regional=lint-regional
 
 # ── Configuration ────────────────────────────────────────────────────────
 
