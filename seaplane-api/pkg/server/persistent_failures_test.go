@@ -33,7 +33,9 @@ func TestPersistentResolutionFailsClosed(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, `{"__type":"InternalServerError","message":"stored-policy-secret"}`)
+		if _, err := io.WriteString(w, `{"__type":"InternalServerError","message":"stored-policy-secret"}`); err != nil {
+			t.Errorf("write injected DynamoDB error: %v", err)
+		}
 	}))
 	defer endpoint.Close()
 	client := dynamodb.NewFromConfig(aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("local", "local", ""), RetryMaxAttempts: 1}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(endpoint.URL) })

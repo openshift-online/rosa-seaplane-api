@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -24,40 +23,55 @@ type dynamoRequest struct {
 	TableName                 string
 	Item, Key                 map[string]any
 	ConditionExpression       string
+	KeyConditionExpression    string
 	ExpressionAttributeValues map[string]any
 	TransactItems             []struct{ Put, Delete, ConditionCheck *dynamoRequest }
 	RequestItems              map[string]struct{ Keys []map[string]any }
 }
 
-// dynamoKey identifies the table and primary key in a DynamoDB request.
-func dynamoKey(in *dynamoRequest) string {
+type primaryKey struct{ table, partition, sort string }
+
+// dynamoString reads a string attribute without accepting other DynamoDB types.
+func dynamoString(attribute any) string {
+	value, _ := attribute.(map[string]any)
+	text, _ := value["S"].(string)
+	return text
+}
+
+// dynamoKey identifies a record without relying on JSON formatting or delimiters.
+func dynamoKey(in *dynamoRequest) primaryKey {
 	key := in.Key
 	if in.Item != nil {
 		key = in.Item
 	}
-	pk, _ := json.Marshal(key["pk"])
-	sk, _ := json.Marshal(key["sk"])
-	return in.TableName + string(pk) + string(sk)
+	return primaryKey{in.TableName, dynamoString(key["pk"]), dynamoString(key["sk"])}
 }
 
-// hasDynamoConflict checks the conditional expressions exercised by management mutations.
-func hasDynamoConflict(in *dynamoRequest, old map[string]any) bool {
-	if in.ConditionExpression == "attribute_not_exists(pk)" {
-		return old != nil
+func (key primaryKey) isValid() bool {
+	return key.table != "" && key.partition != "" && key.sort != ""
+}
+
+// dynamoConflict checks only the exact expressions sent by the store.
+func dynamoConflict(in *dynamoRequest, old map[string]any) (hasConflict, isSupported bool) {
+	switch in.ConditionExpression {
+	case "":
+		return false, true
+	case "attribute_not_exists(pk)":
+		return old != nil, true
+	case "revision = :expected", "revision = :policy":
+		token := strings.TrimPrefix(in.ConditionExpression, "revision = ")
+		expected := dynamoString(in.ExpressionAttributeValues[token])
+		return expected != dynamoString(old["revision"]), expected != ""
+	default:
+		return false, false
 	}
-	for _, token := range []string{":expected", ":policy"} {
-		if expected := in.ExpressionAttributeValues[token]; expected != nil {
-			return old == nil || !reflect.DeepEqual(old["revision"], expected)
-		}
-	}
-	return false
 }
 
 // Dynamo runs a DynamoDB JSON transport fixture with conditional writes and partition queries.
 func Dynamo(t *testing.T) *dynamodb.Client {
 	t.Helper()
 	var mu sync.Mutex
-	items := map[string]map[string]any{}
+	items := map[primaryKey]map[string]any{}
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -75,12 +89,33 @@ func Dynamo(t *testing.T) *dynamodb.Client {
 		}
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 		operation := strings.TrimPrefix(r.Header.Get("X-Amz-Target"), "DynamoDB_20120810.")
+		respond := func(status int, body any) {
+			w.WriteHeader(status)
+			if err := json.NewEncoder(w).Encode(body); err != nil {
+				t.Errorf("write DynamoDB %s response: %v", operation, err)
+			}
+		}
+		invalid := func() {
+			respond(http.StatusBadRequest, json.RawMessage(`{"__type":"ValidationException"}`))
+		}
+		checkWrite := func(in *dynamoRequest, conflict json.RawMessage) bool {
+			key := dynamoKey(in)
+			blocked, supported := dynamoConflict(in, items[key])
+			if !key.isValid() || !supported {
+				invalid()
+				return false
+			}
+			if blocked {
+				respond(http.StatusBadRequest, conflict)
+				return false
+			}
+			return true
+		}
+
 		id := dynamoKey(&in)
 		switch operation {
 		case "PutItem", "DeleteItem":
-			if hasDynamoConflict(&in, items[id]) {
-				w.WriteHeader(400)
-				_, _ = io.WriteString(w, `{"__type":"com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException"}`)
+			if !checkWrite(&in, json.RawMessage(`{"__type":"ConditionalCheckFailedException"}`)) {
 				return
 			}
 			if operation == "PutItem" {
@@ -88,13 +123,13 @@ func Dynamo(t *testing.T) *dynamodb.Client {
 			} else {
 				delete(items, id)
 			}
-			_, _ = io.WriteString(w, `{}`)
+			respond(http.StatusOK, struct{}{})
 		case "TransactWriteItems":
+			// Check every condition before mutating any transaction item.
+			conflict := json.RawMessage(`{"__type":"TransactionCanceledException","CancellationReasons":[{"Code":"ConditionalCheckFailed"}]}`)
 			for _, write := range in.TransactItems {
 				for _, part := range []*dynamoRequest{write.Put, write.Delete, write.ConditionCheck} {
-					if part != nil && hasDynamoConflict(part, items[dynamoKey(part)]) {
-						w.WriteHeader(400)
-						_, _ = io.WriteString(w, `{"__type":"com.amazonaws.dynamodb.v20120810#TransactionCanceledException","CancellationReasons":[{"Code":"ConditionalCheckFailed"}]}`)
+					if part != nil && !checkWrite(part, conflict) {
 						return
 					}
 				}
@@ -107,28 +142,42 @@ func Dynamo(t *testing.T) *dynamodb.Client {
 					delete(items, dynamoKey(write.Delete))
 				}
 			}
-			_, _ = io.WriteString(w, `{}`)
+			respond(http.StatusOK, struct{}{})
 		case "GetItem":
-			_ = json.NewEncoder(w).Encode(map[string]any{"Item": items[id]})
+			if !id.isValid() {
+				invalid()
+				return
+			}
+			respond(http.StatusOK, map[string]any{"Item": items[id]})
 		case "BatchGetItem":
 			responses := map[string][]map[string]any{}
 			for table, request := range in.RequestItems {
 				responses[table] = []map[string]any{}
 				for _, key := range request.Keys {
-					if item := items[dynamoKey(&dynamoRequest{TableName: table, Key: key})]; item != nil {
+					id := dynamoKey(&dynamoRequest{TableName: table, Key: key})
+					if !id.isValid() {
+						invalid()
+						return
+					}
+					if item := items[id]; item != nil {
 						responses[table] = append(responses[table], item)
 					}
 				}
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"Responses": responses})
+			respond(http.StatusOK, map[string]any{"Responses": responses})
 		case "Query":
+			pk := dynamoString(in.ExpressionAttributeValues[":pk"])
+			if in.TableName == "" || in.KeyConditionExpression != "pk = :pk" || pk == "" {
+				invalid()
+				return
+			}
 			found := []map[string]any{}
 			for id, item := range items {
-				if strings.HasPrefix(id, in.TableName+"{") && reflect.DeepEqual(item["pk"], in.ExpressionAttributeValues[":pk"]) {
+				if id.table == in.TableName && id.partition == pk {
 					found = append(found, item)
 				}
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"Items": found})
+			respond(http.StatusOK, map[string]any{"Items": found})
 		default:
 			t.Errorf("unexpected DynamoDB operation %s", operation)
 			w.WriteHeader(500)
@@ -150,7 +199,8 @@ func Admin(account string) authz.ManagementCaller {
 }
 
 // Seed writes one grant exactly as pre-prod CI does in rosa-seaplane ci/e2e-tests.sh, bypassing the API:
-// a custom policy plus a global attachment for an IAM role, sharing one fixed ID so reruns are no-ops.
+// a custom policy plus a global attachment for an IAM role, sharing one fixed ID.
+// The fixture requires empty keys and fails the test on a duplicate seed.
 // Literal JSON, not store code, so the contract test catches store format drift.
 func Seed(t *testing.T, client *dynamodb.Client, cfg authz.ServiceConfig, account, role, id, content string) {
 	t.Helper()

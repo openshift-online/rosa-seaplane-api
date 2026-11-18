@@ -24,7 +24,11 @@ func TestPrepareQueriesInParallel(t *testing.T) {
 	inFlight, peak := 0, 0
 	allIn := make(chan struct{})
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Errorf("read DynamoDB request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if !strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".Query") {
 			t.Errorf("unexpected operation %s", r.Header.Get("X-Amz-Target"))
 		}
@@ -43,7 +47,9 @@ func TestPrepareQueriesInParallel(t *testing.T) {
 		inFlight--
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
-		_, _ = io.WriteString(w, `{"Items":[],"Count":0}`)
+		if _, err := io.WriteString(w, `{"Items":[],"Count":0}`); err != nil {
+			t.Errorf("write DynamoDB response: %v", err)
+		}
 	}))
 	defer endpoint.Close()
 	client := dynamodb.NewFromConfig(aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("local", "local", ""), RetryMaxAttempts: 1}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(endpoint.URL) })

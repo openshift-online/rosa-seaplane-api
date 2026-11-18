@@ -45,8 +45,10 @@ revision. Fresh revisions protect deletion and recreation from stale writes.
 See [HTTP preconditions and deletion receipts](management.md#revisions-and-consistency).
 
 Deleting an attached custom policy is allowed, but subsequent resolution fails.
-Repair the reference or remove the attachment through authorized management;
-resolution never silently drops a dangling attachment. Policies are validated on
+An unaffected administrator can repair the reference or remove the attachment
+through authorized management. If no unaffected administrator remains, repair the
+rows directly in DynamoDB using the [seed record layout](#pre-production-seed).
+Resolution never silently drops a dangling attachment. Policies are validated on
 write and binding, not management reads, so policies invalidated by schema changes
 remain listable and deletable for repair.
 
@@ -63,10 +65,12 @@ ones. Every attribute is a string; each `Put` uses `attribute_not_exists(pk)`:
 | -------- | --------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------------------------- |
 | policies | `ACCOUNT#<acct>`                        | `POLICY#<id>`     | `R1`       | `{"ID":"<id>","OwnerAccountID":"<acct>","Content":"<cedar>","Revision":"R1","Kind":"custom"}` |
 | global   | `ACCOUNT#<acct>`                        | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
-| global   | `ACCOUNT#<acct>#ROLE#aws/<acct>/<role>` | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
+| global   | `ACCOUNT#<acct>#ROLE#aws/<acct>/<role-name>` | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
 
 `R1` and `R2` are random UUIDs. `A` is
-`{"Policy":{"ID":"<id>","Kind":"custom"},"PrincipalARN":"arn:aws:iam::<acct>:role/<role>","Scope":"global","ID":"<id>","OwnerAccountID":"<acct>","Region":"","Revision":"R2"}`.
+`{"Policy":{"ID":"<id>","Kind":"custom"},"PrincipalARN":"arn:aws:iam::<acct>:role/<role-path>","Scope":"global","ID":"<id>","OwnerAccountID":"<acct>","Region":"","Revision":"R2"}`.
+Use the full IAM path for `<role-path>` and only its last segment for
+`<role-name>` (for example, `team/admin` and `admin`).
 Invalid Cedar or a malformed row fails closed for the callers it applies to.
 
 ## Regional storage

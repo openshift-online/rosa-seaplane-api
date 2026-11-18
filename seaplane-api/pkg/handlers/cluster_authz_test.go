@@ -442,14 +442,33 @@ func TestClusterAuthz_LateEvaluationError(t *testing.T) {
 	first := testClusterCR("first", "first", testAccountID)
 	late := testClusterCR("late", "late", testAccountID)
 	late.Annotations = map[string]string{"example.com/fault": "fault-detail-secret"}
+	// Get the failing grant's stored attachment, not the healthy read grant.
+	management := authztest.Management(t, testAccountID, clusterAuthzRegion, clusterReadPermit, clusterFailingForbid)
+	bindings, err := management.ListAttachments(t.Context(), authztest.Admin(testAccountID), authz.GlobalScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const failingPolicy = "grant-1"
+	var failingAttachment string
+	for _, binding := range bindings {
+		if binding.Policy.ID == failingPolicy {
+			failingAttachment = binding.ID
+		}
+	}
+	if failingAttachment == "" {
+		t.Fatal("missing failing grant fixture")
+	}
 	for _, operation := range []authz.Action{authz.DescribeCluster} {
 		t.Run(string(operation), func(t *testing.T) {
-			h, registry, logs := clusterAuthzFixture(t, clusterOrderedStore([]*seaplanev1alpha1.Cluster{first, late}, nil), clusterAuthorizer(t, clusterReadPermit, clusterFailingForbid))
+			h, registry, logs := clusterAuthzFixture(t, clusterOrderedStore([]*seaplanev1alpha1.Cluster{first, late}, nil), management)
 			w := clusterAuthzRequest(h, operation, "?limit=1", "late")
 			assertClusterAuthzStatus(t, w, http.StatusInternalServerError, "AUTHZ-FAILED-001: Authorization failed")
 			assertClusterAuthzMetrics(t, registry, operation, authz.OutcomeError, authz.StageEvaluation)
-			if !bytes.Contains(logs.Bytes(), []byte("global//")) || !bytes.Contains(logs.Bytes(), []byte(`"PolicyRevision":`)) || !bytes.Contains(logs.Bytes(), []byte("cedar evaluation diagnostics")) || !bytes.Contains(logs.Bytes(), []byte(`"diagnostics":[{`)) {
-				t.Fatalf("evaluation failure lost detailed diagnostics/provenance: %s", logs.String())
+			// Match the failing policy and attachment, not just the presence of provenance.
+			for _, want := range []string{`"PolicyID":"` + failingPolicy + `"`, `"AttachmentID":"` + failingAttachment + `"`, `"PolicyRevision":`, "cedar evaluation diagnostics", `"diagnostics":[{`} {
+				if !bytes.Contains(logs.Bytes(), []byte(want)) {
+					t.Errorf("evaluation failure missing %s: %s", want, logs.String())
+				}
 			}
 			// A list reports its request operation but names the item check that failed.
 			if !bytes.Contains(logs.Bytes(), []byte(`"msg":"request authorization failed"`)) || !bytes.Contains(logs.Bytes(), []byte(`"operation":"`+string(operation)+`"`)) || !bytes.Contains(logs.Bytes(), []byte(`"action":"DescribeCluster"`)) {

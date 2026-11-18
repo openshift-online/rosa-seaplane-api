@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
@@ -28,16 +29,23 @@ func TestGlobalAttachmentHTTP(t *testing.T) {
 		var list struct {
 			Kind  string
 			Total int
-			Items []json.RawMessage
+			Items []struct{ ID string }
 		}
 		if listed.Code != 200 || json.Unmarshal(listed.Body.Bytes(), &list) != nil || list.Kind != "AttachmentList" {
 			t.Fatalf("list: %d %s", listed.Code, listed.Body)
 		}
-		want := 2 // the seeded admin grant and the new attachment
+		// Compare IDs so a duplicate cannot stand in for a missing attachment.
+		want := []string{attachment.ID, "seed-admin"}
 		if query == "?scope=regional" {
-			want = 0
+			want = nil
 		}
-		if list.Total != want || len(list.Items) != want {
+		var ids []string
+		for _, item := range list.Items {
+			ids = append(ids, item.ID)
+		}
+		slices.Sort(ids)
+		slices.Sort(want)
+		if list.Total != len(want) || !slices.Equal(ids, want) {
 			t.Fatalf("wrong scope list: %s", listed.Body)
 		}
 	}
