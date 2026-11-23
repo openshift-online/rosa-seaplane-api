@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
@@ -31,6 +32,16 @@ type Server struct {
 	metricsServer *http.Server
 	healthHandler *apphandlers.HealthHandler
 	redisCloser   io.Closer
+	accountAccess *accountaccess.Backend
+}
+
+// Option supplies optional server dependencies.
+type Option func(*Server)
+
+// WithAccountAccess supplies the installer-role configuration and table client.
+// Installer-role routes are added in the subsequent handler implementation.
+func WithAccountAccess(backend *accountaccess.Backend) Option {
+	return func(s *Server) { s.accountAccess = backend }
 }
 
 // platformImageContentSources returns the effective platform-owned inventory
@@ -53,7 +64,7 @@ func platformImageContentSources(cfg *config.Config) []hypershiftv1beta1.ImageCo
 }
 
 // New creates a server using mandatory stored authorization.
-func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger) (*Server, error) {
+func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger, options ...Option) (*Server, error) {
 	if authorization == nil {
 		return nil, fmt.Errorf("authorization service is required")
 	}
@@ -252,7 +263,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	metricsRouter := mux.NewRouter()
 	metricsRouter.Handle("/metrics", promhttp.Handler()).Methods(http.MethodGet)
 
-	return &Server{
+	srv := &Server{
 		cfg:         cfg,
 		logger:      logger,
 		redisCloser: redisCloser,
@@ -282,7 +293,11 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			IdleTimeout:       30 * time.Second,
 		},
 		healthHandler: healthHandler,
-	}, nil
+	}
+	for _, option := range options {
+		option(srv)
+	}
+	return srv, nil
 }
 
 // Run starts all servers and blocks until context is canceled

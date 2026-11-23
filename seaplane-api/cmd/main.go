@@ -15,6 +15,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
@@ -55,6 +56,8 @@ var serveCmd = &cobra.Command{
 func init() {
 	serveCmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 	serveCmd.Flags().StringVar(&logFormat, "log-format", "json", "Log format (json, text)")
+	serveCmd.Flags().Bool("installer-role-enabled", false, "Enable installer-role PoC configuration (isolated environments only)")
+	serveCmd.Flags().String("installer-role-config-file", "", "Approved installer-role configuration (required when enabled)")
 	serveCmd.Flags().StringVar(&postgresDSN, "postgres-dsn", "", "PostgreSQL connection string (required)")
 	serveCmd.Flags().StringVar(&oidcIssuerBaseURL, "oidc-issuer-base-url", "", "Base URL for OIDC issuer (e.g. https://<cloudfront-domain>)")
 	serveCmd.Flags().DurationVar(&defaultClusterExpiration, "default-cluster-expiration", 0, "Default cluster lifetime (e.g. 24h). Clusters created without an explicit expirationTimestamp get one stamped at creation. Zero means no default.")
@@ -87,12 +90,23 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Validate authorization before database connections or serving listeners.
 	cfg := loadStartupConfig(awsCfg.Region)
+	installerRole, err := loadInstallerRoleConfig(cmd)
+	if err != nil {
+		return fmt.Errorf("installer-role configuration failed: %w", err)
+	}
+	cfg.InstallerRole = installerRole
 	authorization, err := loadAuthorization(awsCfg)
 	if err != nil {
 		logger.Error("authorization startup failed", "error", err)
 		return err
 	}
-
+	var accountAccess *accountaccess.Backend
+	if installerRole != nil {
+		accountAccess, err = accountaccess.NewBackend(awsCfg, *installerRole)
+		if err != nil {
+			return fmt.Errorf("failed to initialize installer-role backend: %w", err)
+		}
+	}
 	cfg.Regional.AccountID = os.Getenv("AWS_ACCOUNT_ID")
 	if cfg.Regional.AccountID != "" && !accountIDPattern.MatchString(cfg.Regional.AccountID) {
 		return fmt.Errorf("AWS_ACCOUNT_ID must be a 12-digit AWS account ID")
@@ -203,7 +217,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create server
-	srv, err := server.New(cfg, dbClient, authorization, logger)
+	srv, err := server.New(cfg, dbClient, authorization, logger, server.WithAccountAccess(accountAccess))
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
