@@ -1,0 +1,18 @@
+{{- if .Values.installerRole.enabled }}
+{{- $config := .Values.installerRole }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: installer-role-config
+  namespace: {{ .Values.namespace }}
+data:
+  config.yaml: |
+    formatVersion: {{ $config.formatVersion }}
+    environmentId: {{ required "platformApi.installerRole.environmentId is required when enabled" $config.environmentId | quote }}
+    jumpRoleArn: {{ required "platformApi.installerRole.jumpRoleArn is required when enabled" $config.jumpRoleArn | quote }}
+    installerManagedPolicyArn: {{ $config.installerManagedPolicyArn | quote }}
+    trustTemplateVersion: {{ $config.trustTemplateVersion | quote }}
+    accountAccess:
+      tableArn: {{ required "platformApi.installerRole.accountAccess.tableArn is required when enabled" $config.accountAccess.tableArn | quote }}
+      tableRegion: {{ required "platformApi.installerRole.accountAccess.tableRegion is required when enabled" $config.accountAccess.tableRegion | quote }}
+{{- end }}
