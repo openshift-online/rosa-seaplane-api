@@ -93,9 +93,8 @@ authz:
   # DynamoDB table names {policies, global, regional}. Required.
   tables: {}
 
-# Installer-role PoC configuration. Disabled by default.
+# Installer-role PoC configuration. Required on this branch.
 installerRole:
-  enabled: false
   formatVersion: 1
   environmentId: ""
   jumpRoleArn: ""

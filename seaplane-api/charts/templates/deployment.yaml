@@ -14,15 +14,11 @@ spec:
     metadata:
       labels:
         app: {{ .Values.app.name }}
-      {{- if or .Values.rateLimit.enabled .Values.installerRole.enabled }}
       annotations:
         {{- if .Values.rateLimit.enabled }}
         checksum/rate-limits: {{ include (print $.Template.BasePath "/ratelimit-configmap.yaml") . | sha256sum }}
         {{- end }}
-        {{- if .Values.installerRole.enabled }}
         checksum/installer-role-config: {{ include (print $.Template.BasePath "/installer-role-configmap.yaml") . | sha256sum }}
-        {{- end }}
-      {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       topologySpreadConstraints:
@@ -66,13 +62,8 @@ spec:
               value: {{ required "authz.tables.global is required" $tables.global | quote }}
             - name: AUTHZ_REGIONAL_TABLE
               value: {{ required "authz.tables.regional is required" $tables.regional | quote }}
-            # Only the RC account may change resource enrollment.
-            {{- if .Values.installerRole.enabled }}
-            - name: INSTALLER_ROLE_ENABLED
-              value: "true"
             - name: INSTALLER_ROLE_CONFIG_FILE
               value: /etc/platform-api/installer-role/config.yaml
-            {{- end }}
             - name: AWS_ACCOUNT_ID
               value: {{ .Values.global.aws_account_id | quote }}
             # "id:account" pairs platform-api registers on startup.
@@ -120,11 +111,9 @@ spec:
               value: {{ .Values.rateLimit.redisEndpoint | quote }}
             {{- end }}
           volumeMounts:
-            {{- if .Values.installerRole.enabled }}
             - name: installer-role-config
               mountPath: /etc/platform-api/installer-role
               readOnly: true
-            {{- end }}
             {{- if .Values.rateLimit.enabled }}
             - name: rate-limits
               mountPath: /etc/platform-api/rate-limits
@@ -163,17 +152,13 @@ spec:
             limits:
               cpu: {{ .Values.app.resources.limits.cpu }}
               memory: {{ .Values.app.resources.limits.memory }}
-      {{- if or .Values.rateLimit.enabled .Values.installerRole.enabled }}
       volumes:
-        {{- if .Values.installerRole.enabled }}
         - name: installer-role-config
           configMap:
             name: installer-role-config
             defaultMode: 0644
-        {{- end }}
         {{- if .Values.rateLimit.enabled }}
         - name: rate-limits
           configMap:
             name: rate-limits
         {{- end }}
-      {{- end }}
