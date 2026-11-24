@@ -21,7 +21,6 @@ func startupFile(t *testing.T, content string) string {
 func startupCommand(t *testing.T, args ...string) *cobra.Command {
 	t.Helper()
 	cmd := &cobra.Command{}
-	cmd.Flags().Bool("installer-role-enabled", false, "Enable installer roles")
 	cmd.Flags().String("installer-role-config-file", "", "Installer-role configuration")
 	if err := cmd.ParseFlags(args); err != nil {
 		t.Fatal(err)
@@ -29,6 +28,7 @@ func startupCommand(t *testing.T, args ...string) *cobra.Command {
 	return cmd
 }
 func TestStartupFailureLogs(t *testing.T) {
+	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "../pkg/config/testdata/installer-role.yaml")
 	t.Setenv("AWS_REGION", "us-east-1")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AUTHZ_POLICY_TABLE", "")

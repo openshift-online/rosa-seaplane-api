@@ -12,7 +12,7 @@ type Config struct {
 	Regional  RegionalConfig
 	Logging   LoggingConfig
 	RateLimit RateLimitConfig
-	// InstallerRole is nil unless the isolated installer-role PoC is enabled.
+	// InstallerRole is required by startup on this PoC branch.
 	InstallerRole *InstallerRoleConfig
 }
 
