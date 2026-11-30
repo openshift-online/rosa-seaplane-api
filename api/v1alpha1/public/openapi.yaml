@@ -1169,103 +1169,168 @@ components:
               nullable: true
   schemas:
     InitializeAWSAccountAccessRequest:
-      type: object
       additionalProperties: false
-      required: [prefix, path]
+      description: InitializeAWSAccountAccessRequest contains the customer-selected setup values.
       properties:
-        prefix:
-          type: string
-          minLength: 1
-          maxLength: 40
-          pattern: '^[A-Za-z0-9_+=,.@-]+$'
-          description: Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role
-        path:
-          type: string
-          minLength: 1
-          maxLength: 512
-          description: IAM path, starting and ending with /; printable ASCII without wildcards
+          path:
+              description: IAM path, starting and ending with /; printable ASCII without wildcards.
+              maxLength: 512
+              minLength: 1
+              type: string
+          prefix:
+              description: Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
+              maxLength: 40
+              minLength: 1
+              pattern: ^[A-Za-z0-9_+=,.@-]+$
+              type: string
+      required:
+          - path
+          - prefix
+      type: object
     AWSAccountAccessResponse:
-      type: object
-      required: [assignmentId, resourceVersion, state]
+      description: AWSAccountAccessResponse is shared by initialization and successful validation.
       properties:
-        assignmentId:
-          type: string
-          format: uuid
-        resourceVersion:
-          type: string
-          format: uuid
-          description: Opaque concurrency token, replaced on each checked database update
-        state:
-          type: string
-          enum: [Pending, Ready]
+          assignmentId:
+              format: uuid
+              type: string
+          resourceVersion:
+              description: ResourceVersion is an opaque concurrency token, replaced on each checked database update.
+              format: uuid
+              type: string
+          state:
+              description: AWSAccountAccessState reports whether the installer role passed AWS validation.
+              enum:
+                  - Pending
+                  - Ready
+              type: string
+      required:
+          - assignmentId
+          - resourceVersion
+          - state
+      type: object
     InstallerRoleConfigResponse:
-      type: object
-      required: [assignment, accountId, environmentId, roleName, path, installerRoleArn, externalId, jumpRoleArn, installerManagedPolicyArn, trustPolicy, requiredTags, configurationRevision]
+      description: |-
+          InstallerRoleConfigResponse contains everything ROSA needs to display, create,
+          and tag the installer role.
       properties:
-        assignment:
-          $ref: "#/components/schemas/AWSAccountAccessResponse"
-        accountId:
-          type: string
-          pattern: '^[0-9]{12}$'
-        environmentId:
-          type: string
-        roleName:
-          type: string
-        path:
-          type: string
-        installerRoleArn:
-          type: string
-        externalId:
-          type: string
-          description: Verified owning AWS account ID
-        jumpRoleArn:
-          type: string
-        installerManagedPolicyArn:
-          type: string
-        trustPolicy:
-          type: object
-          additionalProperties: true
-          description: Initial trust document or current environment's required trust to merge
-        requiredTags:
-          type: object
-          additionalProperties:
-            type: string
-          description: Shared managed/access markers, without exclusive environment ownership
-        configurationRevision:
-          type: string
-          description: Opaque version of the approved deployment and IAM configuration
+          accountId:
+              pattern: ^[0-9]{12}$
+              type: string
+          assignment:
+              description: AWSAccountAccessResponse is shared by initialization and successful validation.
+              properties:
+                  assignmentId:
+                      format: uuid
+                      type: string
+                  resourceVersion:
+                      description: ResourceVersion is an opaque concurrency token, replaced on each checked database update.
+                      format: uuid
+                      type: string
+                  state:
+                      description: AWSAccountAccessState reports whether the installer role passed AWS validation.
+                      enum:
+                          - Pending
+                          - Ready
+                      type: string
+              required:
+                  - assignmentId
+                  - resourceVersion
+                  - state
+              type: object
+          configurationRevision:
+              description: ConfigurationRevision is an opaque version of the approved deployment and IAM configuration.
+              type: string
+          environmentId:
+              type: string
+          externalId:
+              description: ExternalID is the verified owning AWS account ID.
+              type: string
+          installerManagedPolicyArn:
+              type: string
+          installerRoleArn:
+              type: string
+          jumpRoleArn:
+              type: string
+          path:
+              type: string
+          requiredTags:
+              additionalProperties:
+                  type: string
+              description: RequiredTags contains shared managed/access markers, without exclusive environment ownership.
+              type: object
+          roleName:
+              type: string
+          trustPolicy:
+              additionalProperties: true
+              description: TrustPolicy is the initial trust document or current environment's required trust to merge.
+              type: object
+      required:
+          - accountId
+          - assignment
+          - configurationRevision
+          - environmentId
+          - externalId
+          - installerManagedPolicyArn
+          - installerRoleArn
+          - jumpRoleArn
+          - path
+          - requiredTags
+          - roleName
+          - trustPolicy
+      type: object
     ValidateAWSAccountAccessRequest:
-      type: object
       additionalProperties: false
-      required: [assignmentId, resourceVersion, configurationRevision]
+      description: |-
+          ValidateAWSAccountAccessRequest identifies the assignment and configuration
+          ROSA used to create the role.
       properties:
-        assignmentId:
-          type: string
-          format: uuid
-        resourceVersion:
-          type: string
-          format: uuid
-        configurationRevision:
-          type: string
-          minLength: 1
+          assignmentId:
+              format: uuid
+              type: string
+          configurationRevision:
+              minLength: 1
+              type: string
+          resourceVersion:
+              format: uuid
+              type: string
+      required:
+          - assignmentId
+          - configurationRevision
+          - resourceVersion
+      type: object
     ListVPCsResponse:
-      type: object
-      required: [items]
       properties:
-        items:
-          type: array
           items:
-            $ref: "#/components/schemas/CustomerVPC"
-    CustomerVPC:
+              items:
+                  properties:
+                      cidrBlock:
+                          type: string
+                      id:
+                          type: string
+                      isDefault:
+                          type: boolean
+                  required:
+                      - cidrBlock
+                      - id
+                      - isDefault
+                  type: object
+              type: array
+      required:
+          - items
       type: object
-      required: [id, cidrBlock, isDefault]
+    VPC:
       properties:
-        id:
-          type: string
-        cidrBlock:
-          type: string
-        isDefault:
-          type: boolean
+          cidrBlock:
+              type: string
+          id:
+              type: string
+          isDefault:
+              type: boolean
+      required:
+          - cidrBlock
+          - id
+          - isDefault
+      type: object
     AuthzPolicyRef:
       type: object
       additionalProperties: false

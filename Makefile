@@ -467,7 +467,7 @@ verify-conversion: codegen-conversion
 generate-openapi: codegen-conversion
 	cd hack/api-codegen && go build -o ../../bin/openapi-gen ./cmd/openapi-gen
 	./bin/openapi-gen \
-		-input-dirs ./api/v1alpha1/public \
+		-input-dirs ./api/v1alpha1/public,./api/accountaccess/v1 \
 		-output-file $(OPENAPI_GENERATED)
 	# TODO: auto-discover schemas via +seaplane:public-api=true marker so new CRDs
 	# are included automatically — requires extending openapi-merge to scan
@@ -475,7 +475,7 @@ generate-openapi: codegen-conversion
 	./bin/openapi-merge \
 		-spec $(OPENAPI_SPEC) \
 		-generated $(OPENAPI_GENERATED) \
-		-schemas Cluster,ClusterList,ClusterSpec,ClusterStatus,NodePool,NodePoolList,NodePoolSpec,NodePoolStatus,OidcConfig,OidcConfigList,OidcConfigStatus,DNSReservation,DNSReservationList,DNSReservationSpec,DNSReservationStatus,PlacementReference,Capabilities,HostedClusterSpecPassthrough,NodePoolSpecPassthrough,ClusterConfiguration,MachineConfigSpec,PlatformSpec,NodePoolPlatform
+		-schemas Cluster,ClusterList,ClusterSpec,ClusterStatus,NodePool,NodePoolList,NodePoolSpec,NodePoolStatus,OidcConfig,OidcConfigList,OidcConfigStatus,DNSReservation,DNSReservationList,DNSReservationSpec,DNSReservationStatus,PlacementReference,Capabilities,HostedClusterSpecPassthrough,NodePoolSpecPassthrough,ClusterConfiguration,MachineConfigSpec,PlatformSpec,NodePoolPlatform,InitializeAWSAccountAccessRequest,AWSAccountAccessResponse,InstallerRoleConfigResponse,ValidateAWSAccountAccessRequest,ListVPCsResponse,VPC
 
 verify-openapi: generate-openapi
 	git diff --exit-code $(OPENAPI_SPEC)
