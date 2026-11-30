@@ -214,7 +214,7 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 		t.Skipf("public API source not available: %v", err)
 	}
 
-	gen := NewGenerator([]string{publicDir}, tmpFile)
+	gen := NewGenerator([]string{publicDir, "../../../../api/accountaccess/v1"}, tmpFile)
 	gen.Title = "Test"
 	gen.Version = "v1"
 
@@ -232,6 +232,64 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 		t.Fatalf("Unmarshal: %v", err)
 	}
 	return output
+}
+
+func TestAccountAccessSchemas(t *testing.T) {
+	// Generate both input packages together: resource field filtering must still
+	// protect CRD schemas without hiding account-access response fields.
+	output := generateConfigurationSchema(t)
+	for name, required := range map[string][]string{
+		"InitializeAWSAccountAccessRequest": {"path", "prefix"},
+		"AWSAccountAccessResponse":          {"assignmentId", "resourceVersion", "state"},
+		"InstallerRoleConfigResponse":       {"accountId", "assignment", "configurationRevision", "environmentId", "externalId", "installerManagedPolicyArn", "installerRoleArn", "jumpRoleArn", "path", "requiredTags", "roleName", "trustPolicy"},
+		"ValidateAWSAccountAccessRequest":   {"assignmentId", "configurationRevision", "resourceVersion"},
+		"ListVPCsResponse":                  {"items"},
+		"VPC":                               {"cidrBlock", "id", "isDefault"},
+	} {
+		schema, ok := output.Definitions[name]
+		if !ok || schema.Type != "object" || !reflect.DeepEqual(schema.Required, required) || len(schema.Properties) != len(required) {
+			t.Fatalf("incorrect fields or required properties in %s: %+v", name, schema)
+		}
+	}
+	for _, name := range []string{"InitializeAWSAccountAccessRequest", "ValidateAWSAccountAccessRequest"} {
+		schema := output.Definitions[name]
+		if schema.AdditionalProperties == nil || schema.AdditionalProperties.Allows {
+			t.Errorf("%s must reject undeclared request fields", name)
+		}
+	}
+	initialize := output.Definitions["InitializeAWSAccountAccessRequest"]
+	prefix, path := initialize.Properties["prefix"], initialize.Properties["path"]
+	if prefix.Pattern != "^[A-Za-z0-9_+=,.@-]+$" || prefix.MinLength == nil || *prefix.MinLength != 1 || prefix.MaxLength == nil || *prefix.MaxLength != 40 || path.MinLength == nil || *path.MinLength != 1 || path.MaxLength == nil || *path.MaxLength != 512 {
+		t.Error("role selection constraints changed")
+	}
+	for _, name := range []string{"AWSAccountAccessResponse", "ValidateAWSAccountAccessRequest"} {
+		for _, field := range []string{"assignmentId", "resourceVersion"} {
+			if output.Definitions[name].Properties[field].Format != "uuid" {
+				t.Errorf("%s.%s lost its UUID format", name, field)
+			}
+		}
+	}
+	state := output.Definitions["AWSAccountAccessResponse"].Properties["state"]
+	if state.Type != "string" || len(state.Enum) != 2 || string(state.Enum[0].Raw) != `"Pending"` || string(state.Enum[1].Raw) != `"Ready"` {
+		t.Errorf("incorrect assignment state schema: %+v", state)
+	}
+	configuration := output.Definitions["InstallerRoleConfigResponse"]
+	account := configuration.Properties["accountId"]
+	if account.Type != "string" || account.Pattern != "^[0-9]{12}$" {
+		t.Error("public accountId was removed or changed by resource field filtering")
+	}
+	trust := configuration.Properties["trustPolicy"]
+	if trust.Type != "object" || trust.AdditionalProperties == nil || !trust.AdditionalProperties.Allows || trust.Items != nil {
+		t.Errorf("json.RawMessage trust policy must remain an open JSON object: %+v", trust)
+	}
+	tags := configuration.Properties["requiredTags"]
+	if tags.Type != "object" || tags.AdditionalProperties == nil || tags.AdditionalProperties.Schema == nil || tags.AdditionalProperties.Schema.Type != "string" {
+		t.Error("requiredTags must remain a string map")
+	}
+	vpcs := output.Definitions["ListVPCsResponse"].Properties["items"]
+	if vpcs.Type != "array" || vpcs.Items == nil || vpcs.Items.Schema == nil || !reflect.DeepEqual(vpcs.Items.Schema.Properties, output.Definitions["VPC"].Properties) {
+		t.Error("VPC items must use the Go VPC shape")
+	}
 }
 
 func assertClusterConfiguration(t *testing.T, output schemaOutput) {

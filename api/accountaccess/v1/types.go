@@ -18,6 +18,8 @@ package v1
 
 import "encoding/json"
 
+// AWSAccountAccessState reports whether the installer role passed AWS validation.
+// +kubebuilder:validation:Enum=Pending;Ready
 type AWSAccountAccessState string
 
 const (
@@ -26,14 +28,25 @@ const (
 )
 
 // InitializeAWSAccountAccessRequest contains the customer-selected setup values.
+// +seaplane:openapi:additional-properties=false
 type InitializeAWSAccountAccessRequest struct {
+	// Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_+=,.@-]+$`
 	Prefix string `json:"prefix"`
-	Path   string `json:"path"`
+	// IAM path, starting and ending with /; printable ASCII without wildcards.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Path string `json:"path"`
 }
 
 // AWSAccountAccessResponse is shared by initialization and successful validation.
 type AWSAccountAccessResponse struct {
-	AssignmentID    string                `json:"assignmentId"`
+	// +kubebuilder:validation:Format=uuid
+	AssignmentID string `json:"assignmentId"`
+	// ResourceVersion is an opaque concurrency token, replaced on each checked database update.
+	// +kubebuilder:validation:Format=uuid
 	ResourceVersion string                `json:"resourceVersion"`
 	State           AWSAccountAccessState `json:"state"`
 }
@@ -41,25 +54,37 @@ type AWSAccountAccessResponse struct {
 // InstallerRoleConfigResponse contains everything ROSA needs to display, create,
 // and tag the installer role.
 type InstallerRoleConfigResponse struct {
-	Assignment                AWSAccountAccessResponse `json:"assignment"`
-	AccountID                 string                   `json:"accountId"`
-	EnvironmentID             string                   `json:"environmentId"`
-	RoleName                  string                   `json:"roleName"`
-	Path                      string                   `json:"path"`
-	InstallerRoleARN          string                   `json:"installerRoleArn"`
-	ExternalID                string                   `json:"externalId"`
-	JumpRoleARN               string                   `json:"jumpRoleArn"`
-	InstallerManagedPolicyARN string                   `json:"installerManagedPolicyArn"`
-	TrustPolicy               json.RawMessage          `json:"trustPolicy"`
-	RequiredTags              map[string]string        `json:"requiredTags"`
-	ConfigurationRevision     string                   `json:"configurationRevision"`
+	Assignment AWSAccountAccessResponse `json:"assignment"`
+	// +kubebuilder:validation:Pattern=`^[0-9]{12}$`
+	AccountID        string `json:"accountId"`
+	EnvironmentID    string `json:"environmentId"`
+	RoleName         string `json:"roleName"`
+	Path             string `json:"path"`
+	InstallerRoleARN string `json:"installerRoleArn"`
+	// ExternalID is the verified owning AWS account ID.
+	ExternalID                string `json:"externalId"`
+	JumpRoleARN               string `json:"jumpRoleArn"`
+	InstallerManagedPolicyARN string `json:"installerManagedPolicyArn"`
+	// TrustPolicy is the initial trust document or current environment's required trust to merge.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:validation:Type=object
+	// +seaplane:openapi:additional-properties=true
+	TrustPolicy json.RawMessage `json:"trustPolicy"`
+	// RequiredTags contains shared managed/access markers, without exclusive environment ownership.
+	RequiredTags map[string]string `json:"requiredTags"`
+	// ConfigurationRevision is an opaque version of the approved deployment and IAM configuration.
+	ConfigurationRevision string `json:"configurationRevision"`
 }
 
 // ValidateAWSAccountAccessRequest identifies the assignment and configuration
 // ROSA used to create the role.
+// +seaplane:openapi:additional-properties=false
 type ValidateAWSAccountAccessRequest struct {
-	AssignmentID          string `json:"assignmentId"`
-	ResourceVersion       string `json:"resourceVersion"`
+	// +kubebuilder:validation:Format=uuid
+	AssignmentID string `json:"assignmentId"`
+	// +kubebuilder:validation:Format=uuid
+	ResourceVersion string `json:"resourceVersion"`
+	// +kubebuilder:validation:MinLength=1
 	ConfigurationRevision string `json:"configurationRevision"`
 }
 
