@@ -46,11 +46,6 @@ func (g *Generator) Generate() error {
 		return fmt.Errorf("generating definitions: %w", err)
 	}
 
-	// Filter hidden fields using the registry
-	if err := filterHiddenFields(definitions); err != nil {
-		return fmt.Errorf("filtering hidden fields: %w", err)
-	}
-
 	// Collapse deeply-nested passthrough types into opaque objects.
 	// The public API exposes the top-level wrapper fields but treats the
 	// embedded HyperShift spec as a pass-through object.
@@ -118,6 +113,9 @@ func (g *Generator) generateDefinitions(roots []*loader.Package) (map[string]api
 	if err := crdmarkers.Register(reg); err != nil {
 		return nil, fmt.Errorf("registering markers: %w", err)
 	}
+	if err := registerOpenAPIMarkers(reg); err != nil {
+		return nil, fmt.Errorf("registering OpenAPI markers: %w", err)
+	}
 
 	collector := &markers.Collector{Registry: reg}
 	checker := &loader.TypeChecker{}
@@ -146,8 +144,21 @@ func (g *Generator) generateDefinitions(roots []*loader.Package) (map[string]api
 	}
 
 	definitions := make(map[string]apiextensionsv1.JSONSchemaProps)
+	resourceDefinitions := make(map[string]apiextensionsv1.JSONSchemaProps)
 	for ident, schema := range parser.FlattenedSchemata {
-		definitions[ident.Name] = schema
+		if parser.GroupVersions[ident.Package].Group != "" {
+			resourceDefinitions[ident.Name] = schema
+		} else {
+			definitions[ident.Name] = schema
+		}
+	}
+	// The field registry describes Kubernetes API resources. Plain request and
+	// response packages have no groupName and expose their own declared fields.
+	if err := filterHiddenFields(resourceDefinitions); err != nil {
+		return nil, fmt.Errorf("filtering hidden resource fields: %w", err)
+	}
+	for name, schema := range resourceDefinitions {
+		definitions[name] = schema
 	}
 
 	return definitions, nil
