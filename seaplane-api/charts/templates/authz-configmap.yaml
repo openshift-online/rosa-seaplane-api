@@ -1,4 +1,4 @@
-{{- $config := required "platformApi.authz.config is required" .Values.platformApi.authz.config -}}
+{{- $config := required "authz.config is required" .Values.authz.config -}}
 {{- if contains "@@AWS_ACCOUNT_ID@@" $config -}}
   {{- $account := .Values.global.aws_account_id -}}
   {{- if or (not (kindIs "string" $account)) (not (regexMatch "^[0-9]{12}$" (toString $account))) -}}
@@ -17,7 +17,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: authz-config
-  namespace: {{ .Values.platformApi.namespace }}
+  namespace: {{ .Values.namespace }}
 data:
   config.yaml: |
 {{ $config | indent 4 }}

@@ -2,17 +2,17 @@
 Expand the name of the chart.
 */}}
 {{- define "platform-api.name" -}}
-{{- default .Chart.Name .Values.platformApi.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Create a default fully qualified app name.
 */}}
 {{- define "platform-api.fullname" -}}
-{{- if .Values.platformApi.fullnameOverride }}
-{{- .Values.platformApi.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
-{{- $name := default .Chart.Name .Values.platformApi.nameOverride }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
 {{- if contains $name .Release.Name }}
 {{- .Release.Name | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -54,8 +54,8 @@ uses the shared ECR account. A legacy full IMAGE_REPO value is split so the
 existing Quay-based component pre-merge override continues to work.
 */}}
 {{- define "platform-api.image" -}}
-{{- $registry := .Values.platformApi.app.image.registry | default "" -}}
-{{- $repository := .Values.platformApi.app.image.repository -}}
+{{- $registry := .Values.app.image.registry | default "" -}}
+{{- $repository := .Values.app.image.repository -}}
 {{- if and (not $registry) (contains "/" $repository) -}}
 {{- $parts := splitList "/" $repository -}}
 {{- $host := first $parts -}}
@@ -68,7 +68,7 @@ existing Quay-based component pre-merge override continues to work.
 {{- $registry = printf "%s.dkr.ecr.us-east-1.amazonaws.com" .Values.global.image_registry_account_id -}}
 {{- end -}}
 {{- $image := printf "%s/%s" $registry $repository -}}
-{{- $tag := .Values.platformApi.app.image.tag -}}
+{{- $tag := .Values.app.image.tag -}}
 {{- if regexMatch "^sha[0-9]+:" $tag -}}
 {{- printf "%s@%s" $image $tag -}}
 {{- else -}}
