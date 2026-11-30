@@ -21,19 +21,18 @@ This chart deploys:
 See [values.yaml](values.yaml) for all configuration options. Key settings:
 
 ```yaml
-platformApi:
-  namespace: platform-api
+namespace: platform-api
 
-  app:
-    name: platform-api
-    image:
-      registry: "" # Empty selects the shared ECR registry using global.image_registry_account_id.
-      repository: rosa-seaplane-api
-      tag: "<tag-or-digest>"
+app:
+  name: platform-api
+  image:
+    registry: "" # Empty selects the shared ECR registry using global.image_registry_account_id.
+    repository: rosa-seaplane-api
+    tag: "<tag-or-digest>"
 
-  targetGroup:
-    arn: "PLACEHOLDER" # AWS Target Group ARN
-    targetType: ip
+targetGroup:
+  arn: "PLACEHOLDER" # AWS Target Group ARN
+  targetType: ip
 ```
 
 For compatibility, a full registry/path in `repository` (the existing
@@ -45,14 +44,14 @@ The `tag` value may be a tag, a digest, or a tag followed by a digest.
 ### Basic Installation
 
 ```bash
-helm install platform-api ./platform-api/charts
+helm install platform-api ./seaplane-api/charts
 ```
 
 ### Production Installation with Custom Values
 
 ```bash
-helm install platform-api ./platform-api/charts \
-  --set platformApi.targetGroup.arn="arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
+helm install platform-api ./seaplane-api/charts \
+  --set targetGroup.arn="arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
 ```
 
 ### Using a Custom Values File
@@ -60,41 +59,38 @@ helm install platform-api ./platform-api/charts \
 Create a `custom-values.yaml`:
 
 ```yaml
-platformApi:
-  app:
-    image:
-      tag: "v1.2.3"
-    args:
-      logLevel: debug
+app:
+  image:
+    tag: "v1.2.3"
+  args:
+    logLevel: debug
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
 
-  targetGroup:
-    arn: "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
+targetGroup:
+  arn: "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
 
-  deployment:
-    replicas: 3
-
-  app:
-    resources:
-      requests:
-        cpu: 200m
-        memory: 256Mi
-      limits:
-        cpu: 1000m
-        memory: 1Gi
+deployment:
+  replicas: 3
 ```
 
 Install with custom values:
 
 ```bash
-helm install platform-api ./platform-api/charts \
+helm install platform-api ./seaplane-api/charts \
   -f custom-values.yaml
 ```
 
 ## Upgrading
 
 ```bash
-helm upgrade platform-api ./platform-api/charts \
-  --set platformApi.targetGroup.arn="arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
+helm upgrade platform-api ./seaplane-api/charts \
+  --set targetGroup.arn="arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/platform-api/abc123def456"
 ```
 
 ## Uninstallation
@@ -115,20 +111,20 @@ kubectl delete namespace platform-api
 
 | Parameter                          | Description                          | Default                            |
 | ---------------------------------- | ------------------------------------ | ---------------------------------- |
-| `platformApi.namespace`            | Namespace to deploy into             | `platform-api`                     |
-| `platformApi.app.name`             | Application name                     | `platform-api`                     |
-| `platformApi.app.image.registry`   | Explicit registry override; empty uses shared ECR | `""`              |
-| `platformApi.app.image.repository` | Repository path without registry    | `rosa-seaplane-api`                |
-| `platformApi.app.image.tag`        | Container image tag or digest ref   | Set by release                     |
-| `platformApi.app.args.logLevel`    | Log level (debug, info, warn, error) | `info`                             |
-| `platformApi.deployment.replicas`  | Number of replicas                   | `1`                                |
+| `namespace`            | Namespace to deploy into             | `platform-api`                     |
+| `app.name`             | Application name                     | `platform-api`                     |
+| `app.image.registry`   | Explicit registry override; empty uses shared ECR | `""`              |
+| `app.image.repository` | Repository path without registry    | `rosa-seaplane-api`                |
+| `app.image.tag`        | Container image tag or digest ref   | Set by release                     |
+| `app.args.logLevel`    | Log level (debug, info, warn, error) | `info`                             |
+| `deployment.replicas`  | Number of replicas                   | `1`                                |
 
 ### Target Group Configuration
 
 | Parameter                            | Description                  | Default         |
 | ------------------------------------ | ---------------------------- | --------------- |
-| `platformApi.targetGroup.arn`        | AWS Target Group ARN         | `"PLACEHOLDER"` |
-| `platformApi.targetGroup.targetType` | Target type (ip or instance) | `ip`            |
+| `targetGroup.arn`        | AWS Target Group ARN         | `"PLACEHOLDER"` |
+| `targetGroup.targetType` | Target type (ip or instance) | `ip`            |
 
 ## Architecture
 

@@ -1,10 +1,10 @@
-{{- if .Values.platformApi.rateLimit.enabled }}
+{{- if .Values.rateLimit.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: rate-limits
-  namespace: {{ .Values.platformApi.namespace }}
+  namespace: {{ .Values.namespace }}
 data:
   limits.yaml: |
-{{ .Values.platformApi.rateLimit.config | indent 4 }}
+{{ .Values.rateLimit.config | indent 4 }}
 {{- end }}
