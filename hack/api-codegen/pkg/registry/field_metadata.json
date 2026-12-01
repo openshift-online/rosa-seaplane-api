@@ -488,7 +488,54 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
-    "fieldPath": "spec.hostedCluster.etcd",
+    "fieldPath": "spec.hostedCluster.etcd.managed.backup.aws.kmsKeyARN",
+    "writeMode": "immutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managed.backup.azure",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managed.backup.platform",
+    "writeMode": "immutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managed.scheduling",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managed.shards",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managed.storage",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.managementType",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.hostedCluster.etcd.unmanaged",
     "writeMode": "service-set",
     "hidden": true,
     "ownerType": "Cluster",
@@ -1078,6 +1125,85 @@
     "ownerGVK": "seaplane.io/v1alpha1.DNSReservation"
   },
   {
+    "fieldPath": "managed.backup.aws.kmsKeyARN",
+    "writeMode": "immutable",
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managed.backup.azure",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managed.backup.platform",
+    "writeMode": "immutable",
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managed.scheduling",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managed.shards",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managed.storage",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "managementType",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "unmanaged",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "EtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "aws.kmsKeyARN",
+    "writeMode": "immutable",
+    "ownerType": "HCPEtcdBackupConfig",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "azure",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "HCPEtcdBackupConfig",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "platform",
+    "writeMode": "immutable",
+    "ownerType": "HCPEtcdBackupConfig",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "kmsKeyARN",
+    "writeMode": "immutable",
+    "ownerType": "HCPEtcdBackupConfigAWS",
+    "ownerGVK": ""
+  },
+  {
     "fieldPath": "allowedRegistriesForImport",
     "writeMode": "mutable",
     "ownerType": "ImageConfiguration",
@@ -1183,6 +1309,46 @@
     "writeMode": "service-set",
     "hidden": true,
     "ownerType": "MachineConfigSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "backup.aws.kmsKeyARN",
+    "writeMode": "immutable",
+    "ownerType": "ManagedEtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "backup.azure",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "ManagedEtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "backup.platform",
+    "writeMode": "immutable",
+    "ownerType": "ManagedEtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "scheduling",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "ManagedEtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "shards",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "ManagedEtcdSpec",
+    "ownerGVK": ""
+  },
+  {
+    "fieldPath": "storage",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "ManagedEtcdSpec",
     "ownerGVK": ""
   },
   {

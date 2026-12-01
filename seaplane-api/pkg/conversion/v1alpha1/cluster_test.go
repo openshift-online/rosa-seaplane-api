@@ -102,3 +102,91 @@ func TestUnprojectClusterPreservesProxyConfiguration(t *testing.T) {
 		t.Errorf("proxy configuration was not preserved: %+v", proxy)
 	}
 }
+
+// TestUnprojectClusterPreservesEtcdBackupKMSKey verifies the REST-to-CRD
+// conversion carries the customer-supplied etcd backup KMS key into the CRD
+// passthrough (which the seaplane-operator renders into the HostedCluster).
+func TestUnprojectClusterPreservesEtcdBackupKMSKey(t *testing.T) {
+	const kmsKey = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+	got := UnprojectCluster(&rest.ClusterSpec{
+		HostedCluster: rest.HostedClusterSpecPassthrough{
+			Etcd: rest.EtcdSpec{
+				Managed: &rest.ManagedEtcdSpec{
+					Backup: &rest.HCPEtcdBackupConfig{
+						Platform: "AWS",
+						AWS:      rest.HCPEtcdBackupConfigAWS{KMSKeyARN: kmsKey},
+					},
+				},
+			},
+		},
+	}, nil)
+	if got == nil {
+		t.Fatal("expected a CRD ClusterSpec")
+	}
+
+	backup := got.HostedCluster.Etcd.Managed.Backup
+	if backup.AWS.KMSKeyARN != kmsKey {
+		t.Errorf("etcd.managed.backup.aws.kmsKeyARN = %q, want %q", backup.AWS.KMSKeyARN, kmsKey)
+	}
+	if backup.Platform != "AWS" {
+		t.Errorf("etcd.managed.backup.platform = %q, want %q", backup.Platform, "AWS")
+	}
+}
+
+// TestProjectClusterReturnsEtcdBackupKMSKeyAndRedactsPlatformFields verifies
+// the CRD-to-REST conversion returns the customer-visible backup KMS key while
+// dropping platform-owned etcd fields (managementType, storage) that the
+// reduced mirror does not expose.
+func TestProjectClusterReturnsEtcdBackupKMSKeyAndRedactsPlatformFields(t *testing.T) {
+	const kmsKey = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+	crd := &internal.Cluster{}
+	crd.Spec.HostedCluster.Etcd = hypershiftv1beta1.EtcdSpec{
+		ManagementType: hypershiftv1beta1.Managed,
+		Managed: &hypershiftv1beta1.ManagedEtcdSpec{
+			Storage: hypershiftv1beta1.ManagedEtcdStorageSpec{
+				Type: hypershiftv1beta1.PersistentVolumeEtcdStorage,
+			},
+			Scheduling: hypershiftv1beta1.EtcdShardSchedulingSpec{},
+			Shards:     []hypershiftv1beta1.ManagedEtcdShardSpec{{}},
+			Backup: hypershiftv1beta1.HCPEtcdBackupConfig{
+				Platform: "AWS",
+				AWS:      hypershiftv1beta1.HCPEtcdBackupConfigAWS{KMSKeyARN: kmsKey},
+				Azure:    hypershiftv1beta1.HCPEtcdBackupConfigAzure{EncryptionKeyURL: "https://vault.vault.azure.net/keys/k/1"},
+			},
+		},
+		Unmanaged: &hypershiftv1beta1.UnmanagedEtcdSpec{},
+	}
+
+	got := ProjectCluster(crd)
+	if got == nil {
+		t.Fatal("expected a REST cluster")
+	}
+
+	if got.Spec.HostedCluster.Etcd.Managed == nil || got.Spec.HostedCluster.Etcd.Managed.Backup == nil {
+		t.Fatal("expected etcd.managed.backup to be present in the REST projection")
+	}
+	if got.Spec.HostedCluster.Etcd.Managed.Backup.AWS.KMSKeyARN != kmsKey {
+		t.Errorf("etcd.managed.backup.aws.kmsKeyARN = %q, want %q",
+			got.Spec.HostedCluster.Etcd.Managed.Backup.AWS.KMSKeyARN, kmsKey)
+	}
+
+	// Platform-owned etcd fields must not leak into the REST projection.
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal projected cluster: %v", err)
+	}
+	for _, leaked := range []string{
+		"managementType",
+		"storage",
+		"scheduling",
+		"shards",
+		"unmanaged",
+		"azure",
+	} {
+		if strings.Contains(string(data), leaked) {
+			t.Errorf("projected cluster unexpectedly exposed etcd field %q", leaked)
+		}
+	}
+}

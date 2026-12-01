@@ -293,6 +293,7 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 	errs := h.validator.ValidateCreate(&req.Spec, featuregate.Default)
 	errs = append(errs, validation.ValidateCustomerAWSTags(req.Spec.Tags, "spec.tags")...)
 	errs = append(errs, validation.ValidateClusterAWSTagBudget(req.Spec.Tags)...)
+	errs = append(errs, validation.ValidateEtcdBackupKMSKeyARN(req.Spec)...)
 	if len(errs) > 0 {
 		apiErr := ErrClusterValidation.WithErrors(errs)
 		return nil, &apiErr

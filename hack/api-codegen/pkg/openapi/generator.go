@@ -177,6 +177,8 @@ var typeToRegistryPrefix = map[string]string{
 	"AWSPlatformSpec":              "aws",
 	"AWSNodePoolPlatform":          "aws",
 	"MachineConfigSpec":            "machineConfig",
+	"EtcdSpec":                     "spec.hostedCluster.etcd",
+	"ManagedEtcdSpec":              "spec.hostedCluster.etcd.managed",
 }
 
 // filterHiddenFields removes fields hidden from the public API in the registry
