@@ -252,15 +252,16 @@ test-e2e-sdk: $(GINKGO)
 
 test-e2e-rosa-cli: $(GINKGO)
 	@ROSA_TMPDIR=$$(mktemp -d) && \
-	trap "rm -rf $$ROSA_TMPDIR" EXIT && \
+	ROSA_TMPDIR=$$(cd "$$ROSA_TMPDIR" && pwd) && \
+	trap "rm -rf \"$$ROSA_TMPDIR\"" EXIT && \
 	echo "Temporary directory: $$ROSA_TMPDIR" && \
 	echo "Cloning rosa repo from $(ROSA_REPO_URL)@$(ROSA_REPO_BRANCH)..." && \
-	git init -q $$ROSA_TMPDIR && \
-	git -C $$ROSA_TMPDIR fetch -q --depth 1 $(ROSA_REPO_URL) $(ROSA_REPO_BRANCH) && \
-	git -C $$ROSA_TMPDIR checkout -q FETCH_HEAD && \
+	git init -q "$$ROSA_TMPDIR" && \
+	git -C "$$ROSA_TMPDIR" fetch -q --depth 1 $(ROSA_REPO_URL) $(ROSA_REPO_BRANCH) && \
+	git -C "$$ROSA_TMPDIR" checkout -q FETCH_HEAD && \
 	echo "Building rosa CLI..." && \
-	cd $$ROSA_TMPDIR && $(MAKE) $(ROSA_BUILD_TARGET) && \
-	export PATH="$$PWD:$$PATH" && \
+	cd "$$ROSA_TMPDIR" && GOBIN="$$ROSA_TMPDIR" $(MAKE) $(ROSA_BUILD_TARGET) && \
+	export PATH="$$ROSA_TMPDIR:$$PATH" && \
 	echo "Running rosa cli E2E tests..." && \
 	name=$${CLUSTER_NAME:-hf-e2e-$$(date +%s)} && \
 	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
