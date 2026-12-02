@@ -66,7 +66,7 @@ paths:
                 $ref: "#/components/schemas/AWSAccountAccessResponse"
         default:
           $ref: "#/components/responses/AccountAccessError"
-  /installer-role-config:
+  /seaplane_config/installer_role_config:
     get:
       operationId: getInstallerRoleConfig
       description: |

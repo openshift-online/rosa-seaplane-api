@@ -62,8 +62,10 @@ installerRole:
     tableRegion: us-west-2
 ```
 
-All regional APIs in one environment must share the environment ID and table
-location. Separate ephemeral deployments need distinct environment IDs. The table
+All regional APIs in one environment must share the environment ID, jump-role ARN,
+and table location. The environment-owned jump role must trust each participating
+regional workload role, and each workload role must be allowed to assume it.
+Separate ephemeral deployments need distinct environment IDs. The table
 may reside in another account; workload IAM and any table resource policy must
 permit access to its ARN. The chart does not create the table, workload identity,
 or jump role.
@@ -88,7 +90,7 @@ prior account enrollment, Cedar permissions, Red Hat login, or organization mapp
 | Method | Route | Behavior |
 | --- | --- | --- |
 | POST | `/api/v0/aws-account-access` | Initialize the owning account's assignment with `prefix` and `path`; 201 created, 200 unchanged, 409 conflicting selection. |
-| GET | `/api/v0/installer-role-config` | Read approved metadata, trust, shared tags, and concurrency tokens; allocates nothing. |
+| GET | `/api/v0/seaplane_config/installer_role_config` | Read approved metadata, trust, shared tags, and concurrency tokens; allocates nothing. |
 | PUT | `/api/v0/aws-account-access` | Supply `assignmentId`, `resourceVersion`, and `configurationRevision` from GET; validate AWS trust/access and mark Ready. |
 | GET | `/api/v0/cloud_discovery/vpcs` | List all customer VPCs in the API region through a Ready assignment and both role hops. |
 
