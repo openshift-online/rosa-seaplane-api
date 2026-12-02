@@ -217,6 +217,7 @@ test-e2e-authz: build-api
 	cd test && AUTHZ_HTTP_REQUIRED=1 AUTHZ_HTTP_API_BINARY=$(CURDIR)/bin/rosa-seaplane-api go test -count=1 -timeout=10m -run '^TestAuthzHTTP$$' -v ./e2e-api
 
 test-e2e-api: $(GINKGO)
+	AWS_PROFILE="$${AWS_PROFILE:-$${RC_AWS_PROFILE}}" \
 	E2E_BASE_URL="$${BASE_URL}" E2E_ACCOUNT_ID="$${E2E_ACCOUNT_ID}" \
 	E2E_RHOBS_API_URL="$${RHOBS_API_URL}" \
 	$(GINKGO) -vv \
@@ -226,6 +227,7 @@ test-e2e-api: $(GINKGO)
 
 
 test-e2e-platform-monitoring: $(GINKGO)
+	AWS_PROFILE="$${AWS_PROFILE:-$${RC_AWS_PROFILE}}" \
 	E2E_BASE_URL="$${BASE_URL}" E2E_ACCOUNT_ID="$${E2E_ACCOUNT_ID}" \
 	E2E_RHOBS_API_URL="$${RHOBS_API_URL}" \
 	$(GINKGO) -vv --junit-report=junit-platform-monitoring.xml \
