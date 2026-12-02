@@ -50,7 +50,7 @@ var _ = Describe("Observability", FlakeAttempts(2), func() {
 		Eventually(func() bool {
 			resp := thanos.Query(rhobsClient, query)
 			return resp.Status == "success" && len(resp.Data.Result) > 0
-		}, "1m", "15s").Should(BeTrue(),
+		}, "5m", "15s").Should(BeTrue(),
 			"Expected CloudWatch EKS metrics with cluster_type=management-cluster in Thanos "+
 				"(CW Exporter → MC Prometheus → remote-write → RHOBS API GW → Thanos Receive)")
 	})
@@ -70,7 +70,7 @@ var _ = Describe("Observability", FlakeAttempts(2), func() {
 		Eventually(func() bool {
 			resp := thanos.Query(rhobsClient, query)
 			return resp.Status == "success" && len(resp.Data.Result) > 0
-		}, "1m", "15s").Should(BeTrue(),
+		}, "5m", "15s").Should(BeTrue(),
 			"Expected Vector sink metrics with cluster_type=management-cluster in Thanos "+
 				"(Vector PodMonitor → MC Prometheus → sigv4-proxy → RHOBS API GW → Thanos Receive)")
 	})

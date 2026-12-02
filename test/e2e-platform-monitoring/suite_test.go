@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	awstest "github.com/openshift-online/rosa-seaplane-api/test/helpers/aws"
+	"github.com/openshift-online/rosa-seaplane-api/test/helpers/thanos"
 )
 
 var (
@@ -51,4 +52,16 @@ var _ = BeforeSuite(func() {
 		return resp.StatusCode
 	}, "5m", "15s").Should(Equal(http.StatusOK),
 		"Thanos /api/v1/rules endpoint should return 200")
+
+	// Readiness gate for the parallel e2e runner (ROSAENG-77023): all suites
+	// start at the same time, so the suite itself must wait for the MC
+	// remote-write pipeline (Vector PodMonitor → MC Prometheus → sigv4-proxy
+	// → RHOBS API GW → Thanos Receive) to deliver data before running tests.
+	By("Waiting for MC remote-write pipeline to deliver metrics")
+	Eventually(func() bool {
+		resp := thanos.Query(rhobsClient,
+			`count(vector_component_sent_events_total{cluster_type="management-cluster"}) > 0`)
+		return resp.Status == "success" && len(resp.Data.Result) > 0
+	}, "10m", "30s").Should(BeTrue(),
+		"MC Vector metrics should appear in Thanos before running monitoring tests")
 })
