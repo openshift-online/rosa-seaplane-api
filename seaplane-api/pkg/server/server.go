@@ -151,7 +151,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorizer *authz.Auth
 			durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second)*9/10, logger)
 		pocRouter.HandleFunc("/api/v0/aws-account-access", h.Initialize).Methods(http.MethodPost)
 		pocRouter.HandleFunc("/api/v0/aws-account-access", h.Complete).Methods(http.MethodPut)
-		pocRouter.HandleFunc("/api/v0/installer-role-config", h.Configuration).Methods(http.MethodGet)
+		pocRouter.HandleFunc("/api/v0/seaplane_config/installer_role_config", h.Configuration).Methods(http.MethodGet)
 		pocRouter.HandleFunc("/api/v0/cloud_discovery/vpcs", h.ListVPCs).Methods(http.MethodGet)
 	}
 
