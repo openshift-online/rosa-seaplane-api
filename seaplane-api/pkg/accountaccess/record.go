@@ -27,15 +27,14 @@ const InstallerRoleSuffix = "-HCP-ROSA-Installer-Role"
 
 // AWSAccountAccess is an environment/account association, not a Kubernetes resource.
 type AWSAccountAccess struct {
-	AssignmentID                   string                          `json:"assignmentId"`
-	ResourceVersion                string                          `json:"resourceVersion"`
-	AccountID                      string                          `json:"accountId"`
-	EnvironmentID                  string                          `json:"environmentId"`
-	Prefix                         string                          `json:"prefix"`
-	Path                           string                          `json:"path"`
-	InstallerRoleARN               string                          `json:"installerRoleArn"`
-	State                          accountv1.AWSAccountAccessState `json:"state"`
-	ValidatedConfigurationRevision string                          `json:"validatedConfigurationRevision"`
+	AssignmentID          string `json:"assignmentId"`
+	ResourceVersion       string `json:"resourceVersion"`
+	AccountID             string `json:"accountId"`
+	EnvironmentID         string `json:"environmentId"`
+	Prefix                string `json:"prefix"`
+	Path                  string `json:"path"`
+	InstallerRoleARN      string `json:"installerRoleArn"`
+	ConfigurationRevision string `json:"configurationRevision"`
 }
 
 // DeriveRole validates the customer-selected name/path and binds the role to an
@@ -65,16 +64,9 @@ func (r AWSAccountAccess) Validate(environment, account string) error {
 	if err != nil || r.AccountID != account || r.EnvironmentID != environment || r.InstallerRoleARN != expectedARN || !ValidVersion(r.AssignmentID) || !ValidVersion(r.ResourceVersion) {
 		return ErrCorruptRecord
 	}
-	switch r.State {
-	case accountv1.AWSAccountAccessPending:
-		if r.ValidatedConfigurationRevision != "" {
-			return ErrCorruptRecord
-		}
-	case accountv1.AWSAccountAccessReady:
-		if !revisionPattern.MatchString(r.ValidatedConfigurationRevision) {
-			return ErrCorruptRecord
-		}
-	default:
+	// Older PoC assignments have no registration revision. They retain their
+	// account/role binding and acquire one on the next successful registration.
+	if r.ConfigurationRevision != "" && !ValidConfigurationRevision(r.ConfigurationRevision) {
 		return ErrCorruptRecord
 	}
 	return nil
@@ -85,8 +77,10 @@ func ValidVersion(value string) bool {
 	return err == nil && id != uuid.Nil && id.String() == value
 }
 
+func ValidConfigurationRevision(value string) bool { return revisionPattern.MatchString(value) }
+
 func (r AWSAccountAccess) Response() accountv1.AWSAccountAccessResponse {
-	return accountv1.AWSAccountAccessResponse{AssignmentID: r.AssignmentID, ResourceVersion: r.ResourceVersion, State: r.State}
+	return accountv1.AWSAccountAccessResponse{AssignmentID: r.AssignmentID, ResourceVersion: r.ResourceVersion, ConfigurationRevision: r.ConfigurationRevision}
 }
 
 // RequiredTags identifies a shared managed role, without exclusive environment ownership.

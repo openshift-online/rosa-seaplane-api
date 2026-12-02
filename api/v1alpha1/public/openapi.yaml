@@ -21,45 +21,28 @@ paths:
       Account, environment, role ARN and ExternalId overrides are prohibited.
       No query parameters are accepted.
     post:
-      operationId: initializeAWSAccountAccess
+      operationId: registerAWSAccountAccess
+      description: |
+        Register after client-side IAM role creation, trust updates, tagging and
+        policy attachment succeed. Supply prefix, path and configurationRevision
+        from the setup flow. The API checks the revision but does not validate
+        the role through AWS or store provisioning state. Same-selection retries
+        preserve the assignment; a different selection conflicts.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/InitializeAWSAccountAccessRequest"
+              $ref: "#/components/schemas/RegisterAWSAccountAccessRequest"
       responses:
         "201":
-          description: New Pending assignment; no IAM resources are created
+          description: New registered assignment; no IAM resources are created or validated
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AWSAccountAccessResponse"
         "200":
-          description: Existing assignment with the same prefix and path
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AWSAccountAccessResponse"
-        default:
-          $ref: "#/components/responses/AccountAccessError"
-    put:
-      operationId: validateAWSAccountAccess
-      description: |
-        Validates the registered role using fresh AWS credentials and marks the
-        checked assignment Ready. Copy all three concurrency/configuration values
-        from GET installer-role-config. A failed revalidation conditionally returns
-        a previously Ready assignment to Pending without overwriting a newer result.
-        Ready means AWS validation succeeded, not verified organization ownership.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ValidateAWSAccountAccessRequest"
-      responses:
-        "200":
-          description: Ready assignment with a fresh resourceVersion
+          description: Existing assignment with the same prefix/path and refreshed setup revision if needed
           content:
             application/json:
               schema:
@@ -70,14 +53,17 @@ paths:
     get:
       operationId: getInstallerRoleConfig
       description: |
-        Returns approved role metadata for the gateway-authenticated caller's
-        existing assignment. Allocates nothing. ExternalId equals the caller's
-        AWS account ID. For an existing shared role, merge the returned trust with
-        its compatible trust instead of replacing other environments' statements.
+        Returns approved setup configuration before an association exists,
+        without reading or writing DynamoDB or calling customer AWS services.
+        The CLI uses its fixed installer-role suffix, selected prefix and IAM path
+        to create the role in accountId. ExternalId equals that verified account ID.
+        For an existing shared role, merge the returned trust with its compatible
+        trust instead of replacing other environments' statements. Copy
+        configurationRevision into the registration POST after AWS setup succeeds.
         No enrollment, Cedar grant, query parameters or request body is accepted.
       responses:
         "200":
-          description: Current assignment and approved installer-role configuration
+          description: Approved installer-role configuration for the authenticated account
           content:
             application/json:
               schema:
@@ -89,8 +75,8 @@ paths:
       operationId: listCustomerVPCs
       description: |
         Requires gateway AWS IAM authentication and this environment/account's
-        Ready assignment validated against current configuration. Uses the jump
-        role then customer installer role to list all VPCs in the API's AWS region,
+        registered assignment. No readiness or prior AWS-validation check applies.
+        Uses the jump role then installer role to list VPCs in the API's AWS region,
         completing AWS pagination internally. The DynamoDB table may use another
         region. No enrollment, Cedar grant, filters, overrides or body is accepted.
       responses:
@@ -1084,12 +1070,13 @@ components:
       description: |
         Kubernetes Status error. 400 malformed/unknown input or unsupported query;
         403 invalid or missing gateway identity; 409 setup required, conflicting
-        role selection, assignment/resourceVersion mismatch or changed approved
-        configuration; 422 failed or inconclusive AWS role validation; 500 corrupt
+        role selection, concurrent registration update or changed approved
+        setup configuration; 500 corrupt
         stored association; 502 role assumption (ACCOUNT-ACCESS-ASSUME) or EC2
         discovery (ACCOUNT-ACCESS-EC2) failed; 503 association storage unavailable.
-        ACCOUNT-SETUP-REQUIRED indicates a missing/Pending assignment or validation
-        against an earlier configuration. Responses never contain AWS credentials.
+        ACCOUNT-SETUP-REQUIRED indicates a missing association. AWS errors are
+        returned by discovery without changing the association. Responses never
+        contain AWS credentials.
       content:
         application/json:
           schema:
@@ -1168,45 +1155,23 @@ components:
               type: string
               nullable: true
   schemas:
-    InitializeAWSAccountAccessRequest:
-      additionalProperties: false
-      description: InitializeAWSAccountAccessRequest contains the customer-selected setup values.
-      properties:
-          path:
-              description: IAM path, starting and ending with /; printable ASCII without wildcards.
-              maxLength: 512
-              minLength: 1
-              type: string
-          prefix:
-              description: Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
-              maxLength: 40
-              minLength: 1
-              pattern: ^[A-Za-z0-9_+=,.@-]+$
-              type: string
-      required:
-          - path
-          - prefix
-      type: object
     AWSAccountAccessResponse:
-      description: AWSAccountAccessResponse is shared by initialization and successful validation.
+      description: AWSAccountAccessResponse identifies the registered assignment and setup configuration.
       properties:
           assignmentId:
               format: uuid
+              type: string
+          configurationRevision:
+              pattern: ^[a-f0-9]{64}$
               type: string
           resourceVersion:
               description: ResourceVersion is an opaque concurrency token, replaced on each checked database update.
               format: uuid
               type: string
-          state:
-              description: AWSAccountAccessState reports whether the installer role passed AWS validation.
-              enum:
-                  - Pending
-                  - Ready
-              type: string
       required:
           - assignmentId
+          - configurationRevision
           - resourceVersion
-          - state
       type: object
     InstallerRoleConfigResponse:
       description: |-
@@ -1216,29 +1181,9 @@ components:
           accountId:
               pattern: ^[0-9]{12}$
               type: string
-          assignment:
-              description: AWSAccountAccessResponse is shared by initialization and successful validation.
-              properties:
-                  assignmentId:
-                      format: uuid
-                      type: string
-                  resourceVersion:
-                      description: ResourceVersion is an opaque concurrency token, replaced on each checked database update.
-                      format: uuid
-                      type: string
-                  state:
-                      description: AWSAccountAccessState reports whether the installer role passed AWS validation.
-                      enum:
-                          - Pending
-                          - Ready
-                      type: string
-              required:
-                  - assignmentId
-                  - resourceVersion
-                  - state
-              type: object
           configurationRevision:
-              description: ConfigurationRevision is an opaque version of the approved deployment and IAM configuration.
+              description: ConfigurationRevision must be supplied when registering the role after AWS setup.
+              pattern: ^[a-f0-9]{64}$
               type: string
           environmentId:
               type: string
@@ -1247,56 +1192,26 @@ components:
               type: string
           installerManagedPolicyArn:
               type: string
-          installerRoleArn:
-              type: string
           jumpRoleArn:
-              type: string
-          path:
               type: string
           requiredTags:
               additionalProperties:
                   type: string
               description: RequiredTags contains shared managed/access markers, without exclusive environment ownership.
               type: object
-          roleName:
-              type: string
           trustPolicy:
               additionalProperties: true
               description: TrustPolicy is the initial trust document or current environment's required trust to merge.
               type: object
       required:
           - accountId
-          - assignment
           - configurationRevision
           - environmentId
           - externalId
           - installerManagedPolicyArn
-          - installerRoleArn
           - jumpRoleArn
-          - path
           - requiredTags
-          - roleName
           - trustPolicy
-      type: object
-    ValidateAWSAccountAccessRequest:
-      additionalProperties: false
-      description: |-
-          ValidateAWSAccountAccessRequest identifies the assignment and configuration
-          ROSA used to create the role.
-      properties:
-          assignmentId:
-              format: uuid
-              type: string
-          configurationRevision:
-              minLength: 1
-              type: string
-          resourceVersion:
-              format: uuid
-              type: string
-      required:
-          - assignmentId
-          - configurationRevision
-          - resourceVersion
       type: object
     ListVPCsResponse:
       properties:
@@ -12015,3 +11930,28 @@ components:
       x-kubernetes-validations:
           - message: Capabilities can not be both enabled and disabled at once.
             rule: 'has(self.enabled) && has(self.disabled) ? self.enabled.all(e, !(e in self.disabled)) : true'
+
+    RegisterAWSAccountAccessRequest:
+      additionalProperties: false
+      description: RegisterAWSAccountAccessRequest registers the role after client-side AWS setup succeeds.
+      properties:
+          configurationRevision:
+              description: ConfigurationRevision is copied from the configuration used to set up the role.
+              pattern: ^[a-f0-9]{64}$
+              type: string
+          path:
+              description: IAM path, starting and ending with /; printable ASCII without wildcards.
+              maxLength: 512
+              minLength: 1
+              type: string
+          prefix:
+              description: Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
+              maxLength: 40
+              minLength: 1
+              pattern: ^[A-Za-z0-9_+=,.@-]+$
+              type: string
+      required:
+          - configurationRevision
+          - path
+          - prefix
+      type: object

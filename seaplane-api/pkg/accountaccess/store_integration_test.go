@@ -88,7 +88,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	assignments := make(chan accountaccess.AWSAccountAccess, 20)
 	for range 20 {
 		wg.Go(func() {
-			r, created, err := s.InitializeAWSAccountAccess(t.Context(), owner, "Example", "/custom/")
+			r, created, err := s.RegisterAWSAccountAccess(t.Context(), owner, "Example", "/custom/", accountaccess.ConfigurationRevision(cfg))
 			if err != nil {
 				t.Error(err)
 				return
@@ -104,7 +104,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	var first accountaccess.AWSAccountAccess
 	for r := range assignments {
 		if first.AssignmentID != "" && first != r {
-			t.Fatal("concurrent initialization returned different assignments")
+			t.Fatal("concurrent registration returned different assignments")
 		}
 		first = r
 	}
@@ -116,33 +116,26 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	if err != nil || reloaded != first {
 		t.Fatalf("record did not persist: %+v %v", reloaded, err)
 	}
-	if _, _, err := s.InitializeAWSAccountAccess(t.Context(), owner, "Different", "/custom/"); !errors.Is(err, accountaccess.ErrConflict) {
+	if _, _, err := s.RegisterAWSAccountAccess(t.Context(), owner, "Different", "/custom/", accountaccess.ConfigurationRevision(cfg)); !errors.Is(err, accountaccess.ErrConflict) {
 		t.Fatalf("competing selection: %v", err)
 	}
-	var readyCount atomic.Int32
+	// Re-running successful setup with new configuration updates provenance while
+	// preserving identity, even when multiple callers retry concurrently.
+	updatedCfg := cfg
+	updatedCfg.JumpRoleARN = "arn:aws:iam::111111111111:role/new-jump"
+	updatedStore := store(t, client, updatedCfg)
 	for range 10 {
 		wg.Go(func() {
-			_, err := s.MarkAWSAccountAccessReady(t.Context(), first, accountaccess.ConfigurationRevision(cfg))
-			if err == nil {
-				readyCount.Add(1)
-			} else if !errors.Is(err, accountaccess.ErrConflict) {
+			_, _, err := updatedStore.RegisterAWSAccountAccess(t.Context(), owner, first.Prefix, first.Path, accountaccess.ConfigurationRevision(updatedCfg))
+			if err != nil && !errors.Is(err, accountaccess.ErrConflict) {
 				t.Error(err)
 			}
 		})
 	}
 	wg.Wait()
-	if readyCount.Load() != 1 {
-		t.Fatalf("CAS allowed %d writers", readyCount.Load())
-	}
-	if _, err := s.MarkAWSAccountAccessPending(t.Context(), first); !errors.Is(err, accountaccess.ErrConflict) {
-		t.Fatalf("stale revision accepted: %v", err)
-	}
-	ready, err := s.GetAWSAccountAccess(t.Context(), owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.MarkAWSAccountAccessPending(t.Context(), ready); err != nil {
-		t.Fatal(err)
+	updated, err := updatedStore.GetAWSAccountAccess(t.Context(), owner)
+	if err != nil || updated.AssignmentID != first.AssignmentID || updated.ResourceVersion == first.ResourceVersion || updated.ConfigurationRevision != accountaccess.ConfigurationRevision(updatedCfg) {
+		t.Fatalf("revision update failed: %+v %v", updated, err)
 	}
 	if _, err := s.GetAWSAccountAccess(t.Context(), "999999999999"); !errors.Is(err, accountaccess.ErrSetupRequired) {
 		t.Fatalf("account isolation failed: %v", err)
@@ -152,7 +145,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	if _, err := other.GetAWSAccountAccess(t.Context(), owner); !errors.Is(err, accountaccess.ErrSetupRequired) {
 		t.Fatalf("environment isolation failed: %v", err)
 	}
-	shared, _, err := other.InitializeAWSAccountAccess(t.Context(), owner, first.Prefix, first.Path)
+	shared, _, err := other.RegisterAWSAccountAccess(t.Context(), owner, first.Prefix, first.Path, accountaccess.ConfigurationRevision(cfg))
 	if err != nil || shared.InstallerRoleARN != first.InstallerRoleARN || shared.AssignmentID == first.AssignmentID {
 		t.Fatalf("shared-role assignment failed: %+v %v", shared, err)
 	}

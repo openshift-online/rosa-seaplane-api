@@ -81,15 +81,30 @@ Startup fails before opening database connections or listeners if configuration 
 missing or invalid. The dedicated DynamoDB client uses workload credentials and the
 table region; STS and customer EC2 clients retain the API region.
 
-The four PoC routes are available to gateway-authenticated AWS callers without
+The three PoC routes are available to gateway-authenticated AWS callers without
 prior account enrollment, Cedar permissions, Red Hat login, or organization mapping:
 
 | Method | Route | Behavior |
 | --- | --- | --- |
-| POST | `/api/v0/aws-account-access` | Initialize the owning account's assignment with `prefix` and `path`; 201 created, 200 unchanged, 409 conflicting selection. |
-| GET | `/api/v0/seaplane_config/installer_role_config` | Read approved metadata, trust, shared tags, and concurrency tokens; allocates nothing. |
-| PUT | `/api/v0/aws-account-access` | Supply `assignmentId`, `resourceVersion`, and `configurationRevision` from GET; validate AWS trust/access and mark Ready. |
-| GET | `/api/v0/cloud_discovery/vpcs` | List all customer VPCs in the API region through a Ready assignment and both role hops. |
+| GET | `/api/v0/seaplane_config/installer_role_config` | Read approved setup configuration before any association exists; no database or customer AWS calls. |
+| POST | `/api/v0/aws-account-access` | Register after client-side AWS setup succeeds, supplying `prefix`, `path`, and `configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
+| GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
+
+ROSA first fetches configuration, appends its fixed installer-role suffix to the selected prefix,
+and creates or updates the role at the selected IAM path using customer credentials.
+GET also returns the owning account/environment, jump-role ARN, managed-policy ARN,
+trust policy, required tags, account-derived ExternalId, and configuration revision.
+The response has no assignment or customer-selected role fields because registration
+has not happened yet. After AWS setup succeeds, ROSA posts the prefix/path and the
+configuration revision from GET. The API derives the role ARN from the verified
+account and checks that the revision still matches its approved startup snapshot.
+
+There is no PUT endpoint, provisioning state, or separate AWS validation step.
+An association means the role has been registered, not that the API has independently
+verified the client's AWS setup. Discovery attempts the role chain when called and
+returns AWS errors without changing the association. Configuration revisions protect
+registration against stale setup settings; they do not gate discovery or establish
+role readiness.
 
 Requests cannot override the customer account, environment, role ARN, ExternalId,
 or region, and no query parameters are accepted. ExternalId is always the verified
@@ -99,22 +114,18 @@ SigV4 verification and identity-header replacement; headers alone do not authent
 an otherwise public backend.
 
 The shared DynamoDB table stores assignments under
-`pk=ENV#<environment>#ACCOUNT#<account>`, `sk=INSTALLER`. Initialization and state
-updates are conditional, and reads are strongly consistent. Repeating setup keeps
-the assignment ID; every state update replaces its opaque `resourceVersion` UUID.
-The wire field is `resourceVersion`, corresponding to the plan's assignment revision.
+`pk=ENV#<environment>#ACCOUNT#<account>`, `sk=INSTALLER`. Creation is conditional,
+and reads are strongly consistent. Same-selection retries preserve the assignment
+ID and resource version. Re-registering after successful AWS setup with new approved
+configuration conditionally updates the recorded revision and replaces the opaque
+`resourceVersion`, preserving the account/role binding. Concurrent changes return
+409 and can be retried. Existing PoC assignments retain their binding and acquire
+registration provenance on the next POST; old validation metadata is no longer used.
 Assignments contain no credentials or placeholder organization ownership.
 
-Completion freshly assumes the jump and installer roles, checks IAM role identity,
-shared `red-hat-managed=true` and `seaplane-access=true` tags, managed policy attachment,
-and explicit ExternalId-protected trust. Compatible explicit role principals for
-other environments are allowed. Wildcard/account-wide principals, ambiguous JSON,
-unsupported trust shapes, and ExternalId bypasses are rejected. Negative assumption
-checks require an actual AWS authorization denial; throttling/timeouts are
-inconclusive. Failed revalidation conditionally returns a previously Ready record
-to Pending without overwriting newer results. Discovery requires validation against
-the current configuration. Ready denotes AWS validation, not verified Red Hat
-organization ownership.
+If AWS setup succeeds but POST fails, retry setup using the existing compatible role.
+Competing prefixes may leave an unassociated role in AWS when registration conflicts;
+the API never changes the winning role selection or deletes the other role.
 
 Run the unit, fake AWS, HTTP workflow, and chart tests from `seaplane-api` with
 `GOWORK=off go test -race ./...`. DynamoDB Local persistence/concurrency tests run
