@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/google/uuid"
 	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
@@ -36,27 +35,15 @@ type accountAccessHTTPClient func(*http.Request) (*http.Response, error)
 func (f accountAccessHTTPClient) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
 type customerAWSFake struct {
-	validateCalls, listCalls int
-	err                      error
-	validate                 func()
+	listCalls int
+	err       error
 }
 
-func (f *customerAWSFake) Validate(ctx context.Context, r accountaccess.AWSAccountAccess, account string) error {
-	f.validateCalls++
-	if _, ok := ctx.Deadline(); !ok {
-		return errors.New("AWS validation needs an operation deadline")
-	}
-	if r.AccountID != account {
-		return errors.New("wrong owner")
-	}
-	if f.validate != nil {
-		f.validate()
-	}
-	return f.err
-}
-
-func (f *customerAWSFake) ListVPCs(_ context.Context, r accountaccess.AWSAccountAccess, account string) ([]accountv1.VPC, error) {
+func (f *customerAWSFake) ListVPCs(ctx context.Context, r accountaccess.AWSAccountAccess, account string) ([]accountv1.VPC, error) {
 	f.listCalls++
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, errors.New("AWS discovery needs an operation deadline")
+	}
 	if r.AccountID != account {
 		return nil, errors.New("wrong owner")
 	}
@@ -122,78 +109,93 @@ func pocRequest(t *testing.T, srv *Server, method, path, account, body string, w
 	return w
 }
 
-func completionBody(t *testing.T, record accountaccess.AWSAccountAccess, cfg config.InstallerRoleConfig) string {
+func registrationBody(t *testing.T, cfg config.InstallerRoleConfig, prefix, path string) string {
 	t.Helper()
-	body, err := json.Marshal(accountv1.ValidateAWSAccountAccessRequest{AssignmentID: record.AssignmentID, ResourceVersion: record.ResourceVersion, ConfigurationRevision: accountaccess.ConfigurationRevision(cfg)})
+	body, err := json.Marshal(accountv1.RegisterAWSAccountAccessRequest{Prefix: prefix, Path: path, ConfigurationRevision: accountaccess.ConfigurationRevision(cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(body)
 }
 
+const installerConfigPath = "/api/v0/seaplane_config/installer_role_config"
+
 func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	dynamo := accountAccessDynamo(t)
-	aws := &customerAWSFake{}
+	customer := &customerAWSFake{}
 	cfg := pocConfig(t)
-	srv, store := pocServer(t, dynamo, cfg, aws)
-	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 409)
-	first := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 201)
-	again := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 200)
-	if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
-		t.Fatal("initialization did not preserve assignment/version")
-	}
-	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Different","path":"/"}`, 409)
-	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
-	if aws.listCalls != 0 {
-		t.Fatal("Pending discovery accessed AWS")
-	}
-	response := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 200)
+	srv, store := pocServer(t, dynamo, cfg, customer)
+	// Configuration is available before any association exists and creates nothing.
+	response := pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
 	var approved accountv1.InstallerRoleConfigResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &approved); err != nil {
 		t.Fatal(err)
 	}
-	if approved.AccountID != pocAccount || approved.ExternalID != pocAccount || approved.EnvironmentID != cfg.EnvironmentID || approved.InstallerRoleARN != "arn:aws:iam::"+pocAccount+":role/custom/Example-HCP-ROSA-Installer-Role" || approved.RequiredTags["seaplane-access"] != "true" {
+	if approved.AccountID != pocAccount || approved.ExternalID != pocAccount || approved.EnvironmentID != cfg.EnvironmentID || approved.RequiredTags["seaplane-access"] != "true" || approved.ConfigurationRevision != accountaccess.ConfigurationRevision(cfg) || !strings.Contains(string(approved.TrustPolicy), cfg.JumpRoleARN) || !strings.Contains(string(approved.TrustPolicy), pocAccount) {
 		t.Fatalf("wrong configuration: %+v", approved)
 	}
-	if err := awsaccess.ValidateTrust(string(approved.TrustPolicy), cfg.JumpRoleARN, pocAccount); err != nil {
-		t.Fatal(err)
+	if _, err := store.GetAWSAccountAccess(t.Context(), pocAccount); !errors.Is(err, accountaccess.ErrSetupRequired) {
+		t.Fatalf("GET allocated an association: %v", err)
+	}
+	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
+
+	// ROSA performs IAM setup before POST. Registration itself must not call AWS.
+	body := registrationBody(t, cfg, "Example", "/custom/")
+	first := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+	again := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 200)
+	if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
+		t.Fatal("retry changed the assignment")
+	}
+	for _, field := range []string{`"state"`, `"validatedConfigurationRevision"`} {
+		if strings.Contains(first.Body.String(), field) {
+			t.Fatalf("obsolete validation field: %s", first.Body)
+		}
+	}
+	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Different", "/"), 409)
+	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Example", "/different/"), 409)
+	if customer.listCalls != 0 {
+		t.Fatal("setup contacted customer AWS")
 	}
 	record, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || record.InstallerRoleARN != "arn:aws:iam::"+pocAccount+":role/custom/Example-HCP-ROSA-Installer-Role" || record.ConfigurationRevision != approved.ConfigurationRevision {
+		t.Fatalf("wrong association: %+v %v", record, err)
 	}
-	body := completionBody(t, record, cfg)
-	ready := pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, body, 200)
-	var completed accountv1.AWSAccountAccessResponse
-	if err := json.Unmarshal(ready.Body.Bytes(), &completed); err != nil || completed.State != accountv1.AWSAccountAccessReady || completed.AssignmentID != record.AssignmentID || completed.ResourceVersion == record.ResourceVersion {
-		t.Fatalf("invalid completion: %s", ready.Body)
-	}
-	pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, body, 409)
-	if aws.validateCalls != 1 {
-		t.Fatal("stale completion reached AWS")
+	after := pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
+	if !bytes.Equal(response.Body.Bytes(), after.Body.Bytes()) {
+		t.Fatal("configuration depends on the association")
 	}
 	vpcs := pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
-	if !strings.Contains(vpcs.Body.String(), "vpc-known") || aws.listCalls != 1 {
+	if !strings.Contains(vpcs.Body.String(), "vpc-known") || customer.listCalls != 1 {
 		t.Fatal("known VPC missing")
 	}
-	// A second API instance sees the same assignment and Ready state.
-	restarted, _ := pocServer(t, dynamo, cfg, aws)
+
+	restarted, _ := pocServer(t, dynamo, cfg, customer)
 	pocRequest(t, restarted, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
-	// Another environment may use the same customer role but needs its own setup.
 	otherCfg := cfg
 	otherCfg.EnvironmentID = "ephemeral-second"
-	other, otherStore := pocServer(t, dynamo, otherCfg, aws)
-	pocRequest(t, other, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 409)
-	pocRequest(t, other, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 201)
+	other, otherStore := pocServer(t, dynamo, otherCfg, customer)
+	pocRequest(t, other, "GET", installerConfigPath, pocAccount, "", 200)
+	pocRequest(t, other, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
+	pocRequest(t, other, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, otherCfg, "Example", "/custom/"), 201)
 	otherRecord, err := otherStore.GetAWSAccountAccess(t.Context(), pocAccount)
 	if err != nil || otherRecord.AssignmentID == record.AssignmentID || otherRecord.InstallerRoleARN != record.InstallerRoleARN {
 		t.Fatal("cross-environment reuse failed")
 	}
-	// Existing cluster routes still require enrollment/grants.
+	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", "444444444444", "", 409)
+	// The PoC still grants no access to existing cluster routes.
 	pocRequest(t, srv, "GET", "/api/v0/clusters", pocAccount, "", 403)
-	// A different account cannot read or complete this account's assignment.
-	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", "444444444444", "", 409)
-	pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", "444444444444", body, 409)
+
+	// Removed endpoints must not accept requests or touch AWS.
+	for _, route := range []struct{ method, path string }{{"PUT", "/api/v0/aws-account-access"}, {"GET", "/api/v0/installer-role-config"}} {
+		req := httptest.NewRequest(route.method, route.path, strings.NewReader(body))
+		req.Header.Set(middleware.HeaderAccountID, pocAccount)
+		req.Header.Set(middleware.HeaderCallerARN, "arn:aws:iam::"+pocAccount+":user/customer")
+		w := httptest.NewRecorder()
+		srv.apiServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("removed route %s %s: %d", route.method, route.path, w.Code)
+		}
+	}
 }
 
 func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
@@ -206,12 +208,14 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 			return transport.Do(r)
 		})
 	})
-	aws := &customerAWSFake{}
-	srv, _ := pocServer(t, dynamo, pocConfig(t), aws)
-	for _, path := range []string{"/api/v0/aws-account-access", "/api/v0/seaplane_config/installer_role_config", "/api/v0/cloud_discovery/vpcs"} {
+	customer := &customerAWSFake{}
+	cfg := pocConfig(t)
+	srv, _ := pocServer(t, dynamo, cfg, customer)
+	valid := registrationBody(t, cfg, "Example", "/")
+	for _, path := range []string{"/api/v0/aws-account-access", installerConfigPath, "/api/v0/cloud_discovery/vpcs"} {
 		method, body := "GET", ""
 		if strings.HasSuffix(path, "aws-account-access") {
-			method, body = "POST", `{"prefix":"Example","path":"/"}`
+			method, body = "POST", valid
 		}
 		for _, identity := range [][2]string{{"", ""}, {pocAccount, ""}, {"123", "arn:aws:iam::123:user/test"}, {pocAccount, "arn:aws:iam::444444444444:user/test"}, {pocAccount, "arn:aws:iam::333333333333:root"}} {
 			r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -224,28 +228,49 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 			}
 		}
 	}
-	for _, body := range []string{
-		`null`, `{}`, `[]`, `{"prefix":"Example"}`, `{"prefix":"Example","path":"/"} {}`,
-		`{"prefix":"Example","path":"/","accountId":"444444444444"}`,
-		`{"prefix":"Example","path":"/","environmentId":"other"}`,
-		`{"prefix":"Example","path":"/","installerRoleArn":"other"}`,
-		`{"prefix":"Example","path":"/","externalId":"other"}`,
-		`{"prefix":"Bad Prefix","path":"/"}`,
-	} {
+	for _, body := range []string{`null`, `{}`, `[]`, `{"prefix":"Example","path":"/"}`, valid + ` {}`, strings.Replace(valid, "Example", "Bad Prefix", 1), strings.Replace(valid, accountaccess.ConfigurationRevision(cfg), "invalid", 1)} {
 		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 400)
 	}
-	for _, path := range []string{"/api/v0/seaplane_config/installer_role_config?accountId=444444444444", "/api/v0/cloud_discovery/vpcs?region=us-west-2"} {
+	for _, extra := range []string{`"accountId":"444444444444"`, `"environmentId":"other"`, `"installerRoleArn":"other"`, `"externalId":"other"`, `"state":"Ready"`} {
+		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, strings.TrimSuffix(valid, "}")+","+extra+"}", 400)
+	}
+	stale := strings.Replace(valid, accountaccess.ConfigurationRevision(cfg), strings.Repeat("0", 64), 1)
+	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, stale, 409)
+	for _, path := range []string{installerConfigPath + "?accountId=444444444444", "/api/v0/cloud_discovery/vpcs?region=us-west-2"} {
 		pocRequest(t, srv, "GET", path, pocAccount, "", 400)
 	}
-	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, `{}`, 400)
-	pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, `{"assignmentId":"invalid"}`, 400)
-	if storageCalls.Load() != 0 || aws.validateCalls != 0 || aws.listCalls != 0 {
-		t.Fatal("invalid requests reached storage or AWS")
+	pocRequest(t, srv, "GET", installerConfigPath, pocAccount, `{}`, 400)
+	pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
+	if storageCalls.Load() != 0 || customer.listCalls != 0 {
+		t.Fatal("invalid requests or configuration GET reached storage/AWS")
 	}
 }
 
-func TestAccountAccessRevalidationAndErrors(t *testing.T) {
-	for _, scenario := range []string{"failed revalidation", "concurrent validation", "configuration changed", "assignment changed", "EC2 error", "assume error", "storage error"} {
+func TestAccountAccessConfigurationChangesDoNotGateDiscovery(t *testing.T) {
+	cfg := pocConfig(t)
+	dynamo := accountAccessDynamo(t)
+	customer := &customerAWSFake{}
+	srv, store := pocServer(t, dynamo, cfg, customer)
+	body := registrationBody(t, cfg, "Example", "/")
+	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+	original, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.JumpRoleARN = "arn:aws:iam::123456789012:role/changed-jump"
+	changed, _ := pocServer(t, dynamo, cfg, customer)
+	pocRequest(t, changed, "POST", "/api/v0/aws-account-access", pocAccount, body, 409)
+	// Configuration revision protects registration; it is not an access status.
+	pocRequest(t, changed, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
+	pocRequest(t, changed, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Example", "/"), 200)
+	updated, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
+	if err != nil || updated.AssignmentID != original.AssignmentID || updated.ResourceVersion == original.ResourceVersion || updated.ConfigurationRevision != accountaccess.ConfigurationRevision(cfg) {
+		t.Fatalf("configuration refresh replaced binding: %+v %v", updated, err)
+	}
+}
+
+func TestAccountAccessHTTPFailuresDoNotChangeAssociation(t *testing.T) {
+	for _, scenario := range []string{"EC2 error", "assume error", "storage error"} {
 		t.Run(scenario, func(t *testing.T) {
 			cfg := pocConfig(t)
 			dynamo := accountAccessDynamo(t)
@@ -260,73 +285,37 @@ func TestAccountAccessRevalidationAndErrors(t *testing.T) {
 					return transport.Do(r)
 				})
 			})
-			aws := &customerAWSFake{}
-			srv, store := pocServer(t, dynamo, cfg, aws)
-			r, _, err := store.InitializeAWSAccountAccess(t.Context(), pocAccount, "Example", "/")
+			customer := &customerAWSFake{}
+			srv, store := pocServer(t, dynamo, cfg, customer)
+			body := registrationBody(t, cfg, "Example", "/")
+			pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+			original, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err = store.MarkAWSAccountAccessReady(t.Context(), r, accountaccess.ConfigurationRevision(cfg))
-			if err != nil {
-				t.Fatal(err)
-			}
-			body := completionBody(t, r, cfg)
-			switch scenario {
-			case "failed revalidation", "concurrent validation":
-				aws.err = &awsaccess.ValidationError{Reason: "unsafe trust", Cause: errors.New("SECRET_TOKEN")}
-				want := 422
-				if scenario == "concurrent validation" {
-					want = 409
-					aws.validate = func() {
-						if _, err := store.MarkAWSAccountAccessReady(t.Context(), r, accountaccess.ConfigurationRevision(cfg)); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-				result := pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, body, want)
-				if strings.Contains(result.Body.String(), "SECRET_TOKEN") {
-					t.Fatal("AWS details leaked")
-				}
-				current, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if (current.State == accountv1.AWSAccountAccessPending) != (scenario == "failed revalidation") {
-					t.Fatal("failed revalidation overwrote a newer result or remained Ready")
-				}
-			case "configuration changed":
-				cfg.JumpRoleARN = "arn:aws:iam::123456789012:role/changed-jump"
-				changed, _ := pocServer(t, dynamo, cfg, aws)
-				pocRequest(t, changed, "PUT", "/api/v0/aws-account-access", pocAccount, body, 409)
-				pocRequest(t, changed, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
-				if aws.validateCalls != 0 || aws.listCalls != 0 {
-					t.Fatal("stale config reached AWS")
-				}
-			case "assignment changed":
-				body = strings.Replace(body, r.AssignmentID, uuid.NewString(), 1)
-				pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, body, 409)
-				if aws.validateCalls != 0 {
-					t.Fatal("wrong assignment reached AWS")
-				}
-			case "EC2 error", "assume error":
-				aws.err = awsaccess.ErrDiscovery
-				if scenario == "assume error" {
-					aws.err = awsaccess.ErrAssumeRole
-				}
-				result := pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 502)
-				code := "ACCOUNT-ACCESS-EC2"
-				if scenario == "assume error" {
-					code = "ACCOUNT-ACCESS-ASSUME"
-				}
-				if !strings.Contains(result.Body.String(), code) {
-					t.Fatal("error stages are not distinct")
-				}
-			case "storage error":
+			if scenario == "storage error" {
 				storageUnavailable.Store(true)
-				result := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 503)
+				pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
+				result := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 503)
 				if strings.Contains(result.Body.String(), "SECRET_TOKEN") {
 					t.Fatal("storage details leaked")
 				}
+			} else {
+				customer.err = errors.Join(awsaccess.ErrDiscovery, errors.New("SECRET_TOKEN"))
+				code := "ACCOUNT-ACCESS-EC2"
+				if scenario == "assume error" {
+					customer.err = errors.Join(awsaccess.ErrAssumeRole, errors.New("SECRET_TOKEN"))
+					code = "ACCOUNT-ACCESS-ASSUME"
+				}
+				result := pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 502)
+				if !strings.Contains(result.Body.String(), code) || strings.Contains(result.Body.String(), "SECRET_TOKEN") {
+					t.Fatal("AWS error stage missing or details leaked")
+				}
+			}
+			storageUnavailable.Store(false)
+			current, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
+			if err != nil || current != original {
+				t.Fatalf("failure mutated association: %+v %v", current, err)
 			}
 		})
 	}
