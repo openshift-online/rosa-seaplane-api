@@ -18,18 +18,9 @@ package v1
 
 import "encoding/json"
 
-// AWSAccountAccessState reports whether the installer role passed AWS validation.
-// +kubebuilder:validation:Enum=Pending;Ready
-type AWSAccountAccessState string
-
-const (
-	AWSAccountAccessPending AWSAccountAccessState = "Pending"
-	AWSAccountAccessReady   AWSAccountAccessState = "Ready"
-)
-
-// InitializeAWSAccountAccessRequest contains the customer-selected setup values.
+// RegisterAWSAccountAccessRequest registers the role after client-side AWS setup succeeds.
 // +seaplane:openapi:additional-properties=false
-type InitializeAWSAccountAccessRequest struct {
+type RegisterAWSAccountAccessRequest struct {
 	// Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=40
@@ -39,28 +30,28 @@ type InitializeAWSAccountAccessRequest struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Path string `json:"path"`
+	// ConfigurationRevision is copied from the configuration used to set up the role.
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	ConfigurationRevision string `json:"configurationRevision"`
 }
 
-// AWSAccountAccessResponse is shared by initialization and successful validation.
+// AWSAccountAccessResponse identifies the registered assignment and setup configuration.
 type AWSAccountAccessResponse struct {
 	// +kubebuilder:validation:Format=uuid
 	AssignmentID string `json:"assignmentId"`
 	// ResourceVersion is an opaque concurrency token, replaced on each checked database update.
 	// +kubebuilder:validation:Format=uuid
-	ResourceVersion string                `json:"resourceVersion"`
-	State           AWSAccountAccessState `json:"state"`
+	ResourceVersion string `json:"resourceVersion"`
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	ConfigurationRevision string `json:"configurationRevision"`
 }
 
 // InstallerRoleConfigResponse contains everything ROSA needs to display, create,
 // and tag the installer role.
 type InstallerRoleConfigResponse struct {
-	Assignment AWSAccountAccessResponse `json:"assignment"`
 	// +kubebuilder:validation:Pattern=`^[0-9]{12}$`
-	AccountID        string `json:"accountId"`
-	EnvironmentID    string `json:"environmentId"`
-	RoleName         string `json:"roleName"`
-	Path             string `json:"path"`
-	InstallerRoleARN string `json:"installerRoleArn"`
+	AccountID     string `json:"accountId"`
+	EnvironmentID string `json:"environmentId"`
 	// ExternalID is the verified owning AWS account ID.
 	ExternalID                string `json:"externalId"`
 	JumpRoleARN               string `json:"jumpRoleArn"`
@@ -72,19 +63,8 @@ type InstallerRoleConfigResponse struct {
 	TrustPolicy json.RawMessage `json:"trustPolicy"`
 	// RequiredTags contains shared managed/access markers, without exclusive environment ownership.
 	RequiredTags map[string]string `json:"requiredTags"`
-	// ConfigurationRevision is an opaque version of the approved deployment and IAM configuration.
-	ConfigurationRevision string `json:"configurationRevision"`
-}
-
-// ValidateAWSAccountAccessRequest identifies the assignment and configuration
-// ROSA used to create the role.
-// +seaplane:openapi:additional-properties=false
-type ValidateAWSAccountAccessRequest struct {
-	// +kubebuilder:validation:Format=uuid
-	AssignmentID string `json:"assignmentId"`
-	// +kubebuilder:validation:Format=uuid
-	ResourceVersion string `json:"resourceVersion"`
-	// +kubebuilder:validation:MinLength=1
+	// ConfigurationRevision must be supplied when registering the role after AWS setup.
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
 	ConfigurationRevision string `json:"configurationRevision"`
 }
 

@@ -10,21 +10,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/google/uuid"
-	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
 )
 
 type Store interface {
-	InitializeAWSAccountAccess(context.Context, string, string, string) (AWSAccountAccess, bool, error)
+	RegisterAWSAccountAccess(context.Context, string, string, string, string) (AWSAccountAccess, bool, error)
 	GetAWSAccountAccess(context.Context, string) (AWSAccountAccess, error)
-	MarkAWSAccountAccessReady(context.Context, AWSAccountAccess, string) (AWSAccountAccess, error)
-	MarkAWSAccountAccessPending(context.Context, AWSAccountAccess) (AWSAccountAccess, error)
 }
 
 type DynamoDBStore struct {
 	client      *dynamodb.Client
 	environment string
 	tableARN    string
+	revision    string
 }
 
 func NewStore(client *dynamodb.Client, cfg config.InstallerRoleConfig) (*DynamoDBStore, error) {
@@ -34,7 +32,7 @@ func NewStore(client *dynamodb.Client, cfg config.InstallerRoleConfig) (*DynamoD
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &DynamoDBStore{client: client, environment: cfg.EnvironmentID, tableARN: cfg.AccountAccess.TableARN}, nil
+	return &DynamoDBStore{client: client, environment: cfg.EnvironmentID, tableARN: cfg.AccountAccess.TableARN, revision: ConfigurationRevision(cfg)}, nil
 }
 
 func (s *DynamoDBStore) key(account string) map[string]types.AttributeValue {
@@ -51,12 +49,18 @@ func stringValue(item map[string]types.AttributeValue, key string) string {
 	return v.Value
 }
 
-func (s *DynamoDBStore) InitializeAWSAccountAccess(ctx context.Context, account, prefix, path string) (AWSAccountAccess, bool, error) {
+func (s *DynamoDBStore) RegisterAWSAccountAccess(ctx context.Context, account, prefix, path, revision string) (AWSAccountAccess, bool, error) {
+	if !ValidConfigurationRevision(revision) {
+		return AWSAccountAccess{}, false, ErrInvalidInput
+	}
+	if revision != s.revision {
+		return AWSAccountAccess{}, false, ErrConflict
+	}
 	_, roleARN, err := DeriveRole(account, prefix, path)
 	if err != nil {
 		return AWSAccountAccess{}, false, err
 	}
-	record := AWSAccountAccess{AssignmentID: uuid.NewString(), ResourceVersion: uuid.NewString(), AccountID: account, EnvironmentID: s.environment, Prefix: prefix, Path: path, InstallerRoleARN: roleARN, State: accountv1.AWSAccountAccessPending}
+	record := AWSAccountAccess{AssignmentID: uuid.NewString(), ResourceVersion: uuid.NewString(), AccountID: account, EnvironmentID: s.environment, Prefix: prefix, Path: path, InstallerRoleARN: roleARN, ConfigurationRevision: revision}
 	content, err := json.Marshal(record)
 	if err != nil {
 		return AWSAccountAccess{}, false, err
@@ -69,7 +73,7 @@ func (s *DynamoDBStore) InitializeAWSAccountAccess(ctx context.Context, account,
 	}
 	var conflict *types.ConditionalCheckFailedException
 	if !errors.As(err, &conflict) {
-		return AWSAccountAccess{}, false, fmt.Errorf("initialize account-access record: %w", err)
+		return AWSAccountAccess{}, false, fmt.Errorf("register account-access record: %w", err)
 	}
 	existing, err := s.GetAWSAccountAccess(ctx, account)
 	if err != nil {
@@ -77,6 +81,10 @@ func (s *DynamoDBStore) InitializeAWSAccountAccess(ctx context.Context, account,
 	}
 	if existing.Prefix != prefix || existing.Path != path {
 		return AWSAccountAccess{}, false, ErrConflict
+	}
+	if existing.ConfigurationRevision != revision {
+		updated, err := s.updateRevision(ctx, existing, revision)
+		return updated, false, err
 	}
 	return existing, false, nil
 }
@@ -105,23 +113,12 @@ func (s *DynamoDBStore) GetAWSAccountAccess(ctx context.Context, account string)
 	return record, nil
 }
 
-func (s *DynamoDBStore) MarkAWSAccountAccessReady(ctx context.Context, expected AWSAccountAccess, configurationRevision string) (AWSAccountAccess, error) {
-	if !revisionPattern.MatchString(configurationRevision) {
-		return AWSAccountAccess{}, ErrInvalidInput
-	}
-	return s.update(ctx, expected, accountv1.AWSAccountAccessReady, configurationRevision)
-}
-
-func (s *DynamoDBStore) MarkAWSAccountAccessPending(ctx context.Context, expected AWSAccountAccess) (AWSAccountAccess, error) {
-	return s.update(ctx, expected, accountv1.AWSAccountAccessPending, "")
-}
-
-func (s *DynamoDBStore) update(ctx context.Context, expected AWSAccountAccess, state accountv1.AWSAccountAccessState, configurationRevision string) (AWSAccountAccess, error) {
+func (s *DynamoDBStore) updateRevision(ctx context.Context, expected AWSAccountAccess, revision string) (AWSAccountAccess, error) {
 	if err := expected.Validate(s.environment, expected.AccountID); err != nil {
 		return AWSAccountAccess{}, err
 	}
 	updated := expected
-	updated.State, updated.ValidatedConfigurationRevision, updated.ResourceVersion = state, configurationRevision, uuid.NewString()
+	updated.ConfigurationRevision, updated.ResourceVersion = revision, uuid.NewString()
 	content, err := json.Marshal(updated)
 	if err != nil {
 		return AWSAccountAccess{}, err
