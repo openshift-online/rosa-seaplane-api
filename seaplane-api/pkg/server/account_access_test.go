@@ -136,7 +136,7 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	aws := &customerAWSFake{}
 	cfg := pocConfig(t)
 	srv, store := pocServer(t, dynamo, cfg, aws)
-	pocRequest(t, srv, "GET", "/api/v0/installer-role-config", pocAccount, "", 409)
+	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 409)
 	first := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 201)
 	again := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 200)
 	if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
@@ -147,7 +147,7 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	if aws.listCalls != 0 {
 		t.Fatal("Pending discovery accessed AWS")
 	}
-	response := pocRequest(t, srv, "GET", "/api/v0/installer-role-config", pocAccount, "", 200)
+	response := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 200)
 	var approved accountv1.InstallerRoleConfigResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &approved); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	otherCfg := cfg
 	otherCfg.EnvironmentID = "ephemeral-second"
 	other, otherStore := pocServer(t, dynamo, otherCfg, aws)
-	pocRequest(t, other, "GET", "/api/v0/installer-role-config", pocAccount, "", 409)
+	pocRequest(t, other, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 409)
 	pocRequest(t, other, "POST", "/api/v0/aws-account-access", pocAccount, `{"prefix":"Example","path":"/custom/"}`, 201)
 	otherRecord, err := otherStore.GetAWSAccountAccess(t.Context(), pocAccount)
 	if err != nil || otherRecord.AssignmentID == record.AssignmentID || otherRecord.InstallerRoleARN != record.InstallerRoleARN {
@@ -192,7 +192,7 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	// Existing cluster routes still require enrollment/grants.
 	pocRequest(t, srv, "GET", "/api/v0/clusters", pocAccount, "", 403)
 	// A different account cannot read or complete this account's assignment.
-	pocRequest(t, srv, "GET", "/api/v0/installer-role-config", "444444444444", "", 409)
+	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", "444444444444", "", 409)
 	pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", "444444444444", body, 409)
 }
 
@@ -208,7 +208,7 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 	})
 	aws := &customerAWSFake{}
 	srv, _ := pocServer(t, dynamo, pocConfig(t), aws)
-	for _, path := range []string{"/api/v0/aws-account-access", "/api/v0/installer-role-config", "/api/v0/cloud_discovery/vpcs"} {
+	for _, path := range []string{"/api/v0/aws-account-access", "/api/v0/seaplane_config/installer_role_config", "/api/v0/cloud_discovery/vpcs"} {
 		method, body := "GET", ""
 		if strings.HasSuffix(path, "aws-account-access") {
 			method, body = "POST", `{"prefix":"Example","path":"/"}`
@@ -234,10 +234,10 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 	} {
 		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 400)
 	}
-	for _, path := range []string{"/api/v0/installer-role-config?accountId=444444444444", "/api/v0/cloud_discovery/vpcs?region=us-west-2"} {
+	for _, path := range []string{"/api/v0/seaplane_config/installer_role_config?accountId=444444444444", "/api/v0/cloud_discovery/vpcs?region=us-west-2"} {
 		pocRequest(t, srv, "GET", path, pocAccount, "", 400)
 	}
-	pocRequest(t, srv, "GET", "/api/v0/installer-role-config", pocAccount, `{}`, 400)
+	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, `{}`, 400)
 	pocRequest(t, srv, "PUT", "/api/v0/aws-account-access", pocAccount, `{"assignmentId":"invalid"}`, 400)
 	if storageCalls.Load() != 0 || aws.validateCalls != 0 || aws.listCalls != 0 {
 		t.Fatal("invalid requests reached storage or AWS")
@@ -323,7 +323,7 @@ func TestAccountAccessRevalidationAndErrors(t *testing.T) {
 				}
 			case "storage error":
 				storageUnavailable.Store(true)
-				result := pocRequest(t, srv, "GET", "/api/v0/installer-role-config", pocAccount, "", 503)
+				result := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer_role_config", pocAccount, "", 503)
 				if strings.Contains(result.Body.String(), "SECRET_TOKEN") {
 					t.Fatal("storage details leaked")
 				}
