@@ -66,6 +66,21 @@ func TestPersistentResolutionFailsClosed(t *testing.T) {
 		if !strings.Contains(logs.String(), `"stage":"resolution"`) || strings.Contains(logs.String(), "bundle_hash") {
 			t.Fatalf("incorrect source/stage: %s", &logs)
 		}
+
+		// Management keeps the 503 while logging the failed action and stage without the raw cause.
+		logs.Reset()
+		w = resourceRequest(srv, http.MethodGet, "authz/policies", "")
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Authorization backend unavailable") || strings.Contains(w.Body.String(), "stored-policy-secret") {
+			t.Fatalf("unsafe management failure: %d %s", w.Code, w.Body)
+		}
+		for _, want := range []string{`"level":"ERROR"`, `"msg":"request authorization failed"`, `"action":"ListPolicies"`, `"stage":"resolution"`} {
+			if !strings.Contains(logs.String(), want) {
+				t.Errorf("management failure log missing %s: %s", want, &logs)
+			}
+		}
+		if strings.Contains(logs.String(), "stored-policy-secret") {
+			t.Errorf("management failure leaked storage details: %s", &logs)
+		}
 	})
 }
 

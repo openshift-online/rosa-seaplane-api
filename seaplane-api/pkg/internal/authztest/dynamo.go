@@ -67,6 +67,21 @@ func dynamoConflict(in *dynamoRequest, old map[string]any) (hasConflict, isSuppo
 	}
 }
 
+// dynamoQuery returns the partition's items, or nil for an unsupported query.
+func dynamoQuery(in dynamoRequest, items map[primaryKey]map[string]any) []map[string]any {
+	pk := dynamoString(in.ExpressionAttributeValues[":pk"])
+	if in.TableName == "" || in.KeyConditionExpression != "pk = :pk" || pk == "" {
+		return nil
+	}
+	found := []map[string]any{}
+	for id, item := range items {
+		if id.table == in.TableName && id.partition == pk {
+			found = append(found, item)
+		}
+	}
+	return found
+}
+
 // Dynamo runs a DynamoDB JSON transport fixture with conditional writes and partition queries.
 func Dynamo(t *testing.T) *dynamodb.Client {
 	t.Helper()
@@ -166,16 +181,10 @@ func Dynamo(t *testing.T) *dynamodb.Client {
 			}
 			respond(http.StatusOK, map[string]any{"Responses": responses})
 		case "Query":
-			pk := dynamoString(in.ExpressionAttributeValues[":pk"])
-			if in.TableName == "" || in.KeyConditionExpression != "pk = :pk" || pk == "" {
+			found := dynamoQuery(in, items)
+			if found == nil {
 				invalid()
 				return
-			}
-			found := []map[string]any{}
-			for id, item := range items {
-				if id.table == in.TableName && id.partition == pk {
-					found = append(found, item)
-				}
 			}
 			respond(http.StatusOK, map[string]any{"Items": found})
 		default:

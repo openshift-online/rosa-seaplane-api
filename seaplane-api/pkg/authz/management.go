@@ -103,7 +103,7 @@ func (m *Service) authorize(ctx context.Context, caller ManagementCaller, id str
 	}
 	resolved, err := store.resolveScopes(ctx, identity, scopes)
 	if err != nil {
-		return fail(managementResultResolution(err), actions[0], attempts[0])
+		return fail(newFailure(StageResolution, err), actions[0], attempts[0])
 	}
 	for i, action := range actions {
 		grants := resolved
