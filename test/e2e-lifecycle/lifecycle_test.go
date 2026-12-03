@@ -43,6 +43,10 @@ limitations under the License.
 //	SEAPLANE_INSTANCE_TYPE    - node instance type (defaults to m5.xlarge)
 //	E2E_ALERTMANAGER_URL      - enables the lifecycle-silence assertions
 //	E2E_RHOBS_API_URL         - enables the Thanos metric assertion
+//	RC_AWS_PROFILE            - RC-account AWS profile for the Thanos metric
+//	                            assertion; required when E2E_RHOBS_API_URL is
+//	                            set, since AWS_PROFILE is the customer profile
+//	                            for the rest of this suite
 //	E2E_SKIP_CLEANUP          - skip DeferCleanup safety-net teardown
 //	ROSA_REGIONAL_TEARDOWN_FIRE_AND_FORGET - "true" skips waiting for the VPC stack
 //	                            deletion to complete
@@ -483,7 +487,11 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		if rhobsURL == "" {
 			Skip("E2E_RHOBS_API_URL not set")
 		}
+		// Use the RC profile to query RHOBS/Thanos.
+		rcProfile := os.Getenv("RC_AWS_PROFILE")
+		Expect(rcProfile).ToNot(BeEmpty(), "RC_AWS_PROFILE is required when E2E_RHOBS_API_URL is set")
 		client := awstest.NewAPIClient(rhobsURL)
+		client.AWSProfile = rcProfile
 		// The rule is max by (namespace, name, cluster)(...), so `name` is this
 		// hosted cluster; it emits value 1 while the KAS is available.
 		query := fmt.Sprintf(`hcp:hostedcluster_available{name=%q}`, hostedClusterName)
