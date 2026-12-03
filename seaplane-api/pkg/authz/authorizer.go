@@ -182,7 +182,7 @@ func (p *Prepared) validateResourceIdentity(action Action, resource Resource) (R
 	if kind == "" {
 		return "", fmt.Errorf("unsupported action")
 	}
-	if resource.AccountID != p.identity.AccountID {
+	if resource.AccountID != p.identity.AccountID && action != ManageAccountFeatureGate {
 		return "", fmt.Errorf("resource ownership does not match identity account")
 	}
 	if owner, exists := resource.Labels[seaplanev1alpha1.AccountIDLabel]; exists && owner != resource.AccountID {

@@ -108,6 +108,92 @@ func (c *Client) ListRenderedNodePools(ctx context.Context) (*hypershiftv1beta1.
 	return &list, nil
 }
 
+// CreateAccountFeatureGateForAccount creates a feature-gate configuration for
+// an explicitly selected account. The target account is validated independently
+// from the caller identity so platform administrators can manage other accounts.
+func (c *Client) CreateAccountFeatureGateForAccount(ctx context.Context, accountID string, cfg *seaplanev1alpha1.AccountFeatureGate) error {
+	cfg.Spec.AccountID = accountID
+	if err := validateAccountFeatureGateCandidate(cfg, accountID); err != nil {
+		return err
+	}
+	return c.client.Create(ctx, cfg)
+}
+
+func validateAccountFeatureGateCandidate(obj client.Object, accountID string) error {
+	if accountID == "" || obj.GetNamespace() != accountNamespace(accountID) || obj.GetLabels()[accountIDLabel] != accountID {
+		return fmt.Errorf("feature-gate candidate identity does not match target account")
+	}
+	return nil
+}
+
+func validateAccountFeatureGateSnapshot(obj client.Object, accountID string) error {
+	if err := seaplanedb.ValidateObjectResourceVersion(obj); err != nil {
+		return err
+	}
+	if accountID == "" || obj.GetNamespace() != accountNamespace(accountID) || obj.GetName() == "" {
+		return fmt.Errorf("feature-gate snapshot identity does not match target account")
+	}
+	if owner, exists := obj.GetLabels()[accountIDLabel]; exists && owner != accountID {
+		return fmt.Errorf("feature-gate snapshot owner does not match target account")
+	}
+	return nil
+}
+
+// GetAccountFeatureGate retrieves the account's feature-gate configuration.
+func (c *Client) GetAccountFeatureGate(ctx context.Context, name string) (*seaplanev1alpha1.AccountFeatureGate, error) {
+	return c.GetAccountFeatureGateForAccount(ctx, middleware.GetAccountID(ctx), name)
+}
+
+// GetAccountFeatureGateForAccount retrieves a configuration for an explicitly
+// selected account without changing the authenticated caller identity.
+func (c *Client) GetAccountFeatureGateForAccount(ctx context.Context, accountID, name string) (*seaplanev1alpha1.AccountFeatureGate, error) {
+	var cfg seaplanev1alpha1.AccountFeatureGate
+	err := c.client.Get(ctx, k8stypes.NamespacedName{Namespace: accountNamespace(accountID), Name: name}, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// ListAccountFeatureGatesForAccount lists configurations for an explicitly
+// selected account without changing the authenticated caller identity.
+func (c *Client) ListAccountFeatureGatesForAccount(ctx context.Context, accountID string) (*seaplanev1alpha1.AccountFeatureGateList, error) {
+	var list seaplanev1alpha1.AccountFeatureGateList
+	if err := c.client.List(ctx, &list, client.InNamespace(accountNamespace(accountID))); err != nil {
+		return nil, err
+	}
+	return &list, nil
+}
+
+// UpdateAccountFeatureGateForAccount updates a configuration for an explicitly
+// selected account using the object's resource version for CAS.
+func (c *Client) UpdateAccountFeatureGateForAccount(ctx context.Context, accountID string, cfg *seaplanev1alpha1.AccountFeatureGate) error {
+	if err := validateAccountFeatureGateSnapshot(cfg, accountID); err != nil {
+		return err
+	}
+	cfg.Spec.AccountID = accountID
+	return c.client.Update(ctx, cfg)
+}
+
+// DeleteAccountFeatureGateForAccount deletes a configuration for an explicitly
+// selected account.
+func (c *Client) DeleteAccountFeatureGateForAccount(ctx context.Context, accountID, name string) error {
+	cfg, err := c.GetAccountFeatureGateForAccount(ctx, accountID, name)
+	if err != nil {
+		return err
+	}
+	return c.DeleteAccountFeatureGateObjectForAccount(ctx, accountID, cfg)
+}
+
+// DeleteAccountFeatureGateObjectForAccount deletes a previously fetched
+// configuration for an explicitly selected account.
+func (c *Client) DeleteAccountFeatureGateObjectForAccount(ctx context.Context, accountID string, cfg *seaplanev1alpha1.AccountFeatureGate) error {
+	if err := validateAccountFeatureGateSnapshot(cfg, accountID); err != nil {
+		return err
+	}
+	return c.client.Delete(ctx, cfg)
+}
+
 // --- Cluster operations ---
 
 // CreateCluster creates a Cluster in the account namespace from ctx.
@@ -657,4 +743,9 @@ const accountNSPrefix = "account-"
 
 func accountNamespace(accountID string) string {
 	return accountNSPrefix + accountID
+}
+
+// AccountNamespace returns the storage namespace for an AWS account.
+func AccountNamespace(accountID string) string {
+	return accountNamespace(accountID)
 }

@@ -48,6 +48,8 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	renderedNodePoolHandler := apphandlers.NewRenderedNodePoolHandler(dbClient, authorization, logger)
 	oidcConfigHandler := apphandlers.NewOidcConfigHandler(dbClient, cfg.Regional.OIDCIssuerBaseURL, authorization, logger, cfg.Regional.AWSRegion)
 	dnsReservationHandler := apphandlers.NewDNSReservationHandler(dbClient, authorization, logger)
+	accountFeatureGateHandler := apphandlers.NewAccountFeatureGateHandler(dbClient, logger)
+	accountFeatureGateAdminHandler := apphandlers.NewAccountFeatureGateAdminHandler(dbClient, cfg.Regional.AccountID, authorization, logger)
 	accountsHandler := apphandlers.NewAccountsHandler(dbClient, cfg.Regional.AccountID, logger)
 
 	// Create API router
@@ -182,6 +184,21 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	dnsReservationRouter.HandleFunc("/{id}", dnsReservationHandler.Get).Methods(http.MethodGet)
 	dnsReservationRouter.HandleFunc("/{id}/labels", dnsReservationHandler.Labels).Methods(http.MethodGet, http.MethodPatch)
 	dnsReservationRouter.HandleFunc("/{id}", dnsReservationHandler.Delete).Methods(http.MethodDelete)
+
+	// Customer account feature-gate access is a singular, read-only endpoint.
+	// The account is derived from the authenticated identity.
+	resourceRouter.HandleFunc("/api/v0/feature_gate", accountFeatureGateHandler.GetCurrent).Methods(http.MethodGet)
+
+	// Platform-admin feature-gate management is deliberately separate from the
+	// customer read-only routes above. The account ID is an explicit target and
+	// authorization is enforced by the ManageAccountFeatureGate Cedar action.
+	accountFeatureGateAdminRouter := apiRouter.PathPrefix("/api/v0/account_feature_gates").Subrouter()
+	accountFeatureGateAdminRouter.Use(middleware.RequireIdentity(logger, func(context.Context, string) bool { return true }))
+	accountFeatureGateAdminRouter.HandleFunc("/{accountID}", accountFeatureGateAdminHandler.Create).Methods(http.MethodPost)
+	accountFeatureGateAdminRouter.HandleFunc("/{accountID}", accountFeatureGateAdminHandler.Get).Methods(http.MethodGet)
+	accountFeatureGateAdminRouter.HandleFunc("/{accountID}", accountFeatureGateAdminHandler.Update).Methods(http.MethodPut)
+	accountFeatureGateAdminRouter.HandleFunc("/{accountID}", accountFeatureGateAdminHandler.Delete).Methods(http.MethodDelete)
+	accountFeatureGateAdminRouter.HandleFunc("/{accountID}", accountFeatureGateAdminHandler.Patch).Methods(http.MethodPatch)
 
 	// Health and info routes on API server (no auth required)
 	apiRouter.HandleFunc("/api/v0/live", healthHandler.Liveness).Methods(http.MethodGet)

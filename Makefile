@@ -473,7 +473,7 @@ generate-openapi: codegen-conversion
 	./bin/openapi-merge \
 		-spec $(OPENAPI_SPEC) \
 		-generated $(OPENAPI_GENERATED) \
-		-schemas Cluster,ClusterList,ClusterSpec,ClusterStatus,NodePool,NodePoolList,NodePoolSpec,NodePoolStatus,OidcConfig,OidcConfigList,OidcConfigStatus,DNSReservation,DNSReservationList,DNSReservationSpec,DNSReservationStatus,PlacementReference,Capabilities,HostedClusterSpecPassthrough,NodePoolSpecPassthrough,ClusterConfiguration,MachineConfigSpec,PlatformSpec,NodePoolPlatform
+		-schemas Cluster,ClusterList,ClusterSpec,ClusterStatus,NodePool,NodePoolList,NodePoolSpec,NodePoolStatus,OidcConfig,OidcConfigList,OidcConfigStatus,DNSReservation,DNSReservationList,DNSReservationSpec,DNSReservationStatus,AccountFeatureGate,AccountFeatureGateList,AccountFeatureGateSpec,AccountFeatureGateStatus,PlacementReference,Capabilities,HostedClusterSpecPassthrough,NodePoolSpecPassthrough,ClusterConfiguration,MachineConfigSpec,PlatformSpec,NodePoolPlatform
 
 verify-openapi: generate-openapi
 	git diff --exit-code $(OPENAPI_SPEC)

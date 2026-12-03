@@ -140,6 +140,13 @@
     "ownerGVK": ""
   },
   {
+    "fieldPath": "spec.accountId",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "AccountFeatureGate",
+    "ownerGVK": "seaplane.io/v1alpha1.AccountFeatureGate"
+  },
+  {
     "fieldPath": "disabled",
     "writeMode": "immutable",
     "ownerType": "Capabilities",
