@@ -21,9 +21,10 @@ import (
 
 // ClusterResources generates the Kubernetes resources for a cluster on the MC.
 // baseDomain is the fully assembled DNS base domain from the DNSReservation
-// (e.g. "f7a3.0.openshiftapps.com").
+// (e.g. "f7a3.0.openshiftapps.com"). hcpSlot is the Placement's HCP slot the
+// control plane runs on.
 func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal bool,
-	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig) ([]Resource, error) {
+	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32) ([]Resource, error) {
 	clusterID, ns, err := managementClusterIdentity(cluster)
 	if err != nil {
 		return nil, err
@@ -34,7 +35,7 @@ func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal 
 		return nil, fmt.Errorf("cluster %s/%s has no valid HostedCluster name", cluster.Namespace, cluster.Name)
 	}
 
-	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, oidcSigningKeyExternal, baseDomain, controlPlaneOperatorImage, ecrMirror)
+	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, oidcSigningKeyExternal, baseDomain, controlPlaneOperatorImage, ecrMirror, hcpSlot)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +295,7 @@ func ingressServingCert(clusterID, hostedClusterName, baseDomain, ns string) Res
 }
 
 func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClusterName string, oidcSigningKeyExternal bool,
-	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig) (Resource, error) {
+	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32) (Resource, error) {
 	clusterName := cluster.Name // customer-facing identity
 	apiHost := fmt.Sprintf("api.%s.%s", hostedClusterName, baseDomain)
 
@@ -361,6 +362,15 @@ func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClust
 		}
 	}
 
+	// Pin the control plane to its HCP slot's nodes. The hcp-slots NodePools label
+	// nodes with their slot; Karpenter sets the HCP namespace label on launch.
+	hcpNamespace := hostedControlPlaneNamespace(ns, hostedClusterName)
+	hcSpec.NodeSelector = map[string]string{
+		controlPlaneNodeLabel:                "true",
+		hypershiftv1beta1.HostedClusterLabel: hcpNamespace,
+		hcpSlotNodeLabel:                     HCPSlotName(hcpSlot),
+	}
+
 	// --- Defaults (only set if customer didn't specify) ---
 	if hcSpec.Etcd.ManagementType == "" {
 		hcSpec.Etcd = defaultEtcdSpec()
@@ -420,6 +430,8 @@ func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClust
 	annotations := map[string]string{
 		hypershiftv1beta1.PodSecurityAdmissionLabelOverrideAnnotation: "privileged",
 		hypershiftv1beta1.CleanupCloudResourcesAnnotation:             "true",
+		// The router NLB registers only this HCP's nodes.
+		hypershiftv1beta1.AWSLoadBalancerTargetNodesAnnotation: hypershiftv1beta1.HostedClusterLabel + "=" + hcpNamespace,
 	}
 	// Development override: pin the control-plane-operator image so hosted
 	// clusters run a chosen CPO build (e.g. from an openshift/hypershift PR).
