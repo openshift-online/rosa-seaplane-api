@@ -9,14 +9,18 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
+	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 var (
 	ErrInvalidInput  = errors.New("invalid account-access input")
 	ErrConflict      = errors.New("account-access assignment or configuration changed")
 	ErrSetupRequired = errors.New("installer-role setup is required")
+	ErrNotFound      = errors.New("account access resource not found")
 	ErrCorruptRecord = errors.New("invalid stored account-access record")
 	accountPattern   = regexp.MustCompile(`^[0-9]{12}$`)
 	prefixPattern    = regexp.MustCompile(`^[A-Za-z0-9_+=,.@-]+$`)
@@ -27,14 +31,15 @@ const InstallerRoleSuffix = "-HCP-ROSA-Installer-Role"
 
 // AWSAccountAccess is an environment/account association, not a Kubernetes resource.
 type AWSAccountAccess struct {
-	AssignmentID          string `json:"assignmentId"`
-	ResourceVersion       string `json:"resourceVersion"`
-	AccountID             string `json:"accountId"`
-	EnvironmentID         string `json:"environmentId"`
-	Prefix                string `json:"prefix"`
-	Path                  string `json:"path"`
-	InstallerRoleARN      string `json:"installerRoleArn"`
-	ConfigurationRevision string `json:"configurationRevision"`
+	AssignmentID          string      `json:"assignmentId"`
+	CreatedAt             metav1.Time `json:"createdAt,omitzero"`
+	ResourceVersion       string      `json:"resourceVersion"`
+	AccountID             string      `json:"accountId"`
+	EnvironmentID         string      `json:"environmentId"`
+	Prefix                string      `json:"prefix"`
+	Path                  string      `json:"path"`
+	InstallerRoleARN      string      `json:"installerRoleArn"`
+	ConfigurationRevision string      `json:"configurationRevision"`
 }
 
 // DeriveRole validates the customer-selected name/path and binds the role to an
@@ -79,8 +84,14 @@ func ValidVersion(value string) bool {
 
 func ValidConfigurationRevision(value string) bool { return revisionPattern.MatchString(value) }
 
-func (r AWSAccountAccess) Response() accountv1.AWSAccountAccessResponse {
-	return accountv1.AWSAccountAccessResponse{AssignmentID: r.AssignmentID, ResourceVersion: r.ResourceVersion, ConfigurationRevision: r.ConfigurationRevision}
+// Resource projects the DynamoDB record into the public Kubernetes-shaped resource.
+func (r AWSAccountAccess) Resource() *public.AWSAccountAssociation {
+	return &public.AWSAccountAssociation{
+		TypeMeta:   metav1.TypeMeta{APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(), Kind: "AWSAccountAssociation"},
+		ObjectMeta: metav1.ObjectMeta{Name: seaplanev1alpha1.AWSAccountAssociationName, Namespace: "account-" + r.AccountID, UID: types.UID(r.AssignmentID), ResourceVersion: r.ResourceVersion, CreationTimestamp: r.CreatedAt},
+		Spec:       public.AWSAccountAssociationSpec{Prefix: r.Prefix, Path: r.Path, ConfigurationRevision: r.ConfigurationRevision},
+		Status:     public.AWSAccountAssociationStatus{AccountID: r.AccountID, EnvironmentID: r.EnvironmentID, InstallerRoleARN: r.InstallerRoleARN},
+	}
 }
 
 // RequiredTags identifies a shared managed role, without exclusive environment ownership.

@@ -116,8 +116,16 @@ func TestStoreRegistersConditionally(t *testing.T) {
 		t.Fatalf("incorrect conditional write: %+v", in)
 	}
 	var saved accountaccess.AWSAccountAccess
-	if err := json.Unmarshal([]byte(in.Item["record"]["S"]), &saved); err != nil || saved != record {
+	if err := json.Unmarshal([]byte(in.Item["record"]["S"]), &saved); err != nil {
 		t.Fatalf("incorrect stored payload: %+v %v", saved, err)
+	}
+	if record.CreatedAt.IsZero() || !saved.CreatedAt.Equal(&record.CreatedAt) {
+		t.Fatalf("incorrect creation timestamp: stored %v, returned %v", saved.CreatedAt, record.CreatedAt)
+	}
+	// JSON preserves the instant but may decode it into a different time zone.
+	saved.CreatedAt = record.CreatedAt
+	if saved != record {
+		t.Fatalf("incorrect stored payload: %+v", saved)
 	}
 }
 
@@ -206,7 +214,7 @@ func TestStoreUpdatesConfigurationRevisionConditionally(t *testing.T) {
 				if !errors.Is(err, accountaccess.ErrConflict) {
 					t.Fatalf("concurrent update accepted: %v", err)
 				}
-			} else if err != nil || created || got.AssignmentID != expected.AssignmentID || got.ResourceVersion == expected.ResourceVersion {
+			} else if err != nil || created || got.AssignmentID != expected.AssignmentID || got.ResourceVersion == expected.ResourceVersion || !got.CreatedAt.Equal(&expected.CreatedAt) {
 				t.Fatalf("registration failed: %+v %v %v", got, created, err)
 			}
 		})

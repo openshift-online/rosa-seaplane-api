@@ -1,5 +1,23 @@
 [
   {
+    "fieldPath": "spec.configurationRevision",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
+    "fieldPath": "spec.path",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
+    "fieldPath": "spec.prefix",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
     "fieldPath": "ami",
     "writeMode": "mutable",
     "ownerType": "AWSNodePoolPlatform",
@@ -1842,6 +1860,12 @@
     "writeMode": "mutable",
     "ownerType": "SchedulerConfiguration",
     "ownerGVK": ""
+  },
+  {
+    "fieldPath": "spec.installerRole",
+    "writeMode": "service-set",
+    "ownerType": "SeaplaneConfig",
+    "ownerGVK": "seaplane.io/v1alpha1.SeaplaneConfig"
   },
   {
     "fieldPath": "encrypted",

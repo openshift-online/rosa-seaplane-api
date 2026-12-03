@@ -22,6 +22,8 @@ var (
 			&ManagementCluster{}, &ManagementClusterList{},
 			&Placement{}, &PlacementList{},
 			&OperatorRoleDiscovery{}, &OperatorRoleDiscoveryList{},
+			&AWSAccountAssociation{}, &AWSAccountAssociationList{},
+			&SeaplaneConfig{}, &SeaplaneConfigList{},
 		)
 		return nil
 	})

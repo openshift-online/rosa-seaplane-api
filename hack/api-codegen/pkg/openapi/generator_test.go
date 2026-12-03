@@ -235,60 +235,66 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 }
 
 func TestAccountAccessSchemas(t *testing.T) {
-	// Generate both input packages together: resource field filtering must still
-	// protect CRD schemas without hiding account-access response fields.
 	output := generateConfigurationSchema(t)
-	for name, required := range map[string][]string{
-		"InitializeAWSAccountAccessRequest": {"path", "prefix"},
-		"AWSAccountAccessResponse":          {"assignmentId", "resourceVersion", "state"},
-		"InstallerRoleConfigResponse":       {"accountId", "assignment", "configurationRevision", "environmentId", "externalId", "installerManagedPolicyArn", "installerRoleArn", "jumpRoleArn", "path", "requiredTags", "roleName", "trustPolicy"},
-		"ValidateAWSAccountAccessRequest":   {"assignmentId", "configurationRevision", "resourceVersion"},
-		"ListVPCsResponse":                  {"items"},
-		"VPC":                               {"cidrBlock", "id", "isDefault"},
-	} {
+	for _, name := range []string{"AWSAccountAssociation", "AWSAccountAssociationList", "SeaplaneConfig", "SeaplaneConfigList"} {
 		schema, ok := output.Definitions[name]
-		if !ok || schema.Type != "object" || !reflect.DeepEqual(schema.Required, required) || len(schema.Properties) != len(required) {
-			t.Fatalf("incorrect fields or required properties in %s: %+v", name, schema)
+		if !ok || schema.Type != "object" {
+			t.Fatalf("missing resource schema %s", name)
+		}
+		if _, ok := schema.Properties["metadata"]; !ok {
+			t.Errorf("%s lacks metadata", name)
+		}
+		if _, ok := schema.Properties["apiVersion"]; !ok {
+			t.Errorf("%s lacks apiVersion", name)
+		}
+		if _, ok := schema.Properties["kind"]; !ok {
+			t.Errorf("%s lacks kind", name)
 		}
 	}
-	for _, name := range []string{"InitializeAWSAccountAccessRequest", "ValidateAWSAccountAccessRequest"} {
-		schema := output.Definitions[name]
-		if schema.AdditionalProperties == nil || schema.AdditionalProperties.Allows {
-			t.Errorf("%s must reject undeclared request fields", name)
-		}
+	spec := output.Definitions["AWSAccountAssociationSpec"]
+	if spec.AdditionalProperties == nil || spec.AdditionalProperties.Allows {
+		t.Error("association spec must reject undocumented inputs")
 	}
-	initialize := output.Definitions["InitializeAWSAccountAccessRequest"]
-	prefix, path := initialize.Properties["prefix"], initialize.Properties["path"]
-	if prefix.Pattern != "^[A-Za-z0-9_+=,.@-]+$" || prefix.MinLength == nil || *prefix.MinLength != 1 || prefix.MaxLength == nil || *prefix.MaxLength != 40 || path.MinLength == nil || *path.MinLength != 1 || path.MaxLength == nil || *path.MaxLength != 512 {
+	if !reflect.DeepEqual(spec.Required, []string{"configurationRevision", "path", "prefix"}) {
+		t.Fatalf("incorrect association inputs: %+v", spec)
+	}
+	prefix, path := spec.Properties["prefix"], spec.Properties["path"]
+	if prefix.Pattern != "^[A-Za-z0-9_+=,.@-]+$" || prefix.MaxLength == nil || *prefix.MaxLength != 40 || path.MaxLength == nil || *path.MaxLength != 512 {
 		t.Error("role selection constraints changed")
 	}
-	for _, name := range []string{"AWSAccountAccessResponse", "ValidateAWSAccountAccessRequest"} {
-		for _, field := range []string{"assignmentId", "resourceVersion"} {
-			if output.Definitions[name].Properties[field].Format != "uuid" {
-				t.Errorf("%s.%s lost its UUID format", name, field)
-			}
+	status := output.Definitions["AWSAccountAssociationStatus"]
+	for _, name := range []string{"accountId", "environmentId", "installerRoleArn"} {
+		if status.Properties[name].Type != "string" {
+			t.Errorf("association status lacks %s", name)
 		}
 	}
-	state := output.Definitions["AWSAccountAccessResponse"].Properties["state"]
-	if state.Type != "string" || len(state.Enum) != 2 || string(state.Enum[0].Raw) != `"Pending"` || string(state.Enum[1].Raw) != `"Ready"` {
-		t.Errorf("incorrect assignment state schema: %+v", state)
+	if _, ok := status.Properties["state"]; ok {
+		t.Error("association regained provisioning state")
 	}
-	configuration := output.Definitions["InstallerRoleConfigResponse"]
-	account := configuration.Properties["accountId"]
-	if account.Type != "string" || account.Pattern != "^[0-9]{12}$" {
-		t.Error("public accountId was removed or changed by resource field filtering")
+	configuration := output.Definitions["InstallerRoleConfiguration"]
+	if configuration.Properties["accountId"].Type != "string" {
+		t.Error("configuration accountId was removed by resource filtering")
+	}
+	nested := output.Definitions["SeaplaneConfig"].Properties["spec"].Properties["installerRole"]
+	if nested.Properties["accountId"].Type != "string" || nested.Properties["configurationRevision"].Type != "string" {
+		t.Error("configuration lost fields in nested spec")
 	}
 	trust := configuration.Properties["trustPolicy"]
 	if trust.Type != "object" || trust.AdditionalProperties == nil || !trust.AdditionalProperties.Allows || trust.Items != nil {
-		t.Errorf("json.RawMessage trust policy must remain an open JSON object: %+v", trust)
+		t.Errorf("trust policy must remain an open JSON object: %+v", trust)
 	}
 	tags := configuration.Properties["requiredTags"]
 	if tags.Type != "object" || tags.AdditionalProperties == nil || tags.AdditionalProperties.Schema == nil || tags.AdditionalProperties.Schema.Type != "string" {
 		t.Error("requiredTags must remain a string map")
 	}
+	for _, name := range []string{"RegisterAWSAccountAccessRequest", "AWSAccountAccessResponse", "InstallerRoleConfigResponse"} {
+		if _, ok := output.Definitions[name]; ok {
+			t.Errorf("obsolete DTO %s still generated", name)
+		}
+	}
 	vpcs := output.Definitions["ListVPCsResponse"].Properties["items"]
 	if vpcs.Type != "array" || vpcs.Items == nil || vpcs.Items.Schema == nil || !reflect.DeepEqual(vpcs.Items.Schema.Properties, output.Definitions["VPC"].Properties) {
-		t.Error("VPC items must use the Go VPC shape")
+		t.Error("VPC discovery shape changed")
 	}
 }
 
