@@ -7,15 +7,22 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"time"
 
+	"github.com/gorilla/mux"
 	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
+	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/awsaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 type CustomerAWSAccess interface {
@@ -59,7 +66,7 @@ func (h *AccountAccessHandler) Register(w http.ResponseWriter, r *http.Request) 
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	var input *accountv1.RegisterAWSAccountAccessRequest
+	var input *public.AWSAccountAssociation
 	if err := decoder.Decode(&input); err != nil || input == nil {
 		h.fail(w, r, accountaccess.ErrInvalidInput)
 		return
@@ -69,19 +76,29 @@ func (h *AccountAccessHandler) Register(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, r, accountaccess.ErrInvalidInput)
 		return
 	}
-	if _, _, err := accountaccess.DeriveRole(middleware.GetAccountID(r.Context()), input.Prefix, input.Path); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if !accountaccess.ValidConfigurationRevision(input.ConfigurationRevision) {
+	account := middleware.GetAccountID(r.Context())
+	metadata := input.ObjectMeta
+	metadata.Name, metadata.Namespace = "", ""
+	if input.Name != seaplanev1alpha1.AWSAccountAssociationName || validation.ValidateAccountNamespace(input.Namespace, account) != nil ||
+		!reflect.DeepEqual(metadata, metav1.ObjectMeta{}) || input.Status != (public.AWSAccountAssociationStatus{}) ||
+		(input.Kind != "" && input.Kind != "AWSAccountAssociation") ||
+		(input.APIVersion != "" && input.APIVersion != seaplanev1alpha1.SchemeGroupVersion.String()) {
 		h.fail(w, r, accountaccess.ErrInvalidInput)
 		return
 	}
-	if input.ConfigurationRevision != accountaccess.ConfigurationRevision(h.config) {
+	if _, _, err := accountaccess.DeriveRole(middleware.GetAccountID(r.Context()), input.Spec.Prefix, input.Spec.Path); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if !accountaccess.ValidConfigurationRevision(input.Spec.ConfigurationRevision) {
+		h.fail(w, r, accountaccess.ErrInvalidInput)
+		return
+	}
+	if input.Spec.ConfigurationRevision != accountaccess.ConfigurationRevision(h.config) {
 		h.fail(w, r, accountaccess.ErrConflict)
 		return
 	}
-	record, created, err := h.store.RegisterAWSAccountAccess(r.Context(), middleware.GetAccountID(r.Context()), input.Prefix, input.Path, input.ConfigurationRevision)
+	record, created, err := h.store.RegisterAWSAccountAccess(r.Context(), middleware.GetAccountID(r.Context()), input.Spec.Prefix, input.Spec.Path, input.Spec.ConfigurationRevision)
 	if err == nil {
 		err = record.Validate(h.config.EnvironmentID, middleware.GetAccountID(r.Context()))
 	}
@@ -93,7 +110,7 @@ func (h *AccountAccessHandler) Register(w http.ResponseWriter, r *http.Request) 
 	if created {
 		status = http.StatusCreated
 	}
-	h.respond(w, r, status, record.Response())
+	h.respond(w, r, status, record.Resource())
 }
 
 func (h *AccountAccessHandler) Configuration(w http.ResponseWriter, r *http.Request) {
@@ -102,13 +119,50 @@ func (h *AccountAccessHandler) Configuration(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	name := mux.Vars(r)["name"]
+	if name != "installer_role_config" && name != seaplanev1alpha1.InstallerRoleConfigName {
+		h.fail(w, r, accountaccess.ErrNotFound)
+		return
+	}
 	account := middleware.GetAccountID(r.Context())
-	h.respond(w, r, http.StatusOK, accountv1.InstallerRoleConfigResponse{
-		AccountID: account, EnvironmentID: h.config.EnvironmentID,
-		ExternalID: account, JumpRoleARN: h.config.JumpRoleARN, InstallerManagedPolicyARN: h.config.InstallerManagedPolicyARN,
-		TrustPolicy: accountaccess.TrustPolicy(h.config.JumpRoleARN, account), RequiredTags: accountaccess.RequiredTags(),
-		ConfigurationRevision: accountaccess.ConfigurationRevision(h.config),
+	revision := accountaccess.ConfigurationRevision(h.config)
+	h.respond(w, r, http.StatusOK, &public.SeaplaneConfig{
+		TypeMeta:   metav1.TypeMeta{APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(), Kind: "SeaplaneConfig"},
+		ObjectMeta: metav1.ObjectMeta{Name: seaplanev1alpha1.InstallerRoleConfigName, Namespace: "account-" + account, ResourceVersion: revision},
+		Spec: public.SeaplaneConfigSpec{InstallerRole: public.InstallerRoleConfiguration{
+			AccountID: account, EnvironmentID: h.config.EnvironmentID,
+			ExternalID: account, JumpRoleARN: h.config.JumpRoleARN, InstallerManagedPolicyARN: h.config.InstallerManagedPolicyARN,
+			TrustPolicy: runtime.RawExtension{Raw: accountaccess.TrustPolicy(h.config.JumpRoleARN, account)}, RequiredTags: accountaccess.RequiredTags(),
+			ConfigurationRevision: revision,
+		}},
 	})
+}
+
+// Get returns the caller's association by its singleton name or stored UID.
+func (h *AccountAccessHandler) Get(w http.ResponseWriter, r *http.Request) {
+	r, cancel, ok := h.prepare(w, r, true)
+	defer cancel()
+	if !ok {
+		return
+	}
+	account := middleware.GetAccountID(r.Context())
+	record, err := h.store.GetAWSAccountAccess(r.Context(), account)
+	if errors.Is(err, accountaccess.ErrSetupRequired) {
+		err = accountaccess.ErrNotFound
+	}
+	if err == nil {
+		err = record.Validate(h.config.EnvironmentID, account)
+	}
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	id := mux.Vars(r)["id"]
+	if id != seaplanev1alpha1.AWSAccountAssociationName && id != record.AssignmentID {
+		h.fail(w, r, accountaccess.ErrNotFound)
+		return
+	}
+	h.respond(w, r, http.StatusOK, record.Resource())
 }
 
 func (h *AccountAccessHandler) ListVPCs(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +207,8 @@ func (h *AccountAccessHandler) fail(w http.ResponseWriter, r *http.Request, err 
 		def = api.APIError{Code: "ACCOUNT-ACCESS-CONFLICT", HTTPStatus: 409, Message: "Role selection or approved configuration changed; read the configuration and retry"}
 	case errors.Is(err, accountaccess.ErrSetupRequired):
 		def = api.APIError{Code: "ACCOUNT-SETUP-REQUIRED", HTTPStatus: 409, Message: "Register this account's installer role before discovery"}
+	case errors.Is(err, accountaccess.ErrNotFound):
+		def = api.APIError{Code: "ACCOUNT-ACCESS-NOT-FOUND", HTTPStatus: 404, Message: "Account association or configuration was not found"}
 	case errors.Is(err, accountaccess.ErrCorruptRecord):
 		def = api.APIError{Code: "ACCOUNT-ACCESS-RECORD", HTTPStatus: 500, Message: "Stored assignment does not match the owning account and environment"}
 	case errors.Is(err, awsaccess.ErrAssumeRole):

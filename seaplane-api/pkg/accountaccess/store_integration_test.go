@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/google/uuid"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 )
 
 const dynamoLocalImage = "public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local@sha256:744bf7138f0e893a6438de89bc3374501105b42bc7473cef6d561f30ff2dec6a"
@@ -103,7 +104,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	close(assignments)
 	var first accountaccess.AWSAccountAccess
 	for r := range assignments {
-		if first.AssignmentID != "" && first != r {
+		if first.AssignmentID != "" && !apiequality.Semantic.DeepEqual(first, r) {
 			t.Fatal("concurrent registration returned different assignments")
 		}
 		first = r
@@ -113,7 +114,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	}
 	// A new store represents a restart or another service region using this table.
 	reloaded, err := store(t, client, cfg).GetAWSAccountAccess(t.Context(), owner)
-	if err != nil || reloaded != first {
+	if err != nil || !apiequality.Semantic.DeepEqual(reloaded, first) || reloaded.CreatedAt.IsZero() {
 		t.Fatalf("record did not persist: %+v %v", reloaded, err)
 	}
 	if _, _, err := s.RegisterAWSAccountAccess(t.Context(), owner, "Different", "/custom/", accountaccess.ConfigurationRevision(cfg)); !errors.Is(err, accountaccess.ErrConflict) {
@@ -134,7 +135,7 @@ func TestAccountAccessDynamoDBLocal(t *testing.T) {
 	}
 	wg.Wait()
 	updated, err := updatedStore.GetAWSAccountAccess(t.Context(), owner)
-	if err != nil || updated.AssignmentID != first.AssignmentID || updated.ResourceVersion == first.ResourceVersion || updated.ConfigurationRevision != accountaccess.ConfigurationRevision(updatedCfg) {
+	if err != nil || updated.AssignmentID != first.AssignmentID || updated.ResourceVersion == first.ResourceVersion || updated.ConfigurationRevision != accountaccess.ConfigurationRevision(updatedCfg) || !updated.CreatedAt.Equal(&first.CreatedAt) {
 		t.Fatalf("revision update failed: %+v %v", updated, err)
 	}
 	if _, err := s.GetAWSAccountAccess(t.Context(), "999999999999"); !errors.Is(err, accountaccess.ErrSetupRequired) {

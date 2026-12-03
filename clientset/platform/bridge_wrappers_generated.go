@@ -32,6 +32,58 @@ import (
 	typedclient "github.com/openshift-online/rosa-seaplane-api/clientset/generated/typed/v1alpha1/public"
 )
 
+// AWSAccountAssociationInterface is the platform-scoped client for AWSAccountAssociation resources.
+// Only operations and options supported by the Seaplane platform API are exposed.
+// Watch is intentionally absent — the platform API does not support the Kubernetes
+// watch stream protocol; use WaitUntil for polling-based synchronization instead.
+type AWSAccountAssociationInterface interface {
+	Create(ctx context.Context, obj *v1alpha1.AWSAccountAssociation, opts CreateOptions) (*v1alpha1.AWSAccountAssociation, error)
+	Update(ctx context.Context, obj *v1alpha1.AWSAccountAssociation, opts UpdateOptions) (*v1alpha1.AWSAccountAssociation, error)
+	Delete(ctx context.Context, name string, opts DeleteOptions) error
+	Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.AWSAccountAssociation, error)
+	List(ctx context.Context, opts ListOptions) (*v1alpha1.AWSAccountAssociationList, error)
+	Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.AWSAccountAssociation, error)
+}
+
+type aWSAccountAssociationClient struct {
+	inner typedclient.AWSAccountAssociationInterface
+}
+
+func (c *aWSAccountAssociationClient) Create(ctx context.Context, obj *v1alpha1.AWSAccountAssociation, opts CreateOptions) (*v1alpha1.AWSAccountAssociation, error) {
+	return c.inner.Create(ctx, obj, metav1.CreateOptions{})
+}
+
+func (c *aWSAccountAssociationClient) Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.AWSAccountAssociation, error) {
+	return c.inner.Get(ctx, name, metav1.GetOptions{})
+}
+
+func (c *aWSAccountAssociationClient) List(ctx context.Context, opts ListOptions) (*v1alpha1.AWSAccountAssociationList, error) {
+	if opts.Limit < 0 || opts.Limit > 100 {
+		return nil, fmt.Errorf("List: Limit must be between 0 and 100, got %d", opts.Limit)
+	}
+	if opts.Offset < 0 {
+		return nil, fmt.Errorf("List: Offset must be non-negative, got %d", opts.Offset)
+	}
+	mo := metav1.ListOptions{Limit: opts.Limit}
+	if opts.Offset > 0 {
+		mo.Continue = strconv.FormatInt(opts.Offset, 10)
+	}
+	return c.inner.List(ctx, mo)
+}
+
+func (c *aWSAccountAssociationClient) Update(ctx context.Context, obj *v1alpha1.AWSAccountAssociation, opts UpdateOptions) (*v1alpha1.AWSAccountAssociation, error) {
+	return c.inner.Update(ctx, obj, metav1.UpdateOptions{})
+}
+
+func (c *aWSAccountAssociationClient) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.AWSAccountAssociation, error) {
+	return c.inner.Patch(ctx, name, pt, data, metav1.PatchOptions{})
+}
+
+func (c *aWSAccountAssociationClient) Delete(ctx context.Context, name string, opts DeleteOptions) error {
+	return c.inner.Delete(ctx, name, metav1.DeleteOptions{})
+}
+
+
 // ClusterInterface is the platform-scoped client for Cluster resources.
 // Only operations and options supported by the Seaplane platform API are exposed.
 // Watch is intentionally absent — the platform API does not support the Kubernetes
@@ -406,13 +458,67 @@ func (c *oidcConfigClient) WaitUntil(ctx context.Context, id string, condition f
 	}
 }
 
+// SeaplaneConfigInterface is the platform-scoped client for SeaplaneConfig resources.
+// Only operations and options supported by the Seaplane platform API are exposed.
+// Watch is intentionally absent — the platform API does not support the Kubernetes
+// watch stream protocol; use WaitUntil for polling-based synchronization instead.
+type SeaplaneConfigInterface interface {
+	Create(ctx context.Context, obj *v1alpha1.SeaplaneConfig, opts CreateOptions) (*v1alpha1.SeaplaneConfig, error)
+	Update(ctx context.Context, obj *v1alpha1.SeaplaneConfig, opts UpdateOptions) (*v1alpha1.SeaplaneConfig, error)
+	Delete(ctx context.Context, name string, opts DeleteOptions) error
+	Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.SeaplaneConfig, error)
+	List(ctx context.Context, opts ListOptions) (*v1alpha1.SeaplaneConfigList, error)
+	Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.SeaplaneConfig, error)
+}
+
+type seaplaneConfigClient struct {
+	inner typedclient.SeaplaneConfigInterface
+}
+
+func (c *seaplaneConfigClient) Create(ctx context.Context, obj *v1alpha1.SeaplaneConfig, opts CreateOptions) (*v1alpha1.SeaplaneConfig, error) {
+	return c.inner.Create(ctx, obj, metav1.CreateOptions{})
+}
+
+func (c *seaplaneConfigClient) Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.SeaplaneConfig, error) {
+	return c.inner.Get(ctx, name, metav1.GetOptions{})
+}
+
+func (c *seaplaneConfigClient) List(ctx context.Context, opts ListOptions) (*v1alpha1.SeaplaneConfigList, error) {
+	if opts.Limit < 0 || opts.Limit > 100 {
+		return nil, fmt.Errorf("List: Limit must be between 0 and 100, got %d", opts.Limit)
+	}
+	if opts.Offset < 0 {
+		return nil, fmt.Errorf("List: Offset must be non-negative, got %d", opts.Offset)
+	}
+	mo := metav1.ListOptions{Limit: opts.Limit}
+	if opts.Offset > 0 {
+		mo.Continue = strconv.FormatInt(opts.Offset, 10)
+	}
+	return c.inner.List(ctx, mo)
+}
+
+func (c *seaplaneConfigClient) Update(ctx context.Context, obj *v1alpha1.SeaplaneConfig, opts UpdateOptions) (*v1alpha1.SeaplaneConfig, error) {
+	return c.inner.Update(ctx, obj, metav1.UpdateOptions{})
+}
+
+func (c *seaplaneConfigClient) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.SeaplaneConfig, error) {
+	return c.inner.Patch(ctx, name, pt, data, metav1.PatchOptions{})
+}
+
+func (c *seaplaneConfigClient) Delete(ctx context.Context, name string, opts DeleteOptions) error {
+	return c.inner.Delete(ctx, name, metav1.DeleteOptions{})
+}
+
+
 // V1alpha1PublicInterface is the platform-scoped typed client for the seaplane.io/v1alpha1 group.
 type V1alpha1PublicInterface interface {
 	RESTClient() rest.Interface
+	AWSAccountAssociations() AWSAccountAssociationInterface
 	Clusters() ClusterInterface
 	DNSReservations() DNSReservationInterface
 	NodePools() NodePoolInterface
 	OidcConfigs() OidcConfigInterface
+	SeaplaneConfigs() SeaplaneConfigInterface
 }
 
 type wrappedV1alpha1 struct {
@@ -426,6 +532,10 @@ func NewV1alpha1PublicClient(inner typedclient.V1alpha1PublicInterface) V1alpha1
 
 func (w *wrappedV1alpha1) RESTClient() rest.Interface {
 	return w.inner.RESTClient()
+}
+
+func (w *wrappedV1alpha1) AWSAccountAssociations() AWSAccountAssociationInterface {
+	return &aWSAccountAssociationClient{inner: w.inner.AWSAccountAssociations()}
 }
 
 func (w *wrappedV1alpha1) Clusters() ClusterInterface {
@@ -442,4 +552,8 @@ func (w *wrappedV1alpha1) NodePools() NodePoolInterface {
 
 func (w *wrappedV1alpha1) OidcConfigs() OidcConfigInterface {
 	return &oidcConfigClient{inner: w.inner.OidcConfigs()}
+}
+
+func (w *wrappedV1alpha1) SeaplaneConfigs() SeaplaneConfigInterface {
+	return &seaplaneConfigClient{inner: w.inner.SeaplaneConfigs()}
 }

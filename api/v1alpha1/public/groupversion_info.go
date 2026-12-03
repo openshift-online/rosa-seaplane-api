@@ -20,6 +20,8 @@ var (
 			&NodePool{}, &NodePoolList{},
 			&ManagementCluster{}, &ManagementClusterList{},
 			&Placement{}, &PlacementList{},
+			&AWSAccountAssociation{}, &AWSAccountAssociationList{},
+			&SeaplaneConfig{}, &SeaplaneConfigList{},
 		)
 		return nil
 	})
