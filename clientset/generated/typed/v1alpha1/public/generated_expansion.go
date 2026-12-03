@@ -18,6 +18,8 @@ limitations under the License.
 
 package public
 
+type AWSAccountAssociationExpansion interface{}
+
 type AccountFeatureGateExpansion interface{}
 
 type ClusterExpansion interface{}
@@ -29,3 +31,5 @@ type NodePoolExpansion interface{}
 type OidcConfigExpansion interface{}
 
 type OperatorRoleDiscoveryExpansion interface{}
+
+type SeaplaneConfigExpansion interface{}

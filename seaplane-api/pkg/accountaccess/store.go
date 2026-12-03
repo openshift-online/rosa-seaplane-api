@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/google/uuid"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type Store interface {
@@ -60,7 +62,7 @@ func (s *DynamoDBStore) RegisterAWSAccountAccess(ctx context.Context, account, p
 	if err != nil {
 		return AWSAccountAccess{}, false, err
 	}
-	record := AWSAccountAccess{AssignmentID: uuid.NewString(), ResourceVersion: uuid.NewString(), AccountID: account, EnvironmentID: s.environment, Prefix: prefix, Path: path, InstallerRoleARN: roleARN, ConfigurationRevision: revision}
+	record := AWSAccountAccess{CreatedAt: metav1.NewTime(time.Now().UTC().Truncate(time.Second)), AssignmentID: uuid.NewString(), ResourceVersion: uuid.NewString(), AccountID: account, EnvironmentID: s.environment, Prefix: prefix, Path: path, InstallerRoleARN: roleARN, ConfigurationRevision: revision}
 	content, err := json.Marshal(record)
 	if err != nil {
 		return AWSAccountAccess{}, false, err

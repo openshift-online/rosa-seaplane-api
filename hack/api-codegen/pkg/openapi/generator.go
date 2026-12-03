@@ -172,6 +172,11 @@ func (g *Generator) generateDefinitions(roots []*loader.Package) (map[string]api
 // Types without an explicit entry still get a prefix derived generically:
 // *Status definitions are rooted at "status" (see registryPrefixForDefinition).
 var typeToRegistryPrefix = map[string]string{
+	"AWSAccountAssociation":        "",
+	"AWSAccountAssociationSpec":    "spec",
+	"SeaplaneConfig":               "",
+	"SeaplaneConfigSpec":           "spec",
+	"InstallerRoleConfiguration":   "spec.installerRole",
 	"ClusterSpec":                  "spec",
 	"Cluster":                      "",
 	"NodePoolSpec":                 "spec",

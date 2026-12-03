@@ -18,14 +18,16 @@ paths:
       authentication through the gateway; backend identity headers are overwritten
       by the gateway. No Red Hat login, prior enrollment or Cedar grant is required.
       The verified caller account and configured environment select the assignment.
+      Metadata and spec follow the Kubernetes resource envelope. The API owns
+      metadata.uid/resourceVersion/creationTimestamp and all status fields.
       Account, environment, role ARN and ExternalId overrides are prohibited.
       No query parameters are accepted.
     post:
       operationId: registerAWSAccountAccess
       description: |
         Register after client-side IAM role creation, trust updates, tagging and
-        policy attachment succeed. Supply prefix, path and configurationRevision
-        from the setup flow. The API checks the revision but does not validate
+        policy attachment succeed. Supply an AWSAccountAssociation named installer
+        with spec.prefix, spec.path and spec.configurationRevision from setup. The API checks the revision but does not validate
         the role through AWS or store provisioning state. Same-selection retries
         preserve the assignment; a different selection conflicts.
       requestBody:
@@ -33,41 +35,71 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RegisterAWSAccountAccessRequest"
+              $ref: "#/components/schemas/AWSAccountAssociation"
       responses:
         "201":
           description: New registered assignment; no IAM resources are created or validated
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AWSAccountAccessResponse"
+                $ref: "#/components/schemas/AWSAccountAssociation"
         "200":
           description: Existing assignment with the same prefix/path and refreshed setup revision if needed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AWSAccountAccessResponse"
+                $ref: "#/components/schemas/AWSAccountAssociation"
         default:
           $ref: "#/components/responses/AccountAccessError"
-  /seaplane_config/installer_role_config:
+  /aws-account-access/{id}:
+    get:
+      operationId: getAWSAccountAssociation
+      description: Read the caller account/environment association by name installer or its metadata.uid.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Registered installer-role association
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AWSAccountAssociation"
+        default:
+          $ref: "#/components/responses/AccountAccessError"
+  /seaplane_config/{name}:
     get:
       operationId: getInstallerRoleConfig
       description: |
-        Returns approved setup configuration before an association exists,
+        Returns a SeaplaneConfig resource named installer-role-config with approved
+        configuration in spec.installerRole before an association exists,
         without reading or writing DynamoDB or calling customer AWS services.
         The CLI uses its fixed installer-role suffix, selected prefix and IAM path
         to create the role in accountId. ExternalId equals that verified account ID.
         For an existing shared role, merge the returned trust with its compatible
         trust instead of replacing other environments' statements. Copy
         configurationRevision into the registration POST after AWS setup succeeds.
-        No enrollment, Cedar grant, query parameters or request body is accepted.
+        metadata.resourceVersion identifies the configuration snapshot; it is not
+        a stored association version. No enrollment, Cedar grant, query parameters
+        or request body is accepted.
+        The previous installer_role_config spelling remains an alias.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [installer-role-config, installer_role_config]
       responses:
         "200":
           description: Approved installer-role configuration for the authenticated account
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InstallerRoleConfigResponse"
+                $ref: "#/components/schemas/SeaplaneConfig"
         default:
           $ref: "#/components/responses/AccountAccessError"
   /cloud_discovery/vpcs:
@@ -1064,7 +1096,8 @@ components:
     AccountAccessError:
       description: |
         Kubernetes Status error. 400 malformed/unknown input or unsupported query;
-        403 invalid or missing gateway identity; 409 setup required, conflicting
+        403 invalid or missing gateway identity; 404 unknown resource identifier or
+        missing association on GET; 409 setup required, conflicting
         role selection, concurrent registration update or changed approved
         setup configuration; 500 corrupt
         stored association; 502 role assumption (ACCOUNT-ACCESS-ASSUME) or EC2
@@ -1141,64 +1174,6 @@ components:
               type: string
               nullable: true
   schemas:
-    AWSAccountAccessResponse:
-      description: AWSAccountAccessResponse identifies the registered assignment and setup configuration.
-      properties:
-          assignmentId:
-              format: uuid
-              type: string
-          configurationRevision:
-              pattern: ^[a-f0-9]{64}$
-              type: string
-          resourceVersion:
-              description: ResourceVersion is an opaque concurrency token, replaced on each checked database update.
-              format: uuid
-              type: string
-      required:
-          - assignmentId
-          - configurationRevision
-          - resourceVersion
-      type: object
-    InstallerRoleConfigResponse:
-      description: |-
-          InstallerRoleConfigResponse contains everything ROSA needs to display, create,
-          and tag the installer role.
-      properties:
-          accountId:
-              pattern: ^[0-9]{12}$
-              type: string
-          configurationRevision:
-              description: ConfigurationRevision must be supplied when registering the role after AWS setup.
-              pattern: ^[a-f0-9]{64}$
-              type: string
-          environmentId:
-              type: string
-          externalId:
-              description: ExternalID is the verified owning AWS account ID.
-              type: string
-          installerManagedPolicyArn:
-              type: string
-          jumpRoleArn:
-              type: string
-          requiredTags:
-              additionalProperties:
-                  type: string
-              description: RequiredTags contains shared managed/access markers, without exclusive environment ownership.
-              type: object
-          trustPolicy:
-              additionalProperties: true
-              description: TrustPolicy is the initial trust document or current environment's required trust to merge.
-              type: object
-      required:
-          - accountId
-          - configurationRevision
-          - environmentId
-          - externalId
-          - installerManagedPolicyArn
-          - jumpRoleArn
-          - requiredTags
-          - trustPolicy
-      type: object
     ListVPCsResponse:
       properties:
           items:
@@ -12626,21 +12601,239 @@ components:
               format: int64
               type: integer
       type: object
-    RegisterAWSAccountAccessRequest:
+    AWSAccountAssociation:
+      description: |-
+          AWSAccountAssociation registers an installer role after client-side AWS setup.
+          Storage remains in the environment-owned DynamoDB table, scoped by the verified account.
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              type: object
+          spec:
+              additionalProperties: false
+              description: AWSAccountAssociationSpec contains the customer-selected installer-role setup.
+              properties:
+                  configurationRevision:
+                      description: ConfigurationRevision identifies the approved configuration used for AWS setup.
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                  path:
+                      description: Path is the IAM role path, starting and ending with /.
+                      maxLength: 512
+                      minLength: 1
+                      type: string
+                  prefix:
+                      description: Prefix is prepended to the fixed -HCP-ROSA-Installer-Role suffix.
+                      maxLength: 40
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9_+=,.@-]+$
+                      type: string
+              required:
+                  - configurationRevision
+                  - path
+                  - prefix
+              type: object
+          status:
+              description: |-
+                  AWSAccountAssociationStatus contains server-derived ownership and role details.
+                  It does not represent provisioning or role-validation state.
+              properties:
+                  accountId:
+                      description: AccountID is the AWS account established by gateway authentication.
+                      type: string
+                  environmentId:
+                      description: EnvironmentID is the configured environment owning this association.
+                      type: string
+                  installerRoleArn:
+                      description: InstallerRoleARN is derived from the owning account, prefix, and IAM path.
+                      type: string
+              required:
+                  - accountId
+                  - environmentId
+                  - installerRoleArn
+              type: object
+      required:
+          - spec
+      type: object
+
+    AWSAccountAssociationList:
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          items:
+              items:
+                  description: |-
+                      AWSAccountAssociation registers an installer role after client-side AWS setup.
+                      Storage remains in the environment-owned DynamoDB table, scoped by the verified account.
+                  properties:
+                      apiVersion:
+                          description: |-
+                              APIVersion defines the versioned schema of this representation of an object.
+                              Servers should convert recognized schemas to the latest internal value, and
+                              may reject unrecognized values.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+                          type: string
+                      kind:
+                          description: |-
+                              Kind is a string value representing the REST resource this object represents.
+                              Servers may infer this from the endpoint the client submits requests to.
+                              Cannot be updated.
+                              In CamelCase.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                          type: string
+                      metadata:
+                          type: object
+                      spec:
+                          additionalProperties: false
+                          description: AWSAccountAssociationSpec contains the customer-selected installer-role setup.
+                          properties:
+                              configurationRevision:
+                                  description: ConfigurationRevision identifies the approved configuration used for AWS setup.
+                                  pattern: ^[a-f0-9]{64}$
+                                  type: string
+                              path:
+                                  description: Path is the IAM role path, starting and ending with /.
+                                  maxLength: 512
+                                  minLength: 1
+                                  type: string
+                              prefix:
+                                  description: Prefix is prepended to the fixed -HCP-ROSA-Installer-Role suffix.
+                                  maxLength: 40
+                                  minLength: 1
+                                  pattern: ^[A-Za-z0-9_+=,.@-]+$
+                                  type: string
+                          required:
+                              - configurationRevision
+                              - path
+                              - prefix
+                          type: object
+                      status:
+                          description: |-
+                              AWSAccountAssociationStatus contains server-derived ownership and role details.
+                              It does not represent provisioning or role-validation state.
+                          properties:
+                              accountId:
+                                  description: AccountID is the AWS account established by gateway authentication.
+                                  type: string
+                              environmentId:
+                                  description: EnvironmentID is the configured environment owning this association.
+                                  type: string
+                              installerRoleArn:
+                                  description: InstallerRoleARN is derived from the owning account, prefix, and IAM path.
+                                  type: string
+                          required:
+                              - accountId
+                              - environmentId
+                              - installerRoleArn
+                          type: object
+                  required:
+                      - spec
+                  type: object
+              type: array
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              description: |-
+                  ListMeta describes metadata that synthetic resources must have, including lists and
+                  various status objects. A resource may have only one of {ObjectMeta, ListMeta}.
+              properties:
+                  continue:
+                      description: |-
+                          continue may be set if the user set a limit on the number of items returned, and indicates that
+                          the server has more data available. The value is opaque and may be used to issue another request
+                          to the endpoint that served this list to retrieve the next set of available objects. Continuing a
+                          consistent list may not be possible if the server configuration has changed or more than a few
+                          minutes have passed. The resourceVersion field returned when using this continue value will be
+                          identical to the value in the first response, unless you have received this token from an error
+                          message.
+                      type: string
+                  remainingItemCount:
+                      description: |-
+                          remainingItemCount is the number of subsequent items in the list which are not included in this
+                          list response. If the list request contained label or field selectors, then the number of
+                          remaining items is unknown and the field will be left unset and omitted during serialization.
+                          If the list is complete (either because it is not chunking or because this is the last chunk),
+                          then there are no more remaining items and this field will be left unset and omitted during
+                          serialization.
+                          Servers older than v1.15 do not set this field.
+                          The intended use of the remainingItemCount is *estimating* the size of a collection. Clients
+                          should not rely on the remainingItemCount to be set or to be exact.
+                      format: int64
+                      type: integer
+                  resourceVersion:
+                      description: |-
+                          String that identifies the server's internal version of this object that
+                          can be used by clients to determine when objects have changed.
+                          Value must be treated as opaque by clients and passed unmodified back to the server.
+                          Populated by the system.
+                          Read-only.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                      type: string
+                  selfLink:
+                      description: 'Deprecated: selfLink is a legacy read-only field that is no longer populated by the system.'
+                      type: string
+                  shardInfo:
+                      description: |-
+                          shardInfo is set when the list is a filtered subset of the full collection,
+                          as selected by a shard selector on the request. It echoes back the selector
+                          so clients can verify which shard they received and merge sharded responses.
+                          Clients should not cache sharded list responses as a full representation
+                          of the collection.
+                          This is an alpha field and requires enabling the ShardedListAndWatch feature gate.
+                      properties:
+                          selector:
+                              description: |-
+                                  selector is the shard selector string from the request, echoed back so clients
+                                  can verify which shard they received and merge responses from multiple shards.
+                              type: string
+                      required:
+                          - selector
+                      type: object
+              type: object
+      required:
+          - items
+      type: object
+
+    AWSAccountAssociationSpec:
       additionalProperties: false
-      description: RegisterAWSAccountAccessRequest registers the role after client-side AWS setup succeeds.
+      description: AWSAccountAssociationSpec contains the customer-selected installer-role setup.
       properties:
           configurationRevision:
-              description: ConfigurationRevision is copied from the configuration used to set up the role.
+              description: ConfigurationRevision identifies the approved configuration used for AWS setup.
               pattern: ^[a-f0-9]{64}$
               type: string
           path:
-              description: IAM path, starting and ending with /; printable ASCII without wildcards.
+              description: Path is the IAM role path, starting and ending with /.
               maxLength: 512
               minLength: 1
               type: string
           prefix:
-              description: Prefix for the derived role name, ending in -HCP-ROSA-Installer-Role.
+              description: Prefix is prepended to the fixed -HCP-ROSA-Installer-Role suffix.
               maxLength: 40
               minLength: 1
               pattern: ^[A-Za-z0-9_+=,.@-]+$
@@ -12649,4 +12842,342 @@ components:
           - configurationRevision
           - path
           - prefix
+      type: object
+
+    AWSAccountAssociationStatus:
+      description: |-
+          AWSAccountAssociationStatus contains server-derived ownership and role details.
+          It does not represent provisioning or role-validation state.
+      properties:
+          accountId:
+              description: AccountID is the AWS account established by gateway authentication.
+              type: string
+          environmentId:
+              description: EnvironmentID is the configured environment owning this association.
+              type: string
+          installerRoleArn:
+              description: InstallerRoleARN is derived from the owning account, prefix, and IAM path.
+              type: string
+      required:
+          - accountId
+          - environmentId
+          - installerRoleArn
+      type: object
+
+    InstallerRoleConfiguration:
+      description: InstallerRoleConfiguration is the approved, account-specific installer-role setup.
+      properties:
+          accountId:
+              pattern: ^[0-9]{12}$
+              type: string
+          configurationRevision:
+              description: ConfigurationRevision must be copied into the association spec after AWS setup.
+              pattern: ^[a-f0-9]{64}$
+              type: string
+          environmentId:
+              type: string
+          externalId:
+              description: ExternalID is the verified owning AWS account ID.
+              type: string
+          installerManagedPolicyArn:
+              type: string
+          jumpRoleArn:
+              type: string
+          requiredTags:
+              additionalProperties:
+                  type: string
+              description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+              type: object
+          trustPolicy:
+              additionalProperties: true
+              description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+      required:
+          - accountId
+          - configurationRevision
+          - environmentId
+          - externalId
+          - installerManagedPolicyArn
+          - jumpRoleArn
+          - requiredTags
+          - trustPolicy
+      type: object
+
+    SeaplaneConfig:
+      description: |-
+          SeaplaneConfig is a read-only projection of approved deployment configuration.
+          It is assembled for the authenticated account without database or customer AWS calls.
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              type: object
+          spec:
+              description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
+              properties:
+                  installerRole:
+                      description: InstallerRole contains the configuration needed before an association exists.
+                      properties:
+                          accountId:
+                              pattern: ^[0-9]{12}$
+                              type: string
+                          configurationRevision:
+                              description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                              pattern: ^[a-f0-9]{64}$
+                              type: string
+                          environmentId:
+                              type: string
+                          externalId:
+                              description: ExternalID is the verified owning AWS account ID.
+                              type: string
+                          installerManagedPolicyArn:
+                              type: string
+                          jumpRoleArn:
+                              type: string
+                          requiredTags:
+                              additionalProperties:
+                                  type: string
+                              description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                              type: object
+                          trustPolicy:
+                              additionalProperties: true
+                              description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                              type: object
+                              x-kubernetes-preserve-unknown-fields: true
+                      required:
+                          - accountId
+                          - configurationRevision
+                          - environmentId
+                          - externalId
+                          - installerManagedPolicyArn
+                          - jumpRoleArn
+                          - requiredTags
+                          - trustPolicy
+                      type: object
+              required:
+                  - installerRole
+              type: object
+          status:
+              description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
+              type: object
+      required:
+          - spec
+      type: object
+
+    SeaplaneConfigList:
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          items:
+              items:
+                  description: |-
+                      SeaplaneConfig is a read-only projection of approved deployment configuration.
+                      It is assembled for the authenticated account without database or customer AWS calls.
+                  properties:
+                      apiVersion:
+                          description: |-
+                              APIVersion defines the versioned schema of this representation of an object.
+                              Servers should convert recognized schemas to the latest internal value, and
+                              may reject unrecognized values.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+                          type: string
+                      kind:
+                          description: |-
+                              Kind is a string value representing the REST resource this object represents.
+                              Servers may infer this from the endpoint the client submits requests to.
+                              Cannot be updated.
+                              In CamelCase.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                          type: string
+                      metadata:
+                          type: object
+                      spec:
+                          description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
+                          properties:
+                              installerRole:
+                                  description: InstallerRole contains the configuration needed before an association exists.
+                                  properties:
+                                      accountId:
+                                          pattern: ^[0-9]{12}$
+                                          type: string
+                                      configurationRevision:
+                                          description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                                          pattern: ^[a-f0-9]{64}$
+                                          type: string
+                                      environmentId:
+                                          type: string
+                                      externalId:
+                                          description: ExternalID is the verified owning AWS account ID.
+                                          type: string
+                                      installerManagedPolicyArn:
+                                          type: string
+                                      jumpRoleArn:
+                                          type: string
+                                      requiredTags:
+                                          additionalProperties:
+                                              type: string
+                                          description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                                          type: object
+                                      trustPolicy:
+                                          additionalProperties: true
+                                          description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                                          type: object
+                                          x-kubernetes-preserve-unknown-fields: true
+                                  required:
+                                      - accountId
+                                      - configurationRevision
+                                      - environmentId
+                                      - externalId
+                                      - installerManagedPolicyArn
+                                      - jumpRoleArn
+                                      - requiredTags
+                                      - trustPolicy
+                                  type: object
+                          required:
+                              - installerRole
+                          type: object
+                      status:
+                          description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
+                          type: object
+                  required:
+                      - spec
+                  type: object
+              type: array
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              description: |-
+                  ListMeta describes metadata that synthetic resources must have, including lists and
+                  various status objects. A resource may have only one of {ObjectMeta, ListMeta}.
+              properties:
+                  continue:
+                      description: |-
+                          continue may be set if the user set a limit on the number of items returned, and indicates that
+                          the server has more data available. The value is opaque and may be used to issue another request
+                          to the endpoint that served this list to retrieve the next set of available objects. Continuing a
+                          consistent list may not be possible if the server configuration has changed or more than a few
+                          minutes have passed. The resourceVersion field returned when using this continue value will be
+                          identical to the value in the first response, unless you have received this token from an error
+                          message.
+                      type: string
+                  remainingItemCount:
+                      description: |-
+                          remainingItemCount is the number of subsequent items in the list which are not included in this
+                          list response. If the list request contained label or field selectors, then the number of
+                          remaining items is unknown and the field will be left unset and omitted during serialization.
+                          If the list is complete (either because it is not chunking or because this is the last chunk),
+                          then there are no more remaining items and this field will be left unset and omitted during
+                          serialization.
+                          Servers older than v1.15 do not set this field.
+                          The intended use of the remainingItemCount is *estimating* the size of a collection. Clients
+                          should not rely on the remainingItemCount to be set or to be exact.
+                      format: int64
+                      type: integer
+                  resourceVersion:
+                      description: |-
+                          String that identifies the server's internal version of this object that
+                          can be used by clients to determine when objects have changed.
+                          Value must be treated as opaque by clients and passed unmodified back to the server.
+                          Populated by the system.
+                          Read-only.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                      type: string
+                  selfLink:
+                      description: 'Deprecated: selfLink is a legacy read-only field that is no longer populated by the system.'
+                      type: string
+                  shardInfo:
+                      description: |-
+                          shardInfo is set when the list is a filtered subset of the full collection,
+                          as selected by a shard selector on the request. It echoes back the selector
+                          so clients can verify which shard they received and merge sharded responses.
+                          Clients should not cache sharded list responses as a full representation
+                          of the collection.
+                          This is an alpha field and requires enabling the ShardedListAndWatch feature gate.
+                      properties:
+                          selector:
+                              description: |-
+                                  selector is the shard selector string from the request, echoed back so clients
+                                  can verify which shard they received and merge responses from multiple shards.
+                              type: string
+                      required:
+                          - selector
+                      type: object
+              type: object
+      required:
+          - items
+      type: object
+
+    SeaplaneConfigSpec:
+      description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
+      properties:
+          installerRole:
+              description: InstallerRole contains the configuration needed before an association exists.
+              properties:
+                  accountId:
+                      pattern: ^[0-9]{12}$
+                      type: string
+                  configurationRevision:
+                      description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                  environmentId:
+                      type: string
+                  externalId:
+                      description: ExternalID is the verified owning AWS account ID.
+                      type: string
+                  installerManagedPolicyArn:
+                      type: string
+                  jumpRoleArn:
+                      type: string
+                  requiredTags:
+                      additionalProperties:
+                          type: string
+                      description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                      type: object
+                  trustPolicy:
+                      additionalProperties: true
+                      description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+              required:
+                  - accountId
+                  - configurationRevision
+                  - environmentId
+                  - externalId
+                  - installerManagedPolicyArn
+                  - jumpRoleArn
+                  - requiredTags
+                  - trustPolicy
+              type: object
+      required:
+          - installerRole
+      type: object
+
+    SeaplaneConfigStatus:
+      description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
       type: object
