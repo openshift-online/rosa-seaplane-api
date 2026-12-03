@@ -487,12 +487,11 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		if rhobsURL == "" {
 			Skip("E2E_RHOBS_API_URL not set")
 		}
+		// Use the RC profile to query RHOBS/Thanos.
+		rcProfile := os.Getenv("RC_AWS_PROFILE")
+		Expect(rcProfile).ToNot(BeEmpty(), "RC_AWS_PROFILE is required when E2E_RHOBS_API_URL is set")
 		client := awstest.NewAPIClient(rhobsURL)
-		// RHOBS/Thanos is an RC-account resource; the process-wide AWS_PROFILE
-		// is the customer profile (needed by the rosa CLI steps earlier in this
-		// suite), so it must be overridden here or SigV4 signs as the customer
-		// role and the Gateway returns 403.
-		client.AWSProfile = os.Getenv("RC_AWS_PROFILE")
+		client.AWSProfile = rcProfile
 		// The rule is max by (namespace, name, cluster)(...), so `name` is this
 		// hosted cluster; it emits value 1 while the KAS is available.
 		query := fmt.Sprintf(`hcp:hostedcluster_available{name=%q}`, hostedClusterName)
