@@ -1,0 +1,42 @@
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796287627 AS builder
+USER root
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+WORKDIR /app
+
+COPY custom-authorizer/go.mod custom-authorizer/go.sum ./custom-authorizer/
+RUN cd custom-authorizer && go mod download
+
+COPY custom-authorizer/ ./custom-authorizer/
+
+RUN cd custom-authorizer && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -buildvcs=false \
+    -ldflags="-w -s" \
+    -o /app/bootstrap \
+    ./cmd
+
+FROM public.ecr.aws/lambda/provided:al2023
+
+ARG VERSION=0.0.1
+ARG RELEASE=1
+
+LABEL name="rosa-custom-authorizer" \
+      vendor="Red Hat, Inc." \
+      version="${VERSION}" \
+      release="${RELEASE}" \
+      summary="ROSA Seaplane browser API Gateway custom authorizer" \
+      description="Lambda custom authorizer validating OIDC JWTs and org allowlist for the browser API Gateway" \
+      io.k8s.display-name="rosa-custom-authorizer" \
+      io.k8s.description="Lambda custom authorizer validating OIDC JWTs and org allowlist for the browser API Gateway" \
+      com.redhat.component="rosa-custom-authorizer-container" \
+      distribution-scope="public" \
+      url="https://github.com/openshift-online/rosa-seaplane-api"
+
+COPY --from=builder /app/bootstrap ${LAMBDA_TASK_ROOT:-/var/task}/bootstrap
+
+# The provided:al2023 base image's /lambda-entrypoint.sh executes the named
+# handler from ${LAMBDA_TASK_ROOT}.
+CMD ["bootstrap"]
