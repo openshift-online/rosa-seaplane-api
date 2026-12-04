@@ -72,14 +72,16 @@ make test-clientset     # Clientset tests
 ## Module Layout
 
 ```
-seaplane-db/go.mod                    ← standalone
-api/go.mod                              ← standalone (CRD types, v1alpha1)
-clientset/go.mod                        ← generated typed K8s client for Seaplane CRDs
-seaplane-operator/go.mod              ← requires: fleetdb, api
-seaplane-api/go.mod                     ← requires: fleetdb, api
-hack/api-codegen/go.mod                 ← codegen tools (openapi-gen, crd-variants, conversion-gen)
+seaplane-db/go.mod                        ← standalone
+api/go.mod                                ← standalone (CRD types, v1alpha1)
+featuregate/go.mod                        ← standalone (feature gate registry)
+clientset/go.mod                          ← generated typed K8s client for Seaplane CRDs
+seaplane-operator/go.mod                  ← requires: seaplane-db, api
+seaplane-api/go.mod                       ← requires: seaplane-db, api, featuregate
+hack/api-codegen/go.mod                   ← codegen tools (openapi-gen, crd-variants, conversion-gen)
 hack/clientset/cmd/bridge-gen/go.mod      ← bridge and platform generation for clientset
-hack/tools/go.mod                       ← dev tooling dependencies
+hack/tools/go.mod                         ← dev tooling dependencies
+test/go.mod                               ← integration tests; requires: api, clientset, seaplane-db
 ```
 
 Cross-module refs use permanent `replace` directives to sibling dirs.
