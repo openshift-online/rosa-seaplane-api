@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.31 Dec 04 2026
+
+- ROSAENG-76030: feat: add featuregate resource support Signed-off-by: marcolan018 <llan@redhat.com>
+- feat(seaplane-operator): place each HostedCluster on an HCP slot (ROSAENG-75066)
+
+
 ## 0.1.30 Dec 02 2026
 
 - Update module golang.org/x/net to v0.62.0 [SECURITY]
