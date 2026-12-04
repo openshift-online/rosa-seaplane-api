@@ -123,6 +123,8 @@ type ServiceSetFields struct {
 	HostedCluster *ServiceSetFieldsHostedCluster `json:"hostedCluster,omitempty"`
 	// HostedClusterName is service-set (platform-managed, hidden from API)
 	HostedClusterName string `json:"hostedClusterName,omitempty"`
+	// ImageMirrors is service-set (platform-managed, hidden from API)
+	ImageMirrors []v1alpha1.ImageMirror `json:"imageMirrors,omitempty"`
 	// InternalPoolID is service-set (platform-managed, hidden from API)
 	InternalPoolID string `json:"internalPoolId,omitempty"`
 	// Iops is service-set (platform-managed, hidden from API)

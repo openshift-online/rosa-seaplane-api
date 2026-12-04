@@ -770,6 +770,13 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
+		"spec.imageMirrors": {
+			FieldPath: "spec.imageMirrors",
+			WriteMode: ServiceSet,
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
 		"spec.oidcConfigId": {
 			FieldPath: "spec.oidcConfigId",
 			WriteMode: Immutable,

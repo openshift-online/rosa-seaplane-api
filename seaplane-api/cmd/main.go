@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/imagecontent"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/server"
@@ -114,6 +116,21 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	cfg.Regional.OIDCIssuerBaseURL = oidcIssuerBaseURL
 	cfg.Regional.DefaultClusterExpiration = defaultClusterExpiration
+	if raw := os.Getenv("SERVICE_IMAGE_CONTENT_SOURCES"); raw != "" {
+		sources, err := imagecontent.ParseJSON([]byte(raw))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid SERVICE_IMAGE_CONTENT_SOURCES: %v\n", err)
+			os.Exit(1)
+		}
+		cfg.Regional.ServiceImageContentSources = sources
+	}
+	if os.Getenv("ECR_MIRROR_ENABLED") == "true" {
+		for _, source := range strings.Split(os.Getenv("ECR_MIRROR_SOURCES"), ",") {
+			if source = strings.TrimSpace(source); source != "" {
+				cfg.Regional.ECRMirrorSources = append(cfg.Regional.ECRMirrorSources, source)
+			}
+		}
+	}
 	cfg.Server.APIPort = apiPort
 	cfg.Server.HealthPort = healthPort
 	cfg.Server.MetricsPort = metricsPort

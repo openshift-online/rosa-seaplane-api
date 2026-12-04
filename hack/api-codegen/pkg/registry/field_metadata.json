@@ -741,6 +741,13 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
+    "fieldPath": "spec.imageMirrors",
+    "writeMode": "service-set",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
     "fieldPath": "spec.oidcConfigId",
     "writeMode": "immutable",
     "ownerType": "Cluster",
