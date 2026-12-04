@@ -15,12 +15,13 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/sync/singleflight"
 )
 
 // JWKSProvider fetches and caches the issuer's JWKS. Keys are cached by key
 // ID; an unknown kid triggers a refresh so key rotation is picked up without
 // waiting for cache expiry. Refresh attempts are throttled to at most one per
-// minRefreshInterval and coalesced when concurrent, so unauthenticated
+// minRefreshInterval and coalesced via singleflight, so unauthenticated
 // callers spamming random kids cannot drive one outbound request per call.
 type JWKSProvider struct {
 	url string
@@ -31,7 +32,7 @@ type JWKSProvider struct {
 	lastAttempt time.Time
 	cacheTTL    time.Duration
 	minRefresh  time.Duration
-	refreshMu   sync.Mutex
+	sf          singleflight.Group
 	client      *http.Client
 }
 
@@ -146,15 +147,16 @@ func (p *JWKSProvider) lastAttemptAt() time.Time {
 }
 
 func (p *JWKSProvider) refresh(ctx context.Context) error {
-	// Singleflight within this instance: if a refresh is already in flight,
-	// wait for it to finish and then serve from the (just-updated) cache.
-	if !p.refreshMu.TryLock() {
-		p.refreshMu.Lock()
-		p.refreshMu.Unlock()
-		return nil
-	}
-	defer p.refreshMu.Unlock()
+	// Coalesce concurrent refreshes within this instance: callers racing on
+	// an unknown kid share one outbound fetch (singleflight shares the
+	// winner's result, including its error).
+	_, err, _ := p.sf.Do("refresh", func() (interface{}, error) {
+		return nil, p.fetch(ctx)
+	})
+	return err
+}
 
+func (p *JWKSProvider) fetch(ctx context.Context) error {
 	p.mu.Lock()
 	p.lastAttempt = time.Now()
 	p.mu.Unlock()
