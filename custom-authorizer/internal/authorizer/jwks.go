@@ -91,7 +91,9 @@ func (p *JWKSProvider) Keyfunc(ctx context.Context, allowedAlgs ...string) jwt.K
 // publicKey returns the cached key for kid, refreshing the JWKS when the kid
 // is unknown or the cache has expired.
 func (p *JWKSProvider) publicKey(ctx context.Context, alg, kid string) (interface{}, error) {
-	if key, ok := p.lookup(kid); ok && time.Since(p.fetchedAt()) < p.cacheTTL {
+	// Fresh cache hit: key and timestamp are read under one lock (freshKey)
+	// so a concurrent refresh cannot pair an old key with a new timestamp.
+	if key, fresh := p.freshKey(kid); fresh {
 		if key.alg == alg {
 			return key.key, nil
 		}
@@ -100,17 +102,10 @@ func (p *JWKSProvider) publicKey(ctx context.Context, alg, kid string) (interfac
 
 	// Throttle refreshes: an unknown kid (e.g. a token with a random kid from
 	// an unauthenticated caller) must not trigger an outbound fetch per
-	// request. A skipped refresh falls through to the lookup below, which
-	// fails with "no JWK found" for genuinely unknown kids.
+	// request. A skipped refresh fails closed: an expired cache is not served
+	// during a JWKS outage, so retired keys stop authorizing immediately.
 	if time.Since(p.lastAttemptAt()) < p.minRefresh {
-		key, ok := p.lookup(kid)
-		if !ok {
-			return nil, fmt.Errorf("no JWK found for kid %q (refresh throttled)", kid)
-		}
-		if key.alg != alg {
-			return nil, fmt.Errorf("kid %q has algorithm %q, token uses %q", kid, key.alg, alg)
-		}
-		return key.key, nil
+		return nil, fmt.Errorf("no usable JWK for kid %q (refresh throttled)", kid)
 	}
 
 	if err := p.refresh(ctx); err != nil {
@@ -134,10 +129,18 @@ func (p *JWKSProvider) lookup(kid string) (cryptoKey, bool) {
 	return key, ok
 }
 
-func (p *JWKSProvider) fetchedAt() time.Time {
+// freshKey returns the cached key for kid only when the cache is within its
+// TTL. Key and fetch timestamp are read under a single read lock so a
+// refresh completing between the two reads cannot pair a key from the
+// previous JWKS generation with the new timestamp.
+func (p *JWKSProvider) freshKey(kid string) (cryptoKey, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.fetched
+	if time.Since(p.fetched) >= p.cacheTTL {
+		return cryptoKey{}, false
+	}
+	key, ok := p.keys[kid]
+	return key, ok
 }
 
 func (p *JWKSProvider) lastAttemptAt() time.Time {
@@ -148,12 +151,18 @@ func (p *JWKSProvider) lastAttemptAt() time.Time {
 
 func (p *JWKSProvider) refresh(ctx context.Context) error {
 	// Coalesce concurrent refreshes within this instance: callers racing on
-	// an unknown kid share one outbound fetch (singleflight shares the
-	// winner's result, including its error).
-	_, err, _ := p.sf.Do("refresh", func() (interface{}, error) {
+	// an unknown kid share one outbound fetch. Waiters can still abort on
+	// their own context cancellation; the shared fetch stays alive for
+	// callers that still need it.
+	ch := p.sf.DoChan("refresh", func() (interface{}, error) {
 		return nil, p.fetch(ctx)
 	})
-	return err
+	select {
+	case res := <-ch:
+		return res.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (p *JWKSProvider) fetch(ctx context.Context) error {

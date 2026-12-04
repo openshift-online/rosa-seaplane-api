@@ -38,8 +38,10 @@ LABEL name="rosa-custom-authorizer" \
       distribution-scope="public" \
       url="https://github.com/openshift-online/rosa-seaplane-api"
 
-COPY --from=builder /app/bootstrap ${LAMBDA_TASK_ROOT:-/var/task}/bootstrap
+COPY --from=builder /app/bootstrap /var/task/bootstrap
 
-# The provided:al2023 base image's /lambda-entrypoint.sh executes the named
-# handler from ${LAMBDA_TASK_ROOT}.
-CMD ["bootstrap"]
+# The provided:al2023 base image's ENTRYPOINT (/lambda-entrypoint.sh) execs
+# /var/runtime/bootstrap, which this image does not provide. Run our binary
+# directly instead. Use a literal path: exec-form ENTRYPOINT does not expand
+# ${LAMBDA_TASK_ROOT}.
+ENTRYPOINT ["/var/task/bootstrap"]
