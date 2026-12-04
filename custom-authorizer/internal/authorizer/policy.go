@@ -43,13 +43,12 @@ func DenyAll(methodArn string) events.APIGatewayCustomAuthorizerResponse {
 	}
 }
 
-// OrgID returns the org claim from the token claims, trying the configured
-// claim name first and a few common alternates.
+// OrgID returns the org claim from the token claims. Only the configured
+// claim name is read; alias claims are deliberately not consulted so the
+// allowlist cannot be bypassed through unconfigured claims.
 func OrgID(claims jwt.MapClaims, claim string) string {
-	for _, name := range []string{claim, "org_id", "orgId", "org"} {
-		if v, ok := claims[name].(string); ok && v != "" {
-			return v
-		}
+	if v, ok := claims[claim].(string); ok && v != "" {
+		return v
 	}
 	return ""
 }

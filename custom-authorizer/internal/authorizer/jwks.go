@@ -18,16 +18,21 @@ import (
 )
 
 // JWKSProvider fetches and caches the issuer's JWKS. Keys are cached by key
-// ID; an unknown kid triggers a single refresh so key rotation is picked up
-// without waiting for cache expiry.
+// ID; an unknown kid triggers a refresh so key rotation is picked up without
+// waiting for cache expiry. Refresh attempts are throttled to at most one per
+// minRefreshInterval and coalesced when concurrent, so unauthenticated
+// callers spamming random kids cannot drive one outbound request per call.
 type JWKSProvider struct {
 	url string
 
-	mu       sync.RWMutex
-	keys     map[string]cryptoKey
-	fetched  time.Time
-	cacheTTL time.Duration
-	client   *http.Client
+	mu          sync.RWMutex
+	keys        map[string]cryptoKey
+	fetched     time.Time
+	lastAttempt time.Time
+	cacheTTL    time.Duration
+	minRefresh  time.Duration
+	refreshMu   sync.Mutex
+	client      *http.Client
 }
 
 type cryptoKey struct {
@@ -54,10 +59,11 @@ type jwk struct {
 // NewJWKSProvider returns a provider for the given JWKS endpoint.
 func NewJWKSProvider(url string) *JWKSProvider {
 	return &JWKSProvider{
-		url:      url,
-		keys:     map[string]cryptoKey{},
-		cacheTTL: 10 * time.Minute,
-		client:   &http.Client{Timeout: 5 * time.Second},
+		url:        url,
+		keys:       map[string]cryptoKey{},
+		cacheTTL:   10 * time.Minute,
+		minRefresh: 30 * time.Second,
+		client:     &http.Client{Timeout: 5 * time.Second},
 	}
 }
 
@@ -91,6 +97,21 @@ func (p *JWKSProvider) publicKey(ctx context.Context, alg, kid string) (interfac
 		return nil, fmt.Errorf("kid %q has algorithm %q, token uses %q", kid, key.alg, alg)
 	}
 
+	// Throttle refreshes: an unknown kid (e.g. a token with a random kid from
+	// an unauthenticated caller) must not trigger an outbound fetch per
+	// request. A skipped refresh falls through to the lookup below, which
+	// fails with "no JWK found" for genuinely unknown kids.
+	if time.Since(p.lastAttemptAt()) < p.minRefresh {
+		key, ok := p.lookup(kid)
+		if !ok {
+			return nil, fmt.Errorf("no JWK found for kid %q (refresh throttled)", kid)
+		}
+		if key.alg != alg {
+			return nil, fmt.Errorf("kid %q has algorithm %q, token uses %q", kid, key.alg, alg)
+		}
+		return key.key, nil
+	}
+
 	if err := p.refresh(ctx); err != nil {
 		return nil, err
 	}
@@ -118,7 +139,26 @@ func (p *JWKSProvider) fetchedAt() time.Time {
 	return p.fetched
 }
 
+func (p *JWKSProvider) lastAttemptAt() time.Time {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.lastAttempt
+}
+
 func (p *JWKSProvider) refresh(ctx context.Context) error {
+	// Singleflight within this instance: if a refresh is already in flight,
+	// wait for it to finish and then serve from the (just-updated) cache.
+	if !p.refreshMu.TryLock() {
+		p.refreshMu.Lock()
+		p.refreshMu.Unlock()
+		return nil
+	}
+	defer p.refreshMu.Unlock()
+
+	p.mu.Lock()
+	p.lastAttempt = time.Now()
+	p.mu.Unlock()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
 	if err != nil {
 		return err

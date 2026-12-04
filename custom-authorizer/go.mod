@@ -4,5 +4,5 @@ go 1.26.3
 
 require (
 	github.com/aws/aws-lambda-go v1.47.0
-	github.com/golang-jwt/jwt/v5 v5.2.1
+	github.com/golang-jwt/jwt/v5 v5.2.3
 )

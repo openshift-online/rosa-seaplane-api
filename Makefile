@@ -526,6 +526,7 @@ image-push-operator: image-operator
 
 image-authorizer:
 	$(CONTAINER_ENGINE) build -f custom-authorizer/Containerfile \
+		--build-arg TARGETOS=$(GOOS) --build-arg TARGETARCH=$(GOARCH) \
 		--platform $(GOOS)/$(GOARCH) \
 		-t $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) .
 	$(CONTAINER_ENGINE) tag $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)

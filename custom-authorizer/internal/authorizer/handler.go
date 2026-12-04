@@ -54,9 +54,10 @@ func NewHandler(cfg *Config) *Handler {
 }
 
 // Handle implements the REQUEST-type custom authorizer contract for REST
-// APIs. Every authorization failure returns a Deny policy; internal errors
-// (unreachable JWKS endpoint, malformed config) are returned as errors so
-// they surface as authorizer failures rather than silent denials.
+// APIs. Every failure — including internal ones such as an unreachable JWKS
+// endpoint — returns a Deny policy with a nil error, so infrastructure
+// failures surface as 403 denials (distinguishable from invalid tokens only
+// via logs) rather than as authorizer errors.
 func (h *Handler) Handle(ctx context.Context, event events.APIGatewayCustomAuthorizerRequestTypeRequest) (events.APIGatewayCustomAuthorizerResponse, error) {
 	token := bearerToken(event.Headers)
 	if token == "" {
