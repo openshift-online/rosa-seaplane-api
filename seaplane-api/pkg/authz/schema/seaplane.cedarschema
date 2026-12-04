@@ -18,6 +18,7 @@ namespace Seaplane {
     entity NodePool in [Cluster, Collection] { account: AccountID, region: Region } tags String;
     entity OIDCConfig in [Collection] { account: AccountID, region: Region } tags String;
     entity DNSReservation in [Collection] { account: AccountID, region: Region } tags String;
+    entity AccountFeatureGate in [Collection] { account: AccountID, region: Region } tags String;
 
     entity Policy in [Collection] { account: AccountID, region: Region } tags String;
     entity Attachment in [Collection] { account: AccountID, region: Region } tags String;
@@ -75,4 +76,6 @@ namespace Seaplane {
     action DescribeDNSReservation in [ReadOnly, AllActions] appliesTo { principal: [Principal, Role], resource: DNSReservation, context: RequestContext };
     action CreateDNSReservation in [DNSReservationAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: DNSReservation, context: RequestContext };
     action DeleteDNSReservation in [DNSReservationAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: DNSReservation, context: RequestContext };
+
+    action ManageAccountFeatureGate appliesTo { principal: [Principal, Role], resource: AccountFeatureGate, context: RequestContext };
 }

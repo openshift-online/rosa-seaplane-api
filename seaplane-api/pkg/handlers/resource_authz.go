@@ -104,6 +104,16 @@ func dnsReservationResource(res *v1.DNSReservation) authz.Resource {
 	return authz.Resource{Kind: authz.DNSReservation, ID: string(res.UID), AccountID: namespaceAccount(res.Namespace), Labels: maps.Clone(res.Annotations)}
 }
 
+func accountFeatureGateResource(cfg *v1.AccountFeatureGate) authz.Resource {
+	id := string(cfg.UID)
+	if id == "" {
+		// The database assigns a UID in production; the name fallback keeps the
+		// resource identity valid for pre-persistence/fake-client snapshots.
+		id = cfg.Name
+	}
+	return authz.Resource{Kind: authz.AccountFeatureGate, ID: id, AccountID: namespaceAccount(cfg.Namespace), Labels: maps.Clone(cfg.Annotations)}
+}
+
 // clusterUpdateActions returns the specialized actions an update needs beyond
 // UpdateCluster. It compares the stored spec with the exact candidate to be written.
 func clusterUpdateActions(old, candidate *v1.ClusterSpec) []authz.Action {

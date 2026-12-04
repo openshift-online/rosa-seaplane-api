@@ -18,6 +18,8 @@ limitations under the License.
 
 package public
 
+type AccountFeatureGateExpansion interface{}
+
 type ClusterExpansion interface{}
 
 type DNSReservationExpansion interface{}

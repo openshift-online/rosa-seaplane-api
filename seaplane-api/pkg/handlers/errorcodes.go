@@ -155,6 +155,34 @@ var (
 	ErrDNSReservationDeleteFailed   APIError
 )
 
+// Account feature-gate error codes
+var (
+	ErrAccountFeatureGatePlatformForbidden APIError
+
+	ErrAccountFeatureGateCreateInvalidBody       APIError
+	ErrAccountFeatureGateCreateMissingName       APIError
+	ErrAccountFeatureGateCreateInvalidName       APIError
+	ErrAccountFeatureGateCreateNamespaceMismatch APIError
+	ErrAccountFeatureGateCreateInvalidFeatureSet APIError
+	ErrAccountFeatureGateCreateNameConflict      APIError
+	ErrAccountFeatureGateCreateFailed            APIError
+
+	ErrAccountFeatureGateGetNotFound APIError
+	ErrAccountFeatureGateGetFailed   APIError
+
+	ErrAccountFeatureGateUpdateInvalidBody       APIError
+	ErrAccountFeatureGateUpdateInvalidName       APIError
+	ErrAccountFeatureGateUpdateNamespaceMismatch APIError
+	ErrAccountFeatureGateUpdateInvalidFeatureSet APIError
+	ErrAccountFeatureGateUpdateNotFound          APIError
+	ErrAccountFeatureGateUpdateConflict          APIError
+	ErrAccountFeatureGateUpdateFailed            APIError
+
+	ErrAccountFeatureGateDeleteNotFound   APIError
+	ErrAccountFeatureGateDeleteFailed     APIError
+	ErrAccountFeatureGatePatchUnsupported APIError
+)
+
 // Account allowlist error codes
 var (
 	ErrAccountsForbidden APIError
@@ -314,6 +342,35 @@ func init() {
 	ErrDNSReservationDeleteNotFound = APIError{Code: "DNSRESERVATIONS-MGMT-DELETE-001", HTTPStatus: http.StatusNotFound, Message: "DNS reservation not found"}
 	ErrDNSReservationDeleteClaimed = APIError{Code: "DNSRESERVATIONS-MGMT-DELETE-002", HTTPStatus: http.StatusConflict, Message: "Cannot delete a claimed DNS reservation"}
 	ErrDNSReservationDeleteFailed = APIError{Code: "DNSRESERVATIONS-MGMT-DELETE-003", HTTPStatus: http.StatusInternalServerError, Message: "Failed to delete DNS reservation"}
+
+	ErrAccountFeatureGatePlatformForbidden = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-001", HTTPStatus: http.StatusForbidden, Message: "Only the platform account may manage account feature gates"}
+
+	// AccountFeatureGate — Create
+	ErrAccountFeatureGateCreateInvalidBody = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-001", HTTPStatus: http.StatusBadRequest, Message: "Invalid request body"}
+	ErrAccountFeatureGateCreateMissingName = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-002", HTTPStatus: http.StatusBadRequest, Message: "metadata.name is required and must be 'features'"}
+	ErrAccountFeatureGateCreateInvalidName = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-003", HTTPStatus: http.StatusBadRequest, Message: "metadata.name must be 'features'"}
+	ErrAccountFeatureGateCreateNamespaceMismatch = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-004", HTTPStatus: http.StatusBadRequest, Message: "metadata.namespace must match the authenticated account namespace"}
+	ErrAccountFeatureGateCreateInvalidFeatureSet = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-005", HTTPStatus: http.StatusBadRequest, Message: "spec.featureSet is not supported"}
+	ErrAccountFeatureGateCreateNameConflict = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-006", HTTPStatus: http.StatusConflict, Message: "An account feature-gate configuration already exists"}
+	ErrAccountFeatureGateCreateFailed = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-CREATE-007", HTTPStatus: http.StatusInternalServerError, Message: "Failed to create account feature gates"}
+
+	// AccountFeatureGate — Get
+	ErrAccountFeatureGateGetNotFound = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-GET-001", HTTPStatus: http.StatusNotFound, Message: "Account feature-gate configuration not found"}
+	ErrAccountFeatureGateGetFailed = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-GET-002", HTTPStatus: http.StatusInternalServerError, Message: "Failed to get account feature gates"}
+
+	// AccountFeatureGate — Update
+	ErrAccountFeatureGateUpdateInvalidBody = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-001", HTTPStatus: http.StatusBadRequest, Message: "Invalid request body"}
+	ErrAccountFeatureGateUpdateInvalidName = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-002", HTTPStatus: http.StatusBadRequest, Message: "metadata.name must be 'features'"}
+	ErrAccountFeatureGateUpdateNamespaceMismatch = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-003", HTTPStatus: http.StatusBadRequest, Message: "metadata.namespace must match the authenticated account namespace"}
+	ErrAccountFeatureGateUpdateInvalidFeatureSet = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-004", HTTPStatus: http.StatusBadRequest, Message: "spec.featureSet is not supported"}
+	ErrAccountFeatureGateUpdateNotFound = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-005", HTTPStatus: http.StatusNotFound, Message: "Account feature-gate configuration not found"}
+	ErrAccountFeatureGateUpdateConflict = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-006", HTTPStatus: http.StatusConflict, Message: "Resource changed; reload and retry"}
+	ErrAccountFeatureGateUpdateFailed = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-UPDATE-007", HTTPStatus: http.StatusInternalServerError, Message: "Failed to update account feature gates"}
+
+	// AccountFeatureGate — Delete
+	ErrAccountFeatureGateDeleteNotFound = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-DELETE-001", HTTPStatus: http.StatusNotFound, Message: "Account feature-gate configuration not found"}
+	ErrAccountFeatureGateDeleteFailed = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-DELETE-002", HTTPStatus: http.StatusInternalServerError, Message: "Failed to delete account feature-gate configuration"}
+	ErrAccountFeatureGatePatchUnsupported = APIError{Code: "ACCOUNTFEATUREGATES-MGMT-PATCH-001", HTTPStatus: http.StatusMethodNotAllowed, Message: "PATCH is not supported; use PUT for full replacement"}
 
 	// Account allowlist
 	ErrAccountsForbidden = APIError{Code: "ACCOUNTS-MGMT-001", HTTPStatus: http.StatusForbidden, Message: "Only the platform account may manage the account allowlist"}

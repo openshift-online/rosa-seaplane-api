@@ -2,6 +2,18 @@
 
 package public
 
+// AccountFeatureSet identifies the baseline collection of feature gates for an account.
+// Individual gates may be overridden in AccountFeatureGateSpec.FeatureGates when the
+// registry permits that override.
+// +kubebuilder:validation:Enum=Default;TechPreviewNoUpgrade;DevPreviewNoUpgrade
+type AccountFeatureSet string
+
+const (
+	AccountFeatureSetDefault              AccountFeatureSet = "Default"
+	AccountFeatureSetTechPreviewNoUpgrade AccountFeatureSet = "TechPreviewNoUpgrade"
+	AccountFeatureSetDevPreviewNoUpgrade  AccountFeatureSet = "DevPreviewNoUpgrade"
+)
+
 // ClusterPhase represents the lifecycle phase of a Cluster.
 // +kubebuilder:validation:Enum=WaitingForPlacement;Provisioning;Ready;Deleting
 type ClusterPhase string

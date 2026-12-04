@@ -166,6 +166,15 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "",
 		},
 	},
+	"AccountFeatureGate": {
+		"spec.accountId": {
+			FieldPath: "spec.accountId",
+			WriteMode: ServiceSet,
+			Hidden:    true,
+			OwnerType: "AccountFeatureGate",
+			OwnerGVK:  "seaplane.io/v1alpha1.AccountFeatureGate",
+		},
+	},
 	"Capabilities": {
 		"disabled": {
 			FieldPath: "disabled",

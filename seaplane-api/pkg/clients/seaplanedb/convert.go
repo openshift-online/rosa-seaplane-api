@@ -219,6 +219,29 @@ func InternalToPublicDNSReservation(res *seaplanev1alpha1.DNSReservation) *publi
 	return v1alpha1conv.ProjectDNSReservation(res)
 }
 
+// PublicToInternalAccountFeatureGate converts the account feature-gate API object
+// to its account-scoped FleetDB representation. Account identity is derived from
+// the authenticated request, never from client-supplied metadata or spec fields.
+func PublicToInternalAccountFeatureGate(pub *public.AccountFeatureGate, accountID string) *seaplanev1alpha1.AccountFeatureGate {
+	if pub == nil {
+		return nil
+	}
+	return &seaplanev1alpha1.AccountFeatureGate{
+		TypeMeta:   pub.TypeMeta,
+		ObjectMeta: customerObjectMeta(pub.ObjectMeta, accountID),
+		Spec:       *v1alpha1conv.UnprojectAccountFeatureGate(&pub.Spec, &conversion.ServiceSetFields{AccountID: accountID}),
+	}
+}
+
+// InternalToPublicAccountFeatureGate projects an account feature-gate object,
+// omitting service-owned fields that are not part of the REST representation.
+func InternalToPublicAccountFeatureGate(cfg *seaplanev1alpha1.AccountFeatureGate) *public.AccountFeatureGate {
+	if cfg == nil {
+		return nil
+	}
+	return v1alpha1conv.ProjectAccountFeatureGate(cfg)
+}
+
 // --- Helpers ---
 
 // customerObjectMeta sets the account namespace and trusted account label while

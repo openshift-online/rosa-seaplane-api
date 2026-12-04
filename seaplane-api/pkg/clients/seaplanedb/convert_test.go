@@ -44,6 +44,39 @@ func TestPublicToInternalCluster_SetsMetadata(t *testing.T) {
 	assert.Equal(t, map[string]string{accountIDLabel: testAccountID}, result.Labels)
 }
 
+func TestAccountFeatureGateConversionProjectsAndEnriches(t *testing.T) {
+	pub := &public.AccountFeatureGate{
+		ObjectMeta: metav1.ObjectMeta{Name: "features", Namespace: "attacker"},
+		Spec: public.AccountFeatureGateSpec{
+			FeatureSet:   public.AccountFeatureSetDefault,
+			FeatureGates: map[string]bool{"ExampleGate": false},
+		},
+	}
+
+	internal := PublicToInternalAccountFeatureGate(pub, testAccountID)
+	require.NotNil(t, internal)
+	assert.Equal(t, "features", internal.Name)
+	assert.Equal(t, accountNamespace(testAccountID), internal.Namespace)
+	assert.Equal(t, testAccountID, internal.Labels[accountIDLabel])
+	assert.Equal(t, testAccountID, internal.Spec.AccountID)
+	assert.False(t, internal.Spec.FeatureGates["ExampleGate"])
+
+	internal.UID = types.UID(testClusterID)
+	internal.Status.ObservedGeneration = 3
+	projected := InternalToPublicAccountFeatureGate(internal)
+	require.NotNil(t, projected)
+	assert.Equal(t, internal.UID, projected.UID)
+	assert.Equal(t, public.AccountFeatureSetDefault, projected.Spec.FeatureSet)
+	value, present := projected.Spec.FeatureGates["ExampleGate"]
+	assert.True(t, present)
+	assert.False(t, value)
+}
+
+func TestAccountFeatureGateConversionNil(t *testing.T) {
+	assert.Nil(t, PublicToInternalAccountFeatureGate(nil, testAccountID))
+	assert.Nil(t, InternalToPublicAccountFeatureGate(nil))
+}
+
 func TestPublicToInternalCluster_InjectsServiceSetFields(t *testing.T) {
 	pub := &public.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Name: testClusterName},

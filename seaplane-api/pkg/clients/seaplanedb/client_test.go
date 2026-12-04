@@ -68,6 +68,51 @@ func TestClient_RenderedResourcesUseExactAccountScopedKeys(t *testing.T) {
 	}
 }
 
+func TestClient_AccountFeatureGateCRUDIsAccountScoped(t *testing.T) {
+	fc := fake.NewClientBuilder().WithScheme(testScheme()).Build()
+	c := NewClientFrom(fc, slog.Default())
+	ctx := ctxAccount("999999999999")
+	targetAccount := "123456789012"
+	cfg := &seaplanev1alpha1.AccountFeatureGate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "features",
+			Namespace: accountNamespace(targetAccount),
+			Labels:    map[string]string{accountIDLabel: targetAccount},
+		},
+		Spec: seaplanev1alpha1.AccountFeatureGateSpec{
+			AccountID:  targetAccount,
+			FeatureSet: seaplanev1alpha1.AccountFeatureSetDefault,
+			FeatureGates: map[string]bool{
+				"ExampleGate": true,
+			},
+		},
+	}
+	if err := c.CreateAccountFeatureGateForAccount(ctx, targetAccount, cfg); err != nil {
+		t.Fatalf("create account feature gate: %v", err)
+	}
+	got, err := c.GetAccountFeatureGateForAccount(ctx, targetAccount, "features")
+	if err != nil {
+		t.Fatalf("get account feature gate: %v", err)
+	}
+	if got.Spec.AccountID != targetAccount || !got.Spec.FeatureGates["ExampleGate"] {
+		t.Fatalf("unexpected account feature gate: %#v", got.Spec)
+	}
+	got.Spec.FeatureGates = map[string]bool{"ExampleGate": false}
+	if err := c.UpdateAccountFeatureGateForAccount(ctx, targetAccount, got); err != nil {
+		t.Fatalf("update account feature gate: %v", err)
+	}
+	list, err := c.ListAccountFeatureGatesForAccount(ctx, targetAccount)
+	if err != nil || len(list.Items) != 1 || list.Items[0].Spec.FeatureGates["ExampleGate"] {
+		t.Fatalf("list account feature gates = %#v, %v", list.Items, err)
+	}
+	if err := c.DeleteAccountFeatureGateForAccount(ctx, targetAccount, "features"); err != nil {
+		t.Fatalf("delete account feature gate: %v", err)
+	}
+	if _, err := c.GetAccountFeatureGateForAccount(ctx, targetAccount, "features"); !apierrors.IsNotFound(err) {
+		t.Fatalf("get after delete error = %v, want not found", err)
+	}
+}
+
 func TestClient_RenderedResourcesPropagateBackendErrors(t *testing.T) {
 	getErr := errors.New("get failed")
 	listErr := errors.New("list failed")
