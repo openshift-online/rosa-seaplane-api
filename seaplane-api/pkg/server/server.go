@@ -17,6 +17,7 @@ import (
 	apphandlers "github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/handlers"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/ratelimit"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 )
@@ -32,6 +33,17 @@ type Server struct {
 	redisCloser   io.Closer
 }
 
+// platformImageContentSources returns the effective platform-owned inventory
+// used by both admission and rendering: configured service sources plus one
+// entry per ECR mirror source.
+func platformImageContentSources(cfg *config.Config) []hypershiftv1beta1.ImageContentSource {
+	sources := append([]hypershiftv1beta1.ImageContentSource(nil), cfg.Regional.ServiceImageContentSources...)
+	for _, source := range cfg.Regional.ECRMirrorSources {
+		sources = append(sources, hypershiftv1beta1.ImageContentSource{Source: source})
+	}
+	return sources
+}
+
 // New creates a server using mandatory stored authorization.
 func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger) (*Server, error) {
 	if authorization == nil {
@@ -42,7 +54,8 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	// Create handlers
 	healthHandler := apphandlers.NewHealthHandler(logger)
 	infoHandler := apphandlers.NewInfoHandler(logger)
-	clusterHandler := apphandlers.NewClusterHandler(dbClient, cfg.Regional.OIDCIssuerBaseURL, cfg.Regional.DefaultClusterExpiration, authorization, logger)
+	clusterHandler := apphandlers.NewClusterHandler(dbClient, cfg.Regional.OIDCIssuerBaseURL, cfg.Regional.DefaultClusterExpiration, authorization, logger,
+		apphandlers.WithServiceImageContentSources(platformImageContentSources(cfg)))
 	nodePoolHandler := apphandlers.NewNodePoolHandler(dbClient, authorization, logger)
 	renderedHostedClusterHandler := apphandlers.NewRenderedHostedClusterHandler(dbClient, authorization, logger)
 	renderedNodePoolHandler := apphandlers.NewRenderedNodePoolHandler(dbClient, authorization, logger)
@@ -147,6 +160,11 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	clusterRouter.HandleFunc("", clusterHandler.Create).Methods(http.MethodPost)
 	clusterRouter.HandleFunc("/{id}", clusterHandler.Get).Methods(http.MethodGet)
 	clusterRouter.HandleFunc("/{id}/labels", clusterHandler.Labels).Methods(http.MethodGet, http.MethodPatch)
+	clusterRouter.HandleFunc("/{id}/image_mirrors", clusterHandler.ListImageMirrors).Methods(http.MethodGet)
+	clusterRouter.HandleFunc("/{id}/image_mirrors", clusterHandler.CreateImageMirror).Methods(http.MethodPost)
+	clusterRouter.HandleFunc("/{id}/image_mirrors/{mirrorID}", clusterHandler.GetImageMirror).Methods(http.MethodGet)
+	clusterRouter.HandleFunc("/{id}/image_mirrors/{mirrorID}", clusterHandler.UpdateImageMirror).Methods(http.MethodPatch)
+	clusterRouter.HandleFunc("/{id}/image_mirrors/{mirrorID}", clusterHandler.DeleteImageMirror).Methods(http.MethodDelete)
 	clusterRouter.HandleFunc("/{id}", clusterHandler.Update).Methods(http.MethodPatch, http.MethodPut)
 	clusterRouter.HandleFunc("/{id}", clusterHandler.Delete).Methods(http.MethodDelete)
 

@@ -1986,14 +1986,15 @@ spec:
                             imageStreamImportMode:
                               description: |-
                                 imageStreamImportMode controls the import mode behaviour of imagestreams.
-                                It can be set to `Legacy` or `PreserveOriginal` or the empty string. If this value
+                                Allowed values are `Legacy` and `PreserveOriginal`. The empty string is also accepted, for compatibility
+                                with older clients that always serialize this field, and is treated the same as omitting it. If this value
                                 is specified, this setting is applied to all newly created imagestreams which do not have the
                                 value set. `Legacy` indicates that the legacy behaviour should be used.
                                 For manifest lists, the legacy behaviour will discard the manifest list and import a single
                                 sub-manifest. In this case, the platform is chosen in the following order of priority:
                                 1. tag annotations; 2. control plane arch/os; 3. linux/amd64; 4. the first manifest in the list.
                                 `PreserveOriginal` indicates that the original manifest will be preserved. For manifest lists,
-                                the manifest list and all its sub-manifests will be imported. When empty, the behaviour will be
+                                the manifest list and all its sub-manifests will be imported. When omitted or empty, the behaviour will be
                                 decided based on the payload type advertised by the ClusterVersion status, i.e single arch payload
                                 implies the import mode is Legacy and multi payload implies PreserveOriginal.
                               enum:
@@ -2297,6 +2298,7 @@ spec:
                                       type: string
                                     minItems: 1
                                     type: array
+                                    x-kubernetes-list-type: atomic
                                   includeSubDomainsPolicy:
                                     description: |-
                                       includeSubDomainsPolicy means the HSTS Policy should apply to any subdomains of the host's
@@ -2398,6 +2400,7 @@ spec:
                                   - domainPatterns
                                 type: object
                               type: array
+                              x-kubernetes-list-type: atomic
                           type: object
                         network:
                           description: |-
@@ -8734,6 +8737,51 @@ spec:
                     Without a supplied reservation, it matches metadata.name.
                     It is optional for legacy Clusters that fall back to metadata.name; remove
                   type: string
+                imageMirrors:
+                  description: |-
+                    ImageMirrors are customer-configured Day 2 image mirrors (IDMS entries).
+                    They are managed through the image-mirrors API and merged into the
+                    rendered HostedCluster by the operator.
+                  items:
+                    description: |-
+                      ImageMirror is a customer-configured Day 2 image mirror entry. It is stored
+                      as service-set state on the Cluster and merged into the rendered
+                      HostedCluster.spec.imageContentSources by the operator.
+                    properties:
+                      creationTimestamp:
+                        description: CreationTimestamp is when the mirror entry was created.
+                        format: date-time
+                        type: string
+                      id:
+                        description: ID is the customer-provided unique identifier for this mirror.
+                        maxLength: 63
+                        type: string
+                      lastUpdateTimestamp:
+                        description: LastUpdateTimestamp is when the mirror entry was last updated.
+                        format: date-time
+                        type: string
+                      mirrors:
+                        description: Mirrors are the registry repositories that serve the source.
+                        items:
+                          type: string
+                        maxItems: 255
+                        type: array
+                      source:
+                        description: Source is the registry repository that is mirrored.
+                        maxLength: 255
+                        type: string
+                      type:
+                        default: digest
+                        description: Type specifies the mirror type; only "digest" is supported.
+                        enum:
+                          - digest
+                        type: string
+                    required:
+                      - id
+                      - mirrors
+                      - source
+                    type: object
+                  type: array
                 oidcConfigId:
                   description: |-
                     OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster

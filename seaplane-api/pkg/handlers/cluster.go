@@ -24,6 +24,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
 const (
@@ -42,20 +43,45 @@ type ClusterHandler struct {
 	validator                *validation.FieldValidator
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
+	// serviceImageContentSources are platform-owned sources customer mirrors
+	// must not collide with.
+	serviceImageContentSources map[string]struct{}
 }
 
 // NewClusterHandler creates a new cluster handler
-func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultClusterExpiration time.Duration, authorizer authz.Resolver, logger *slog.Logger) *ClusterHandler {
+func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultClusterExpiration time.Duration, authorizer authz.Resolver, logger *slog.Logger, opts ...ClusterHandlerOption) *ClusterHandler {
 	if authorizer == nil {
 		panic("cluster authorizer is required")
 	}
-	return &ClusterHandler{
+	h := &ClusterHandler{
 		db:                       db,
 		oidcIssuerBaseURL:        oidcIssuerBaseURL,
 		defaultClusterExpiration: defaultClusterExpiration,
 		validator:                validation.NewFieldValidator("Cluster"),
 		logger:                   logger,
 		authorizer:               authorizer,
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
+}
+
+// ClusterHandlerOption customizes ClusterHandler behavior.
+type ClusterHandlerOption func(*ClusterHandler)
+
+// WithServiceImageContentSources configures platform-owned image content
+// sources that customer-configured mirrors must not collide with.
+func WithServiceImageContentSources(sources []hypershiftv1beta1.ImageContentSource) ClusterHandlerOption {
+	return func(h *ClusterHandler) {
+		if len(sources) == 0 {
+			return
+		}
+		set := make(map[string]struct{}, len(sources))
+		for _, source := range sources {
+			set[source.Source] = struct{}{}
+		}
+		h.serviceImageContentSources = set
 	}
 }
 

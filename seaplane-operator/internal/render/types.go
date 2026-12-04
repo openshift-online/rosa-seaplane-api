@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
@@ -88,6 +89,10 @@ type RegionalConfig struct {
 	// HostedCluster.spec.imageContentSources with mirror entries pointing
 	// OCP image sources at the configured zero-egress ECR registry.
 	ECRMirror ECRMirrorConfig
+	// ServiceImageContentSources are service-owned image content sources merged
+	// into every HostedCluster alongside the ECR mirror configuration. They are
+	// never persisted in the customer-controlled Cluster spec.
+	ServiceImageContentSources []hypershiftv1beta1.ImageContentSource
 }
 
 // Resource is a generated Kubernetes resource with its GVR for desire creation.

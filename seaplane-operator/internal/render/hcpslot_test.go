@@ -11,7 +11,7 @@ func TestHostedClusterRunsOnItsHCPSlot(t *testing.T) {
 	cluster := testCluster()
 	// A passthrough node selector must not survive: the operator owns the field.
 	cluster.Spec.HostedCluster.NodeSelector = map[string]string{"customer": "value"}
-	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 7)
+	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 7, nil)
 	if err != nil {
 		t.Fatalf("ClusterResources: %v", err)
 	}
