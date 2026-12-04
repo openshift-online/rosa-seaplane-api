@@ -18,7 +18,12 @@ func TestStartupFailureLogs(t *testing.T) {
 	}
 	original := os.Stdout
 	os.Stdout = output
-	t.Cleanup(func() { os.Stdout = original; _ = output.Close() })
+	t.Cleanup(func() {
+		os.Stdout = original
+		if err := output.Close(); err != nil {
+			t.Errorf("close captured stdout: %v", err)
+		}
+	})
 	if err := runServe(&cobra.Command{}, nil); err == nil {
 		t.Fatal("invalid startup succeeded")
 	}

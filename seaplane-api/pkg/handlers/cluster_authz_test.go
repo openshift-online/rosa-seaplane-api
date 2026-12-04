@@ -442,19 +442,58 @@ func TestClusterAuthz_LateEvaluationError(t *testing.T) {
 	first := testClusterCR("first", "first", testAccountID)
 	late := testClusterCR("late", "late", testAccountID)
 	late.Annotations = map[string]string{"example.com/fault": "fault-detail-secret"}
+	// Get the failing grant's stored attachment, not the healthy read grant.
+	management := authztest.Management(t, testAccountID, clusterAuthzRegion, clusterReadPermit, clusterFailingForbid)
+	bindings, err := management.ListAttachments(t.Context(), authztest.Admin(testAccountID), authz.GlobalScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const failingPolicy = "grant-1"
+	var failingAttachment authz.StoredAttachment
+	for _, binding := range bindings {
+		if binding.Policy.ID == failingPolicy {
+			failingAttachment = binding
+		}
+	}
+	if failingAttachment.ID == "" {
+		t.Fatal("missing failing grant fixture")
+	}
+	policy, err := management.GetPolicy(t.Context(), authztest.Admin(testAccountID), failingAttachment.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, operation := range []authz.Action{authz.DescribeCluster} {
 		t.Run(string(operation), func(t *testing.T) {
-			h, registry, logs := clusterAuthzFixture(t, clusterOrderedStore([]*seaplanev1alpha1.Cluster{first, late}, nil), clusterAuthorizer(t, clusterReadPermit, clusterFailingForbid))
+			h, registry, logs := clusterAuthzFixture(t, clusterOrderedStore([]*seaplanev1alpha1.Cluster{first, late}, nil), management)
 			w := clusterAuthzRequest(h, operation, "?limit=1", "late")
 			assertClusterAuthzStatus(t, w, http.StatusInternalServerError, "AUTHZ-FAILED-001: Authorization failed")
 			assertClusterAuthzMetrics(t, registry, operation, authz.OutcomeError, authz.StageEvaluation)
-			if !bytes.Contains(logs.Bytes(), []byte("global//")) || !bytes.Contains(logs.Bytes(), []byte(`"PolicyRevision":`)) || !bytes.Contains(logs.Bytes(), []byte("cedar evaluation diagnostics")) || !bytes.Contains(logs.Bytes(), []byte(`"diagnostics":[{`)) {
-				t.Fatalf("evaluation failure lost detailed diagnostics/provenance: %s", logs.String())
+			// Tie the diagnostic to the exact stored grant on the authorization failure entry.
+			for line := range bytes.SplitSeq(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+				var entry struct {
+					Msg, Cause        string
+					Operation, Action authz.Action
+					Provenance        []authz.Provenance
+					Diagnostics       []struct {
+						Policy string
+					}
+				}
+				if err := json.Unmarshal(line, &entry); err != nil {
+					t.Fatalf("invalid log entry %q: %v", line, err)
+				}
+				if entry.Msg != "request authorization failed" || entry.Operation != operation || entry.Action != authz.DescribeCluster {
+					continue
+				}
+				if entry.Cause != "cedar evaluation diagnostics" || len(entry.Provenance) != 1 || len(entry.Diagnostics) != 1 {
+					t.Fatalf("missing evaluation diagnostic or provenance: %s", line)
+				}
+				grant := entry.Provenance[0]
+				if grant.PolicyID != policy.ID || grant.PolicyRevision != policy.Revision || grant.AttachmentID != failingAttachment.ID || grant.DiagnosticID == "" || grant.DiagnosticID != entry.Diagnostics[0].Policy {
+					t.Fatalf("failure diagnostic does not identify the failing grant: %s", line)
+				}
+				return
 			}
-			// A list reports its request operation but names the item check that failed.
-			if !bytes.Contains(logs.Bytes(), []byte(`"msg":"request authorization failed"`)) || !bytes.Contains(logs.Bytes(), []byte(`"operation":"`+string(operation)+`"`)) || !bytes.Contains(logs.Bytes(), []byte(`"action":"DescribeCluster"`)) {
-				t.Fatalf("failure log lacks message, operation, or failing action: %s", logs.String())
-			}
+			t.Fatalf("missing authorization failure for %s: %s", operation, logs.String())
 		})
 	}
 }

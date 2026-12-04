@@ -58,18 +58,24 @@ func (proxy *authzDynamoProxy) freeze() *authzReadGate {
 
 func authzContainer(t *testing.T, port string, args ...string) string {
 	t.Helper()
-	command := append([]string{"run", "--pull=never", "-d", "--rm", "-p", "127.0.0.1::" + port}, args...)
-	out, err := exec.Command("podman", command...).CombinedOutput()
+	// Pull the pinned image only on machines that do not already have it.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	command := append([]string{"run", "--pull=missing", "-d", "--rm", "-p", "127.0.0.1::" + port}, args...)
+	out, err := exec.CommandContext(ctx, "podman", command...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("start container: %v\n%s", err, out)
 	}
 	id := strings.TrimSpace(string(out))
 	t.Cleanup(func() {
-		if out, err := exec.Command("podman", "stop", "--time", "2", id).CombinedOutput(); err != nil {
+		// Cleanup must still run if the test context has been canceled.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "podman", "stop", "--time", "2", id).CombinedOutput(); err != nil {
 			t.Errorf("stop owned container %s: %v %s", id, err, out)
 		}
 	})
-	out, err = exec.Command("podman", "port", id, port+"/tcp").CombinedOutput()
+	out, err = exec.CommandContext(ctx, "podman", "port", id, port+"/tcp").CombinedOutput()
 	if err != nil {
 		t.Fatalf("container port: %v %s", err, out)
 	}

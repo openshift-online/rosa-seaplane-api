@@ -33,7 +33,9 @@ func TestPersistentResolutionFailsClosed(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, `{"__type":"InternalServerError","message":"stored-policy-secret"}`)
+		if _, err := io.WriteString(w, `{"__type":"InternalServerError","message":"stored-policy-secret"}`); err != nil {
+			t.Errorf("write injected DynamoDB error: %v", err)
+		}
 	}))
 	defer endpoint.Close()
 	client := dynamodb.NewFromConfig(aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("local", "local", ""), RetryMaxAttempts: 1}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(endpoint.URL) })
@@ -63,6 +65,21 @@ func TestPersistentResolutionFailsClosed(t *testing.T) {
 		assertAuthzOutcome(t, before, authzMetricSamples(t), "ListClusters", "error")
 		if !strings.Contains(logs.String(), `"stage":"resolution"`) || strings.Contains(logs.String(), "bundle_hash") {
 			t.Fatalf("incorrect source/stage: %s", &logs)
+		}
+
+		// Management keeps the 503 while logging the failed action and stage without the raw cause.
+		logs.Reset()
+		w = resourceRequest(srv, http.MethodGet, "authz/policies", "")
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Authorization backend unavailable") || strings.Contains(w.Body.String(), "stored-policy-secret") {
+			t.Fatalf("unsafe management failure: %d %s", w.Code, w.Body)
+		}
+		for _, want := range []string{`"level":"ERROR"`, `"msg":"request authorization failed"`, `"action":"ListPolicies"`, `"stage":"resolution"`} {
+			if !strings.Contains(logs.String(), want) {
+				t.Errorf("management failure log missing %s: %s", want, &logs)
+			}
+		}
+		if strings.Contains(logs.String(), "stored-policy-secret") {
+			t.Errorf("management failure leaked storage details: %s", &logs)
 		}
 	})
 }

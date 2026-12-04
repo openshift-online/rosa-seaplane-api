@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"context"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -49,6 +50,32 @@ func newTestMetrics(t *testing.T) (*Metrics, *prometheus.Registry) {
 		t.Fatal("duplicate registration not reported")
 	}
 	return metrics, registry
+}
+
+func TestCanceledManagementMetrics(t *testing.T) {
+	// An admitted request can be canceled before any backend call.
+	metrics, registry := newTestMetrics(t)
+	original := DefaultMetrics
+	DefaultMetrics = metrics
+	t.Cleanup(func() { DefaultMetrics = original })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	caller := ManagementCaller{AccountID: "111111111111", CallerARN: "arn:aws:sts::111111111111:assumed-role/admin/session"}
+	_, err := (&Service{}).ListPolicies(ctx, caller)
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled request returned %v", err)
+	}
+
+	// Keep enough context to identify the failed check in management logs.
+	if failure, ok := errors.AsType[*Failure](err); !ok || failure.Action != ListPolicies || failure.Stage != StageResolution {
+		t.Fatalf("canceled request is missing authorization context: %v", err)
+	}
+
+	// The failed attempt still contributes to the resolution error count.
+	labels := map[string]string{"operation": string(ListPolicies), "stage": string(StageResolution)}
+	if got := metricSample(t, registry, "authz_failures_total", labels).GetCounter().GetValue(); got != 1 {
+		t.Errorf("resolution failures = %v, want 1", got)
+	}
 }
 
 func TestMetricsAccounting(t *testing.T) {

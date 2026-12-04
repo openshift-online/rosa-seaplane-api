@@ -104,12 +104,14 @@ func TestManagementRoutes(t *testing.T) {
 	if list.Kind != "PolicyList" || list.Total != 3 || len(list.Items) != 3 {
 		t.Fatalf("bad list: %s", listed.Body)
 	}
-	kinds := map[string]bool{}
+	// The custom and managed policies share an ID; both must be present alongside the seed.
+	wantPolicies := map[string]bool{"custom/read": true, "managed/read": true, "custom/seed-admin": true}
 	for _, item := range list.Items {
-		kinds[item.Type] = true
-	}
-	if !kinds["custom"] || !kinds["managed"] {
-		t.Fatalf("missing policy type: %s", listed.Body)
+		key := item.Type + "/" + item.ID
+		if !wantPolicies[key] {
+			t.Fatalf("unexpected or duplicate policy %s: %s", key, listed.Body)
+		}
+		delete(wantPolicies, key)
 	}
 	for _, tc := range []struct {
 		method, path, body, revision string

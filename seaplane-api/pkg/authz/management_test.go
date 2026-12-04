@@ -94,8 +94,9 @@ func TestUnscopedListResolvesGrantsOnce(t *testing.T) {
 		return counter.calls.Load()
 	}
 	regional, unscoped := requests(authz.RegionalScope), requests("")
-	// Both resolve global and regional grants; the unscoped list only adds the global bindings read.
-	if unscoped != regional+1 {
-		t.Fatalf("unscoped list made %d DynamoDB requests, regional %d; want regional+1", unscoped, regional)
+	// Four grant queries (session and role in both scopes), one policy batch, then one list per scope.
+	const grantReads = 5
+	if regional != grantReads+1 || unscoped != grantReads+2 {
+		t.Fatalf("regional/unscoped DynamoDB requests = %d/%d, want %d/%d", regional, unscoped, grantReads+1, grantReads+2)
 	}
 }
