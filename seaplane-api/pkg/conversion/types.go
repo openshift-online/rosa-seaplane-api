@@ -25,6 +25,8 @@ type ServiceSetFieldsHostedCluster struct {
 	AdditionalTrustBundle *corev1.LocalObjectReference `json:"additionalTrustBundle,omitempty"`
 	// AuditWebhook is service-set (platform-managed, hidden from API)
 	AuditWebhook *corev1.LocalObjectReference `json:"auditWebhook,omitempty"`
+	// Azure is service-set (platform-managed, hidden from API)
+	Azure string `json:"azure,omitempty"`
 	// ClusterID is service-set (platform-managed, hidden from API)
 	ClusterID string `json:"clusterID,omitempty"`
 	// ControlPlaneRelease is service-set (platform-managed, hidden from API)
@@ -33,8 +35,6 @@ type ServiceSetFieldsHostedCluster struct {
 	ControllerAvailabilityPolicy hypershiftv1beta1.AvailabilityPolicy `json:"controllerAvailabilityPolicy,omitempty"`
 	// DNS is service-set (platform-managed, hidden from API)
 	DNS *ServiceSetFieldsDNS `json:"dns,omitempty"`
-	// Etcd is service-set (platform-managed, hidden from API)
-	Etcd hypershiftv1beta1.EtcdSpec `json:"etcd,omitempty"`
 	// Extensions is service-set (platform-managed, hidden from API)
 	Extensions string `json:"extensions,omitempty"`
 	// FeatureGate is service-set (platform-managed, hidden from API)
@@ -59,6 +59,8 @@ type ServiceSetFieldsHostedCluster struct {
 	KubeAPIServerDNSName string `json:"kubeAPIServerDNSName,omitempty"`
 	// Labels is service-set (platform-managed, hidden from API)
 	Labels map[string]string `json:"labels,omitempty"`
+	// ManagementType is service-set (platform-managed, hidden from API)
+	ManagementType string `json:"managementType,omitempty"`
 	// Monitoring is service-set (platform-managed, hidden from API)
 	Monitoring hypershiftv1beta1.MonitoringSpec `json:"monitoring,omitempty"`
 	// Network is service-set (platform-managed, hidden from API)
@@ -79,20 +81,28 @@ type ServiceSetFieldsHostedCluster struct {
 	ReadinessEndpoints string `json:"readinessEndpoints,omitempty"`
 	// ResourceTags is service-set (platform-managed, hidden from API)
 	ResourceTags string `json:"resourceTags,omitempty"`
+	// Scheduling is service-set (platform-managed, hidden from API)
+	Scheduling string `json:"scheduling,omitempty"`
 	// SecretEncryption is service-set (platform-managed, hidden from API)
 	SecretEncryption *hypershiftv1beta1.SecretEncryptionSpec `json:"secretEncryption,omitempty"`
 	// ServiceAccountSigningKey is service-set (platform-managed, hidden from API)
 	ServiceAccountSigningKey *corev1.LocalObjectReference `json:"serviceAccountSigningKey,omitempty"`
 	// Services is service-set (platform-managed, hidden from API)
 	Services []hypershiftv1beta1.ServicePublishingStrategyMapping `json:"services,omitempty"`
+	// Shards is service-set (platform-managed, hidden from API)
+	Shards string `json:"shards,omitempty"`
 	// SshKey is service-set (platform-managed, hidden from API)
 	SshKey corev1.LocalObjectReference `json:"sshKey,omitempty"`
+	// Storage is service-set (platform-managed, hidden from API)
+	Storage string `json:"storage,omitempty"`
 	// SystemdUnits is service-set (platform-managed, hidden from API)
 	SystemdUnits string `json:"systemdUnits,omitempty"`
 	// Tolerations is service-set (platform-managed, hidden from API)
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
 	// TrustedCA is service-set (platform-managed, hidden from API)
 	TrustedCA string `json:"trustedCA,omitempty"`
+	// Unmanaged is service-set (platform-managed, hidden from API)
+	Unmanaged string `json:"unmanaged,omitempty"`
 	// UpdateService is service-set (platform-managed, hidden from API)
 	UpdateService configv1.URL `json:"updateService,omitempty"`
 }
@@ -103,6 +113,8 @@ type ServiceSetFields struct {
 	AccountID string `json:"accountId,omitempty"`
 	// Arch is service-set (platform-managed, hidden from API)
 	Arch string `json:"arch,omitempty"`
+	// Azure is service-set (platform-managed, hidden from API)
+	Azure string `json:"azure,omitempty"`
 	// BaseDomain is service-set (platform-managed, hidden from API)
 	BaseDomain string `json:"baseDomain,omitempty"`
 	// ClusterDeletionPolicy is service-set (platform-managed, hidden from API)
@@ -133,6 +145,8 @@ type ServiceSetFields struct {
 	KernelType *string `json:"kernelType,omitempty"`
 	// Management is service-set (platform-managed, hidden from API)
 	Management hypershiftv1beta1.NodePoolManagement `json:"management,omitempty"`
+	// ManagementType is service-set (platform-managed, hidden from API)
+	ManagementType string `json:"managementType,omitempty"`
 	// Network is service-set (platform-managed, hidden from API)
 	Network *v1alpha1.NetworkConfiguration `json:"network,omitempty"`
 	// Oauth is service-set (platform-managed, hidden from API)
@@ -149,10 +163,18 @@ type ServiceSetFields struct {
 	ReadinessEndpoints []string `json:"readinessEndpoints,omitempty"`
 	// ResourceTags is service-set (platform-managed, hidden from API)
 	ResourceTags []hypershiftv1beta1.AWSResourceTag `json:"resourceTags,omitempty"`
+	// Scheduling is service-set (platform-managed, hidden from API)
+	Scheduling string `json:"scheduling,omitempty"`
+	// Shards is service-set (platform-managed, hidden from API)
+	Shards string `json:"shards,omitempty"`
+	// Storage is service-set (platform-managed, hidden from API)
+	Storage string `json:"storage,omitempty"`
 	// SystemdUnits is service-set (platform-managed, hidden from API)
 	SystemdUnits []v1alpha1.SystemdUnit `json:"systemdUnits,omitempty"`
 	// TrustedCA is service-set (platform-managed, hidden from API)
 	TrustedCA string `json:"trustedCA,omitempty"`
 	// Type is service-set (platform-managed, hidden from API)
 	Type string `json:"type,omitempty"`
+	// Unmanaged is service-set (platform-managed, hidden from API)
+	Unmanaged string `json:"unmanaged,omitempty"`
 }

@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -200,6 +201,140 @@ func hasFieldError(errs ValidationErrors, field string) bool {
 		}
 	}
 	return false
+}
+
+// etcdBackupSpec builds a Cluster spec map carrying the etcd backup KMS key
+// through the hostedCluster passthrough.
+func etcdBackupSpec(kmsKey string) map[string]any {
+	return map[string]any{
+		"hostedCluster": map[string]any{
+			"etcd": map[string]any{
+				"managed": map[string]any{
+					"backup": map[string]any{
+						"platform": "AWS",
+						"aws": map[string]any{
+							"kmsKeyARN": kmsKey,
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// TestValidateCreate_AllowsEtcdBackupKMSKey verifies the immutable etcd backup
+// KMS key chain is settable at creation.
+func TestValidateCreate_AllowsEtcdBackupKMSKey(t *testing.T) {
+	v := NewFieldValidator("Cluster")
+
+	errs := v.ValidateCreate(etcdBackupSpec(
+		"arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"), featuregate.Default)
+	if errs != nil {
+		t.Errorf("expected etcd backup KMS key to be accepted at create, got %v", errs)
+	}
+}
+
+// TestValidateUpdate_RejectsEtcdBackupKMSKeyChange verifies the key cannot be
+// changed after creation, and that an unchanged value passes.
+//
+// The platform-owned etcd fields (managementType, storage, scheduling, shards)
+// need no write-mode backstop here: the reduced REST mirror has no such
+// fields, so encoding/json drops them from customer payloads before the
+// validator runs.
+// etcdPlatformFieldSpec builds a Cluster spec map carrying a platform-owned
+// etcd field in the raw JSON shape an update request delivers (the handler
+// validates the raw map before merging it into the internal spec).
+func etcdPlatformFieldSpec(field string, value any) map[string]any {
+	switch {
+	case field == "managementType" || field == "unmanaged":
+		return map[string]any{
+			"hostedCluster": map[string]any{
+				"etcd": map[string]any{field: value},
+			},
+		}
+	case strings.HasPrefix(field, "managed.backup."):
+		return map[string]any{
+			"hostedCluster": map[string]any{
+				"etcd": map[string]any{
+					"managed": map[string]any{
+						"backup": map[string]any{
+							strings.TrimPrefix(field, "managed.backup."): value,
+						},
+					},
+				},
+			},
+		}
+	case strings.HasPrefix(field, "managed."):
+		return map[string]any{
+			"hostedCluster": map[string]any{
+				"etcd": map[string]any{
+					"managed": map[string]any{
+						strings.TrimPrefix(field, "managed."): value,
+					},
+				},
+			},
+		}
+	}
+	return map[string]any{}
+}
+
+// TestValidateUpdate_RejectsEtcdPlatformOwnedFields verifies the raw-JSON
+// update path cannot set platform-owned etcd fields. Cluster updates merge
+// the raw request JSON into the internal spec, so the field validator is the
+// only gate; every platform-owned field must be service-set.
+func TestValidateUpdate_RejectsEtcdPlatformOwnedFields(t *testing.T) {
+	tests := []struct {
+		field string
+		value any
+	}{
+		{"managementType", "Unmanaged"},
+		{"unmanaged", map[string]any{"etcd": map[string]any{"endpoint": "https://example.com:2379"}}},
+		{"managed.storage", map[string]any{"type": "PersistentVolume"}},
+		{"managed.scheduling", map[string]any{"nodeSelector": map[string]any{"k": "v"}}},
+		{"managed.shards", []any{map[string]any{"name": "shard-1"}}},
+		{"managed.backup.azure", map[string]any{"encryptionKeyURL": "https://vault.vault.azure.net/keys/k/1"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.field, func(t *testing.T) {
+			v := NewFieldValidator("Cluster")
+			errs := v.ValidateUpdate(etcdPlatformFieldSpec(tc.field, tc.value), map[string]any{}, featuregate.Default)
+			want := "spec.hostedCluster.etcd." + tc.field
+			if !hasFieldError(errs, want) {
+				t.Errorf("expected update error for %s, got %v", want, errs)
+			}
+		})
+	}
+}
+
+// TestValidateCreate_RejectsEtcdPlatformOwnedFields verifies the same
+// protection on the create path.
+func TestValidateCreate_RejectsEtcdPlatformOwnedFields(t *testing.T) {
+	for _, field := range []string{"managementType", "unmanaged", "managed.storage", "managed.scheduling", "managed.shards", "managed.backup.azure"} {
+		t.Run(field, func(t *testing.T) {
+			v := NewFieldValidator("Cluster")
+			errs := v.ValidateCreate(etcdPlatformFieldSpec(field, "value"), featuregate.Default)
+			want := "spec.hostedCluster.etcd." + field
+			if !hasFieldError(errs, want) {
+				t.Errorf("expected create error for %s, got %v", want, errs)
+			}
+		})
+	}
+}
+
+func TestValidateUpdate_RejectsEtcdBackupKMSKeyChange(t *testing.T) {
+	const oldKey = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+	const newKey = "arn:aws:kms:us-east-1:123456789012:key/5678efab-56ef-78gh-90ij-567890abcdef"
+
+	v := NewFieldValidator("Cluster")
+
+	if errs := v.ValidateUpdate(etcdBackupSpec(oldKey), etcdBackupSpec(oldKey), featuregate.Default); errs != nil {
+		t.Errorf("expected unchanged etcd backup KMS key to be allowed, got %v", errs)
+	}
+
+	errs := v.ValidateUpdate(etcdBackupSpec(newKey), etcdBackupSpec(oldKey), featuregate.Default)
+	if !hasFieldError(errs, "spec.hostedCluster.etcd.managed.backup.aws.kmsKeyARN") {
+		t.Errorf("expected update error for changed kmsKeyARN, got %v", errs)
+	}
 }
 
 func TestValidateCreate_AllowsProxyConfiguration(t *testing.T) {

@@ -613,6 +613,63 @@ func TestHostedClusterControlPlaneOperatorImageAnnotation(t *testing.T) {
 	}
 }
 
+// TestHostedClusterEtcdBackupKMSKeyPreserved verifies that a customer-supplied
+// backup KMS key survives etcd defaulting: the rendered HostedCluster carries
+// spec.etcd.managed.backup.aws.kmsKeyARN alongside the platform defaults for
+// managementType and storage.
+func TestHostedClusterEtcdBackupKMSKeyPreserved(t *testing.T) {
+	const wantKMSKey = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+	cluster := testCluster()
+	cluster.Spec.HostedCluster.Etcd.Managed = &hypershiftv1beta1.ManagedEtcdSpec{
+		Backup: hypershiftv1beta1.HCPEtcdBackupConfig{
+			Platform: "AWS",
+			AWS: hypershiftv1beta1.HCPEtcdBackupConfigAWS{
+				KMSKeyARN: wantKMSKey,
+			},
+		},
+	}
+
+	hc := renderHostedCluster(t, cluster)
+
+	if got := hc.Spec.Etcd.ManagementType; got != hypershiftv1beta1.Managed {
+		t.Errorf("etcd.managementType = %q, want %q", got, hypershiftv1beta1.Managed)
+	}
+	if hc.Spec.Etcd.Managed == nil {
+		t.Fatal("expected etcd.managed to be set")
+	}
+	if got := hc.Spec.Etcd.Managed.Backup.AWS.KMSKeyARN; got != wantKMSKey {
+		t.Errorf("etcd.managed.backup.aws.kmsKeyARN = %q, want %q", got, wantKMSKey)
+	}
+	if got := hc.Spec.Etcd.Managed.Backup.Platform; got != "AWS" {
+		t.Errorf("etcd.managed.backup.platform = %q, want %q", got, "AWS")
+	}
+	// Platform defaults must still apply alongside the preserved backup config.
+	if hc.Spec.Etcd.Managed.Storage.PersistentVolume == nil {
+		t.Error("expected etcd.managed.storage.persistentVolume default to be set")
+	}
+}
+
+// TestHostedClusterEtcdDefaultsNoBackup verifies the etcd defaulting path when
+// no etcd configuration is supplied: managementType Managed, default storage,
+// and an empty (omitted) backup config.
+func TestHostedClusterEtcdDefaultsNoBackup(t *testing.T) {
+	hc := renderHostedCluster(t, testCluster())
+
+	if got := hc.Spec.Etcd.ManagementType; got != hypershiftv1beta1.Managed {
+		t.Errorf("etcd.managementType = %q, want %q", got, hypershiftv1beta1.Managed)
+	}
+	if hc.Spec.Etcd.Managed == nil {
+		t.Fatal("expected etcd.managed to be set")
+	}
+	if got := hc.Spec.Etcd.Managed.Backup.AWS.KMSKeyARN; got != "" {
+		t.Errorf("etcd.managed.backup.aws.kmsKeyARN = %q, want empty", got)
+	}
+	if got := hc.Spec.Etcd.Managed.Backup.Platform; got != "" {
+		t.Errorf("etcd.managed.backup.platform = %q, want empty", got)
+	}
+}
+
 // TestHostedClusterManagedIngress verifies the managed ingress DNS wiring: the
 // ingress domain, the ManagedDNS spec, the DNS01 serving Certificate, and the
 // defaultCertificate propagation (OCPSTRAT-3499) that points the default

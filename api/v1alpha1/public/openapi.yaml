@@ -3257,6 +3257,55 @@ components:
                               required:
                                   - baseDomain
                               type: object
+                          etcd:
+                              description: etcd specifies configuration for the control plane etcd cluster. The
+                              properties:
+                                  managed:
+                                      description: managed specifies the behavior of an etcd cluster managed by HyperShift.
+                                      properties:
+                                          backup:
+                                              description: |-
+                                                  backup defines the backup configuration for managed etcd, including
+                                                  optional KMS key settings for artifact encryption in cloud storage.
+                                                  This configuration is only used when an HCPEtcdBackup CR exists.
+                                                  The KMS key is set at cluster creation; upstream marks the managed
+                                                  etcd block immutable.
+                                              properties:
+                                                  aws:
+                                                      description: |-
+                                                          aws contains AWS-specific backup encryption configuration.
+                                                          Required when platform is "AWS".
+                                                      properties:
+                                                          kmsKeyARN:
+                                                              description: |-
+                                                                  kmsKeyARN is the ARN of the customer-owned AWS KMS key to use for
+                                                                  encrypting etcd backup artifacts in S3, isolated from the primary
+                                                                  control-plane encryption key. The key policy must grant
+                                                                  kms:Encrypt, kms:Decrypt, and kms:GenerateDataKey to the principal
+                                                                  used by the etcd backup upload (the credentials in the backup
+                                                                  storage configuration).
+                                                                  Changing the key affects only newly written backup artifacts;
+                                                                  previously written artifacts remain encrypted with the prior key.
+                                                              maxLength: 256
+                                                              minLength: 1
+                                                              type: string
+                                                              x-kubernetes-validations:
+                                                                  - message: kmsKeyARN must be a valid AWS KMS key ARN (arn:<partition>:kms:<region>:<account-id>:key/<key-id>)
+                                                                    rule: self.matches('^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[a-zA-Z0-9-]+$')
+                                                      type: object
+                                                  platform:
+                                                      description: platform specifies the cloud platform for backup encryption configuration.
+                                                      enum:
+                                                          - AWS
+                                                      type: string
+                                              required:
+                                                  - platform
+                                              type: object
+                                              x-kubernetes-validations:
+                                                  - message: aws configuration is required when platform is AWS
+                                                    rule: '!has(self.platform) || has(self.aws)'
+                                      type: object
+                              type: object
                           fips:
                               description: fips indicates whether this cluster's nodes will be running in FIPS mode.
                               type: boolean
@@ -6016,6 +6065,55 @@ components:
                                           required:
                                               - baseDomain
                                           type: object
+                                      etcd:
+                                          description: etcd specifies configuration for the control plane etcd cluster. The
+                                          properties:
+                                              managed:
+                                                  description: managed specifies the behavior of an etcd cluster managed by HyperShift.
+                                                  properties:
+                                                      backup:
+                                                          description: |-
+                                                              backup defines the backup configuration for managed etcd, including
+                                                              optional KMS key settings for artifact encryption in cloud storage.
+                                                              This configuration is only used when an HCPEtcdBackup CR exists.
+                                                              The KMS key is set at cluster creation; upstream marks the managed
+                                                              etcd block immutable.
+                                                          properties:
+                                                              aws:
+                                                                  description: |-
+                                                                      aws contains AWS-specific backup encryption configuration.
+                                                                      Required when platform is "AWS".
+                                                                  properties:
+                                                                      kmsKeyARN:
+                                                                          description: |-
+                                                                              kmsKeyARN is the ARN of the customer-owned AWS KMS key to use for
+                                                                              encrypting etcd backup artifacts in S3, isolated from the primary
+                                                                              control-plane encryption key. The key policy must grant
+                                                                              kms:Encrypt, kms:Decrypt, and kms:GenerateDataKey to the principal
+                                                                              used by the etcd backup upload (the credentials in the backup
+                                                                              storage configuration).
+                                                                              Changing the key affects only newly written backup artifacts;
+                                                                              previously written artifacts remain encrypted with the prior key.
+                                                                          maxLength: 256
+                                                                          minLength: 1
+                                                                          type: string
+                                                                          x-kubernetes-validations:
+                                                                              - message: kmsKeyARN must be a valid AWS KMS key ARN (arn:<partition>:kms:<region>:<account-id>:key/<key-id>)
+                                                                                rule: self.matches('^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[a-zA-Z0-9-]+$')
+                                                                  type: object
+                                                              platform:
+                                                                  description: platform specifies the cloud platform for backup encryption configuration.
+                                                                  enum:
+                                                                      - AWS
+                                                                  type: string
+                                                          required:
+                                                              - platform
+                                                          type: object
+                                                          x-kubernetes-validations:
+                                                              - message: aws configuration is required when platform is AWS
+                                                                rule: '!has(self.platform) || has(self.aws)'
+                                                  type: object
+                                          type: object
                                       fips:
                                           description: fips indicates whether this cluster's nodes will be running in FIPS mode.
                                           type: boolean
@@ -8648,6 +8746,9 @@ components:
               $ref: '#/components/schemas/ClusterConfiguration'
           dns:
               description: dns specifies the DNS configuration for the hosted cluster ingress.
+              type: object
+          etcd:
+              description: etcd specifies configuration for the control plane etcd cluster. The
               type: object
           fips:
               description: fips indicates whether this cluster's nodes will be running in FIPS mode.

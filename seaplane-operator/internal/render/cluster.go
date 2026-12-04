@@ -373,7 +373,14 @@ func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClust
 
 	// --- Defaults (only set if customer didn't specify) ---
 	if hcSpec.Etcd.ManagementType == "" {
-		hcSpec.Etcd = defaultEtcdSpec()
+		defaulted := defaultEtcdSpec()
+		// Preserve customer-supplied backup encryption config (KMS key for
+		// etcd backup artifacts); everything else in the etcd spec is
+		// platform-defaulted.
+		if hcSpec.Etcd.Managed != nil {
+			defaulted.Managed.Backup = hcSpec.Etcd.Managed.Backup
+		}
+		hcSpec.Etcd = defaulted
 	}
 	if hcSpec.Networking.NetworkType == "" {
 		hcSpec.Networking.NetworkType = hypershiftv1beta1.OVNKubernetes
