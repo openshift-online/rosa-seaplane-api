@@ -530,6 +530,11 @@ image-push-operator: image-operator
 # Requires a builder with multi-platform support (podman/buildah, or docker
 # with buildx / the containerd image store).
 image-authorizer:
+	# Remove stale tags first: buildah cannot add platforms to an existing
+	# non-manifest image, so a leftover single-arch image under the same tag
+	# breaks --manifest builds.
+	-$(CONTAINER_ENGINE) rmi $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) 2>/dev/null || true
+	-$(CONTAINER_ENGINE) rmi $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA) 2>/dev/null || true
 	$(CONTAINER_ENGINE) build -f custom-authorizer/Containerfile \
 		--platform $(PLATFORMS) \
 		--manifest $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) \
