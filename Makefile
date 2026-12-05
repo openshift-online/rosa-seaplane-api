@@ -1,6 +1,6 @@
 .PHONY: help build test test-unit test-integration lint clean \
-	build-seaplane-db build-operator build-api build-api-codegen \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset \
+	build-seaplane-db build-operator build-api build-api-codegen build-authorizer \
+	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-authorizer \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
@@ -9,7 +9,7 @@
     codegen-passthrough-clobber \
 	codegen-conversion verify-conversion \
 	generate-openapi verify-openapi swagger-ui \
-	image-api image-operator image-push-api image-push-operator
+	image-api image-operator image-authorizer image-push-api image-push-operator image-push-authorizer
 
 helm-lint: ## Lint the platform-api Helm chart
 	helm lint seaplane-api/charts \
@@ -21,6 +21,7 @@ helm-lint: ## Lint the platform-api Helm chart
 
 IMAGE_REPO_API      ?= quay.io/openshift-online/rosa-seaplane-api
 IMAGE_REPO_OPERATOR ?= quay.io/openshift-online/seaplane-operator
+IMAGE_REPO_AUTHORIZER ?= quay.io/openshift-online/rosa-custom-authorizer
 IMAGE_TAG           ?= latest
 GIT_SHA             := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GOOS                ?= linux
@@ -107,6 +108,7 @@ help:
 	@echo "  build-api            Platform API server"
 	@echo "  build-operator       Seaplane operator (manager + compactor)"
 	@echo "  build-seaplane-db  Seaplane DB library"
+	@echo "  build-authorizer    Browser API Gateway custom authorizer"
 	@echo "  build-api-codegen    API codegen tools (build-time generators)"
 	@echo ""
 	@echo "Test:"
@@ -151,10 +153,11 @@ help:
 	@echo "Images:"
 	@echo "  image-api            Platform API image"
 	@echo "  image-operator       Seaplane operator image"
+	@echo "  image-authorizer     Custom authorizer image"
 
 # ── Build ────────────────────────────────────────────────────────────────
 
-build: build-seaplane-db build-operator build-api
+build: build-seaplane-db build-operator build-api build-authorizer
 
 build-seaplane-db:
 	cd seaplane-db && go build ./...
@@ -165,6 +168,9 @@ build-operator:
 
 build-api:
 	cd seaplane-api && go build -o ../bin/rosa-seaplane-api ./cmd
+
+build-authorizer:
+	cd custom-authorizer && go build -o ../bin/rosa-custom-authorizer ./cmd
 
 build-api-codegen:
 	cd hack/api-codegen && go build -o ../../bin/passthrough-gen ./cmd/passthrough-gen
@@ -180,7 +186,7 @@ build-api-codegen:
 
 test: test-unit test-integration
 
-test-unit: test-api test-operator test-api-codegen test-clientset
+test-unit: test-api test-operator test-api-codegen test-clientset test-authorizer
 
 test-integration: test-seaplane-db test-operator-int test-api-int
 
@@ -198,6 +204,10 @@ test-api-codegen:
 test-clientset:
 	cd clientset && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-clientset.out,) ./...
 	$(if $(filter html,$(COVERAGE)),cd clientset && go tool cover -html=../coverage-clientset.out -o ../coverage-clientset.html,)
+
+test-authorizer:
+	cd custom-authorizer && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-custom-authorizer.out,) ./...
+	$(if $(filter html,$(COVERAGE)),cd custom-authorizer && go tool cover -html=../coverage-custom-authorizer.out -o ../coverage-custom-authorizer.html,)
 
 test-operator: $(SETUP_ENVTEST)
 	@ASSETS=$$($(SETUP_ENVTEST) use -p path --bin-dir $(ENVTEST_BIN_DIR)) && \
@@ -296,6 +306,7 @@ fmt:
 	cd hack/api-codegen && go fmt ./...
 	cd clientset && go fmt ./...
 	cd hack/clientset/cmd/bridge-gen && go fmt ./...
+	cd custom-authorizer && go fmt ./...
 
 vet:
 	cd seaplane-db && go vet ./...
@@ -312,9 +323,10 @@ lint: $(GOLANGCI_LINT)
 	cd hack/api-codegen && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd clientset && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/clientset/cmd/bridge-gen && $(GOLANGCI_LINT) run --config $(abspath .golangci.yml) --timeout 5m ./...
+	cd custom-authorizer && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 
 # All Go modules in the repo (used by verify and MintMaker/Renovate post-upgrade).
-override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-api test clientset hack/tools hack/api-codegen
+override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-api custom-authorizer test clientset hack/tools hack/api-codegen
 MOD_TIDY_FILES := $(foreach d,$(MOD_TIDY_DIRS),$(d)/go.mod $(d)/go.sum)
 
 mod-tidy:
@@ -511,6 +523,27 @@ image-push-api: image-api
 image-push-operator: image-operator
 	$(CONTAINER_ENGINE) push $(IMAGE_REPO_OPERATOR):$(IMAGE_TAG)
 	$(CONTAINER_ENGINE) push $(IMAGE_REPO_OPERATOR):$(GIT_SHA)
+
+# Multi-arch (default linux/amd64,linux/arm64 per PLATFORMS). BuildKit sets
+# TARGETOS/TARGETARCH per platform automatically; do not pass them as
+# build-args here or every platform would compile for one architecture.
+# Requires a builder with multi-platform support (podman/buildah, or docker
+# with buildx / the containerd image store).
+image-authorizer:
+	# Remove stale tags first: buildah cannot add platforms to an existing
+	# non-manifest image, so a leftover single-arch image under the same tag
+	# breaks --manifest builds.
+	-$(CONTAINER_ENGINE) rmi $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) 2>/dev/null || true
+	-$(CONTAINER_ENGINE) rmi $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA) 2>/dev/null || true
+	$(CONTAINER_ENGINE) build -f custom-authorizer/Containerfile \
+		--platform $(PLATFORMS) \
+		--manifest $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) \
+		.
+	$(CONTAINER_ENGINE) tag $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)
+
+image-push-authorizer: image-authorizer
+	$(CONTAINER_ENGINE) manifest push $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG)
+	$(CONTAINER_ENGINE) manifest push $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)
 
 # ── Clean ────────────────────────────────────────────────────────────────
 

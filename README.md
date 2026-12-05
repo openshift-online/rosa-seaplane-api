@@ -9,6 +9,7 @@ ROSA HCP regional cluster management — platform API, operator, and backing dat
 | `seaplane-operator/` | Kubernetes operator (cluster lifecycle controller for Cluster, NodePool, DNSReservation, OidcConfig, Placement, ManagementCluster, and other CRDs) |
 | `seaplane-db/`       | PostgreSQL-backed controller-runtime library            |
 | `clientset/`           | Generated typed Kubernetes client for Seaplane CRDs   |
+| `custom-authorizer/`   | Browser API Gateway custom Lambda authorizer (JWT + org allowlist) |
 | `hack/`                | Code generation tools and dev tooling                   |
 | `test/`                | E2E tests (API, CLI, monitoring)                        |
 
@@ -28,6 +29,7 @@ seaplane-db/go.mod             ← standalone
 api/go.mod                       ← standalone (CRD types)
 seaplane-operator/go.mod       ← requires: seaplane-db, api
 seaplane-api/go.mod              ← requires: seaplane-db, api
+custom-authorizer/go.mod       ← standalone (Lambda custom authorizer)
 ```
 
 ## Docs
