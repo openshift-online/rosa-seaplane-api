@@ -39,6 +39,7 @@ From the repo root:
 
 ```bash
 make test-authorizer          # unit tests
-make image-authorizer         # build the image
-make image-push-authorizer    # push :latest and :$GIT_SHA
+make image-authorizer         # build the multi-arch image (linux/amd64,linux/arm64;
+                              #   override with PLATFORMS=...)
+make image-push-authorizer    # push :latest and :$GIT_SHA manifest lists
 ```

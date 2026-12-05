@@ -524,16 +524,21 @@ image-push-operator: image-operator
 	$(CONTAINER_ENGINE) push $(IMAGE_REPO_OPERATOR):$(IMAGE_TAG)
 	$(CONTAINER_ENGINE) push $(IMAGE_REPO_OPERATOR):$(GIT_SHA)
 
+# Multi-arch (default linux/amd64,linux/arm64 per PLATFORMS). BuildKit sets
+# TARGETOS/TARGETARCH per platform automatically; do not pass them as
+# build-args here or every platform would compile for one architecture.
+# Requires a builder with multi-platform support (podman/buildah, or docker
+# with buildx / the containerd image store).
 image-authorizer:
 	$(CONTAINER_ENGINE) build -f custom-authorizer/Containerfile \
-		--build-arg TARGETOS=$(GOOS) --build-arg TARGETARCH=$(GOARCH) \
-		--platform $(GOOS)/$(GOARCH) \
-		-t $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) .
+		--platform $(PLATFORMS) \
+		--manifest $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) \
+		.
 	$(CONTAINER_ENGINE) tag $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG) $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)
 
 image-push-authorizer: image-authorizer
-	$(CONTAINER_ENGINE) push $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG)
-	$(CONTAINER_ENGINE) push $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)
+	$(CONTAINER_ENGINE) manifest push $(IMAGE_REPO_AUTHORIZER):$(IMAGE_TAG)
+	$(CONTAINER_ENGINE) manifest push $(IMAGE_REPO_AUTHORIZER):$(GIT_SHA)
 
 # ── Clean ────────────────────────────────────────────────────────────────
 
