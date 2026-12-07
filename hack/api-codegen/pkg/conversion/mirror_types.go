@@ -11,6 +11,7 @@ type MirrorTypeMapping struct {
 	SeaplaneType       string // Our mirror type (e.g., "v1alpha1.ClusterConfiguration")
 	HyperShiftType     string // Upstream HyperShift type (e.g., "v1beta1.ClusterConfiguration")
 	ConversionStrategy string // "json-roundtrip" or "field-by-field"
+	RESTOptional       bool   // Relax upstream +required to +optional in the REST projection
 }
 
 // mirrorTypeMappings is the registry of all mirror types requiring conversion
@@ -67,6 +68,21 @@ var mirrorTypeMappings = []MirrorTypeMapping{
 		SeaplaneType:       "v1alpha1.AWSNodePoolPlatform",
 		HyperShiftType:     "v1beta1.AWSNodePoolPlatform",
 		ConversionStrategy: "json-roundtrip",
+	},
+
+	// Etcd: Seaplane owns a reduced mirror (api/v1alpha1/etcd.go) that exposes
+	// only the managed-etcd backup encryption config (customer KMS key for
+	// etcd backup artifacts). managementType, storage, scheduling, and shards
+	// are platform-owned and omitted from the mirror. RESTOptional: upstream
+	// requires etcd on the HostedCluster (callers must set managementType),
+	// but the Cluster API defaults it at render time, so REST clients may
+	// omit the whole object.
+	{
+		FieldName:          "Etcd",
+		SeaplaneType:       "v1alpha1.EtcdSpec",
+		HyperShiftType:     "v1beta1.EtcdSpec",
+		ConversionStrategy: "json-roundtrip",
+		RESTOptional:       true,
 	},
 
 	// Root volume: size is customer-settable (create only); type/iops/encrypted/encryptionKey are service-set.

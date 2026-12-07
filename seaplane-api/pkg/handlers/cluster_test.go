@@ -1923,6 +1923,79 @@ func TestClusterHandler_Create_NetworkCIDRValidation(t *testing.T) {
 	}
 }
 
+func TestClusterHandler_Create_ValidatesEtcdBackupKMSKeyARN(t *testing.T) {
+	tests := []struct {
+		name           string
+		kmsKeyARN      string
+		expectError    bool
+		errorSubstring string
+	}{
+		{
+			name:           "valid ARN",
+			kmsKeyARN:      "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+			expectError:    false,
+			errorSubstring: "",
+		},
+		{
+			name:           "malformed ARN",
+			kmsKeyARN:      "not-an-arn",
+			expectError:    true,
+			errorSubstring: "must be a valid AWS KMS key ARN",
+		},
+		{
+			name:           "alias instead of key ID",
+			kmsKeyARN:      "arn:aws:kms:us-east-1:123456789012:alias/my-key",
+			expectError:    true,
+			errorSubstring: "must be a valid AWS KMS key ARN",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := newTestScheme()
+			fc := fake.NewClientBuilder().WithScheme(scheme).Build()
+			logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+			handler := NewClusterHandler(seaplanedb.NewClientFrom(fc, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
+
+			spec := map[string]any{
+				"hostedCluster": map[string]any{
+					"release":    map[string]any{"image": ""},
+					"networking": map[string]any{},
+					"platform":   map[string]any{"type": "AWS"},
+					"etcd": map[string]any{
+						"managed": map[string]any{
+							"backup": map[string]any{
+								"platform": "AWS",
+								"aws":      map[string]any{"kmsKeyARN": tt.kmsKeyARN},
+							},
+						},
+					},
+				},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(clusterBody("test-cluster", spec)))
+			req = req.WithContext(testContext(testAccountID))
+
+			w := httptest.NewRecorder()
+			handler.Create(w, req)
+
+			if tt.expectError {
+				body := w.Body.String()
+				if w.Code != http.StatusUnprocessableEntity {
+					t.Errorf("expected 422, got %d: %s", w.Code, body)
+				}
+				if tt.errorSubstring != "" && !strings.Contains(body, tt.errorSubstring) {
+					t.Errorf("expected response body to contain %q, got %q", tt.errorSubstring, body)
+				}
+			} else {
+				if w.Code != http.StatusCreated {
+					t.Errorf("expected 201, got %d: %s", w.Code, w.Body.String())
+				}
+			}
+		})
+	}
+}
+
 func TestClusterHandler_Update_ValidatesMergedRegistryConfiguration(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy, body string

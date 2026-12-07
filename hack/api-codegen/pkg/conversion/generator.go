@@ -968,6 +968,7 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 		// Seaplane-owned reduced mirror, use the local type instead so the
 		// generated REST passthrough references our type, not HyperShift's.
 		effectiveGoType := fi.GoType
+		var mirrorMapping *MirrorTypeMapping
 		{
 			// Remove slice prefix first, then pointer prefix, so []*Type → Type.
 			baseType := strings.TrimPrefix(effectiveGoType, "[]")
@@ -982,6 +983,7 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 					effectiveGoType = prefix + localName
 					// Ensure the local type is generated in the REST package.
 					restTypeSet[localName] = true
+					mirrorMapping = mapping
 				}
 			}
 		}
@@ -1020,6 +1022,21 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 				}
 			}
 			comment = strings.Join(commentLines, "\n\t")
+		}
+
+		// A mirror marked RESTOptional relaxes the upstream +required marker
+		// in the REST projection: the reduced mirror exposes only a subset of
+		// the upstream fields, so requiring the container would force clients
+		// to send an object they may have nothing to put in. The operator
+		// defaults the omitted fields at render time.
+		if mirrorMapping != nil && mirrorMapping.RESTOptional {
+			comment = strings.ReplaceAll(comment, "// +required", "// +optional")
+			if !strings.Contains(comment, "+optional") {
+				comment += "\n\t// +optional"
+			}
+			if jsonTag != "" && !strings.Contains(jsonTag, ",") {
+				jsonTag += ",omitempty"
+			}
 		}
 
 		visibleFields = append(visibleFields, restFieldData{
