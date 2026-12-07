@@ -219,6 +219,7 @@
   {
     "fieldPath": "spec.hostedCluster.autoscaling",
     "writeMode": "mutable",
+    "featureGate": "SeaplaneAutoScaling",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },

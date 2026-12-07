@@ -249,10 +249,11 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
 		"spec.hostedCluster.autoscaling": {
-			FieldPath: "spec.hostedCluster.autoscaling",
-			WriteMode: Mutable,
-			OwnerType: "Cluster",
-			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+			FieldPath:   "spec.hostedCluster.autoscaling",
+			WriteMode:   Mutable,
+			FeatureGate: "SeaplaneAutoScaling",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
 		},
 		"spec.hostedCluster.capabilities.disabled": {
 			FieldPath: "spec.hostedCluster.capabilities.disabled",

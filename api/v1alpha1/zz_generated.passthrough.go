@@ -74,6 +74,7 @@ type HostedClusterSpecPassthrough struct {
 	// autoscaling specifies auto-scaling behavior that applies to all NodePools
 	// +k8s:openapi-gen=true
 	// +seaplane:write-mode=mutable
+	// +openshift:enable:FeatureGate=SeaplaneAutoScaling
 	// +optional
 	Autoscaling hypershiftv1beta1.ClusterAutoscaling `json:"autoscaling,omitempty"`
 	// autoNode specifies the configuration for automatic node provisioning and lifecycle management.
