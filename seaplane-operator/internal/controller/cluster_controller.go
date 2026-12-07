@@ -41,6 +41,7 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
@@ -68,12 +69,14 @@ const (
 // that kube-applier-aws applies to the management cluster.
 type ClusterReconciler struct {
 	client.Client
-	Scheme                  *runtime.Scheme
-	Dynamo                  dynamo.DesireClient
-	RegionalConfig          render.RegionalConfig
-	StatusEvents            chan event.GenericEvent
-	EventRouter             *EventRouter
-	MaxConcurrentReconciles int
+	Scheme                     *runtime.Scheme
+	Dynamo                     dynamo.DesireClient
+	RegionalConfig             render.RegionalConfig
+	StatusEvents               chan event.GenericEvent
+	EventRouter                *EventRouter
+	PreflightPolicy            preflight.Policy
+	PreflightConfigFingerprint string
+	MaxConcurrentReconciles    int
 }
 
 // oidcSigningKeyExternal reports whether cluster's referenced OidcConfig is unmanaged
@@ -410,6 +413,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if hostedClusterNameUpdated || err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.ensurePreflightResource(ctx, &cluster); err != nil {
+		return ctrl.Result{}, fmt.Errorf("ensure preflight resource: %w", err)
+	}
 
 	baseDomain, dnsReady, dnsResult, err := r.reconcileDNSReservation(ctx, &cluster)
 	if err != nil {
@@ -436,6 +442,15 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	if placement.Status.Phase != seaplanev1alpha1.PlacementPhaseBound {
 		log.Info("Placement not yet Bound", "placement", placementName)
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	preflightPassed, err := r.blockingPreflightChecksPassed(ctx, &cluster)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("check blocking preflight results: %w", err)
+	}
+	if !preflightPassed {
+		log.Info("Waiting for blocking preflight checks", "cluster", cluster.Name)
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
@@ -578,6 +593,9 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 
 	if !controllerutil.ContainsFinalizer(cluster, clusterFinalizer) {
 		return ctrl.Result{}, nil
+	}
+	if err := r.deletePreflightResource(ctx, cluster); err != nil {
+		return ctrl.Result{}, fmt.Errorf("delete preflight resource: %w", err)
 	}
 
 	log.Info("Cluster deleting", "cluster", cluster.Name)
@@ -738,6 +756,136 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 	}
 
 	return r.cleanupAndRemoveFinalizer(ctx, cluster)
+}
+
+func (r *ClusterReconciler) ensurePreflightResource(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	accountID, err := clusterAccountID(cluster)
+	if err != nil {
+		return err
+	}
+	if cluster.UID == "" {
+		return fmt.Errorf("Cluster UID is required before creating its preflight resource")
+	}
+	scheme := r.Scheme
+	if scheme == nil {
+		scheme = r.Client.Scheme()
+	}
+	if scheme == nil {
+		return fmt.Errorf("scheme is required to set the preflight owner reference")
+	}
+	policy := r.PreflightPolicy
+	if len(policy.Checks) == 0 {
+		policy = preflight.DefaultPolicy()
+	}
+	if err := policy.Validate(); err != nil {
+		return fmt.Errorf("validate preflight policy: %w", err)
+	}
+	resource := &preflight.PreflightResource{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cluster.Namespace,
+			Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+			Labels:    map[string]string{clusterUIDLabel: string(cluster.UID)},
+		},
+	}
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, resource, func() error {
+		resource.Spec = preflight.PreflightResourceSpec{
+			Target: preflight.TargetReference{
+				APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+				Kind:       "Cluster",
+				Namespace:  cluster.Namespace,
+				Name:       cluster.Name,
+				UID:        cluster.UID,
+			},
+			TargetGeneration:         cluster.Generation,
+			AccountID:                accountID,
+			ConfigurationFingerprint: r.PreflightConfigFingerprint,
+			Policy:                   policy,
+		}
+		if resource.Labels == nil {
+			resource.Labels = map[string]string{}
+		}
+		resource.Labels[clusterUIDLabel] = string(cluster.UID)
+		return controllerutil.SetControllerReference(cluster, resource, scheme)
+	})
+	return err
+}
+
+func (r *ClusterReconciler) blockingPreflightChecksPassed(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (bool, error) {
+	key := types.NamespacedName{
+		Namespace: cluster.Namespace,
+		Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+	}
+	var resource preflight.PreflightResource
+	if err := r.Get(ctx, key, &resource); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	target := preflight.TargetReference{
+		APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+		Kind:       "Cluster",
+		Namespace:  cluster.Namespace,
+		Name:       cluster.Name,
+		UID:        cluster.UID,
+	}
+	if resource.Spec.Target != target || resource.Spec.TargetGeneration != cluster.Generation {
+		return false, nil
+	}
+
+	policy := resource.Spec.Policy
+	if len(policy.Checks) == 0 {
+		policy = preflight.DefaultPolicy()
+	}
+	if err := policy.Validate(); err != nil {
+		return false, fmt.Errorf("validate preflight policy: %w", err)
+	}
+	if policy.HasBlockingChecks() &&
+		(resource.Status.InputFingerprint == "" ||
+			resource.Status.ObservedGeneration != resource.Generation ||
+			resource.Status.ObservedTargetGeneration != cluster.Generation ||
+			resource.Status.ObservedConfigurationFingerprint != resource.Spec.ConfigurationFingerprint) {
+		return false, nil
+	}
+	return policy.BlockingChecksPassed(resource.Status.Checks), nil
+}
+
+func (r *ClusterReconciler) deletePreflightResource(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	if cluster.UID == "" {
+		return nil
+	}
+	resource := &preflight.PreflightResource{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cluster.Namespace,
+			Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+		},
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, resource))
+}
+
+func clusterAccountID(cluster *seaplanev1alpha1.Cluster) (string, error) {
+	specAccount := cluster.Spec.AccountID
+	labelAccount := cluster.Labels[accountIDLabel]
+	if specAccount != "" && labelAccount != "" && specAccount != labelAccount {
+		return "", fmt.Errorf("Cluster spec accountId does not match the account-id label")
+	}
+	accountID := specAccount
+	if accountID == "" {
+		accountID = labelAccount
+	}
+	if len(accountID) != 12 {
+		return "", fmt.Errorf("Cluster must have a 12-digit accountId")
+	}
+	for _, digit := range accountID {
+		if digit < '0' || digit > '9' {
+			return "", fmt.Errorf("Cluster must have a 12-digit accountId")
+		}
+	}
+	if cluster.Namespace != accountNSPrefix+accountID {
+		return "", fmt.Errorf("Cluster namespace does not match its accountId")
+	}
+	return accountID, nil
 }
 
 func (r *ClusterReconciler) cleanupAndRemoveFinalizer(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (ctrl.Result, error) {

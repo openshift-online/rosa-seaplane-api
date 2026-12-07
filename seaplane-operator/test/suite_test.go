@@ -28,9 +28,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
 	dynamo "github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo/statusstream"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/silence"
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
@@ -63,6 +65,12 @@ var (
 	silenceClient *silence.AlertmanagerClient
 	eventRouter   *controller.EventRouter
 )
+
+type preflightRunnerFunc func(context.Context, string) []preflight.CheckStatus
+
+func (f preflightRunnerFunc) Run(ctx context.Context, accountID string) []preflight.CheckStatus {
+	return f(ctx, accountID)
+}
 
 func TestIntegration(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -184,6 +192,7 @@ var _ = BeforeSuite(func() {
 	scheme := runtime.NewScheme()
 	Expect(seaplanev1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(hypershiftv1beta1.AddToScheme(scheme)).To(Succeed())
+	Expect(preflight.AddToScheme(scheme)).To(Succeed())
 
 	var mgrErr error
 	mgr, mgrErr = seaplanedb.NewManager(seaplanedb.Options{
@@ -211,6 +220,36 @@ var _ = BeforeSuite(func() {
 	eventRouter = controller.NewEventRouter()
 	clusterStatusEvents := make(chan event.GenericEvent, 256)
 	nodePoolStatusEvents := make(chan event.GenericEvent, 256)
+	preflightPolicy := preflight.DefaultPolicy()
+	testInstallerRoleConfig := &seaplanecommon.InstallerRoleConfig{
+		FormatVersion: 1, EnvironmentID: "integration-test",
+		JumpRoleARN:               "arn:aws:iam::111222333444:role/installer-jump",
+		InstallerManagedPolicyARN: seaplanecommon.InstallerManagedPolicyARN,
+		TrustTemplateVersion:      seaplanecommon.TrustTemplateVersion,
+		AccountAccess: seaplanecommon.AccountAccessConfig{
+			TableARN:    "arn:aws:dynamodb:us-east-1:111222333444:table/test-account-access",
+			TableRegion: "us-east-1",
+		},
+	}
+
+	Expect((&controller.PreflightResourceReconciler{
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Scheme:    mgr.GetScheme(),
+		Config: preflight.Config{
+			InstallerRole: testInstallerRoleConfig,
+			Timeout:       preflight.DefaultTimeout,
+			RetryInterval: preflight.DefaultRetryInterval,
+		},
+		Runner: preflightRunnerFunc(func(context.Context, string) []preflight.CheckStatus {
+			now := metav1.Now()
+			return []preflight.CheckStatus{
+				{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: now},
+				{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue, Reason: "RoleAssumable", LastCheckTime: now},
+			}
+		}),
+		WorkerContext: ctx,
+	}).SetupWithManager(mgr)).To(Succeed())
 
 	Expect((&controller.PlacementReconciler{
 		Client:       mgr.GetClient(),
@@ -233,8 +272,10 @@ var _ = BeforeSuite(func() {
 			BaseDomainSuffix: "e2e.example.com",
 			AWSRegion:        "us-east-1",
 		},
-		StatusEvents: clusterStatusEvents,
-		EventRouter:  eventRouter,
+		StatusEvents:               clusterStatusEvents,
+		EventRouter:                eventRouter,
+		PreflightPolicy:            preflightPolicy,
+		PreflightConfigFingerprint: seaplanecommon.ConfigurationRevision(*testInstallerRoleConfig),
 	}).SetupWithManager(mgr)).To(Succeed())
 
 	Expect((&controller.NodePoolReconciler{

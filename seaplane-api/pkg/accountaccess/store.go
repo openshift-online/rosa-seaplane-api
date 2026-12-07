@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/google/uuid"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -42,14 +43,6 @@ func (s *DynamoDBStore) key(account string) map[string]types.AttributeValue {
 }
 
 func textValue(value string) types.AttributeValue { return &types.AttributeValueMemberS{Value: value} }
-
-func stringValue(item map[string]types.AttributeValue, key string) string {
-	v, _ := item[key].(*types.AttributeValueMemberS)
-	if v == nil {
-		return ""
-	}
-	return v.Value
-}
 
 func (s *DynamoDBStore) RegisterAWSAccountAccess(ctx context.Context, account, prefix, path, revision string) (AWSAccountAccess, bool, error) {
 	if !ValidConfigurationRevision(revision) {
@@ -95,24 +88,28 @@ func (s *DynamoDBStore) GetAWSAccountAccess(ctx context.Context, account string)
 	if !accountPattern.MatchString(account) {
 		return AWSAccountAccess{}, ErrInvalidInput
 	}
-	out, err := s.client.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.tableARN), Key: s.key(account), ConsistentRead: aws.Bool(true)})
+	record, err := seaplanecommon.ReadAssociation(ctx, s.client, s.tableARN, s.environment, account)
 	if err != nil {
 		return AWSAccountAccess{}, fmt.Errorf("read account-access record: %w", err)
 	}
-	if out == nil {
+	createdAt := metav1.Time{}
+	if record.CreatedAt != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, record.CreatedAt)
+		if err != nil {
+			return AWSAccountAccess{}, ErrCorruptRecord
+		}
+		createdAt = metav1.NewTime(parsed)
+	}
+	converted := AWSAccountAccess{
+		AssignmentID: record.AssignmentID, CreatedAt: createdAt, ResourceVersion: record.ResourceVersion,
+		AccountID: record.AccountID, EnvironmentID: record.EnvironmentID, Prefix: record.Prefix,
+		Path: record.Path, InstallerRoleARN: record.InstallerRoleARN,
+		ConfigurationRevision: record.ConfigurationRevision,
+	}
+	if err := converted.Validate(s.environment, account); err != nil {
 		return AWSAccountAccess{}, ErrCorruptRecord
 	}
-	if len(out.Item) == 0 {
-		return AWSAccountAccess{}, ErrSetupRequired
-	}
-	var record AWSAccountAccess
-	if err := json.Unmarshal([]byte(stringValue(out.Item, "record")), &record); err != nil {
-		return AWSAccountAccess{}, ErrCorruptRecord
-	}
-	if err := record.Validate(s.environment, account); err != nil || stringValue(out.Item, "pk") != recordKey(s.environment, account) || stringValue(out.Item, "sk") != "INSTALLER" || stringValue(out.Item, "assignmentId") != record.AssignmentID || stringValue(out.Item, "resourceVersion") != record.ResourceVersion {
-		return AWSAccountAccess{}, ErrCorruptRecord
-	}
-	return record, nil
+	return converted, nil
 }
 
 func (s *DynamoDBStore) updateRevision(ctx context.Context, expected AWSAccountAccess, revision string) (AWSAccountAccess, error) {

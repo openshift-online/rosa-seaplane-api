@@ -36,6 +36,7 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"github.com/openshift/hypershift/api/util/ipnet"
@@ -63,6 +64,11 @@ var _ = Describe("Cluster Controller", func() {
 			err := k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: clusterName}, resource)
 			if err == nil {
 				clusterUID = string(resource.UID)
+				preflightResource := &preflight.PreflightResource{ObjectMeta: metav1.ObjectMeta{
+					Namespace: testNS,
+					Name:      preflight.ResourceNameForClusterUID(resource.UID),
+				}}
+				_ = k8sClient.Delete(ctx, preflightResource)
 				controllerutil.RemoveFinalizer(resource, clusterFinalizer)
 				_ = k8sClient.Update(ctx, resource)
 				_ = k8sClient.Delete(ctx, resource)
@@ -111,6 +117,43 @@ var _ = Describe("Cluster Controller", func() {
 			var updated seaplanev1alpha1.Cluster
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: clusterName}, &updated)).To(Succeed())
 			Expect(controllerutil.ContainsFinalizer(&updated, clusterFinalizer)).To(BeTrue())
+		})
+
+		It("should create an owned PreflightResource for the Cluster", func() {
+			cluster := newTestCluster(clusterName)
+			Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
+
+			reconciler := &ClusterReconciler{
+				Client:         k8sClient,
+				Scheme:         k8sClient.Scheme(),
+				Dynamo:         &fakeDynamo{},
+				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+			}
+			request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred(), "first reconcile adds the Cluster finalizer")
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			var got preflight.PreflightResource
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Namespace: testNS,
+				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+			}, &got)).To(Succeed())
+			Expect(got.Spec.AccountID).To(Equal("123456789012"))
+			Expect(got.Spec.Target).To(Equal(preflight.TargetReference{
+				APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+				Kind:       "Cluster",
+				Namespace:  cluster.Namespace,
+				Name:       cluster.Name,
+				UID:        cluster.UID,
+			}))
+			Expect(got.Spec.TargetGeneration).To(Equal(cluster.Generation))
+			Expect(got.Spec.Policy.Checks).To(Equal(preflight.DefaultPolicy().Checks))
+			Expect(got.OwnerReferences).To(HaveLen(1))
+			Expect(got.OwnerReferences[0].UID).To(Equal(cluster.UID))
+			Expect(got.OwnerReferences[0].Controller).NotTo(BeNil())
+			Expect(*got.OwnerReferences[0].Controller).To(BeTrue())
 		})
 
 		It("should persist the reservation base domain on Cluster status", func() {
@@ -438,6 +481,65 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(updated.Status.Phase).To(Equal(seaplanev1alpha1.ClusterPhaseWaitingForPlacement))
 		})
 
+		It("should hold HyperShift rendering until blocking preflight checks pass", func() {
+			cluster := newTestCluster(clusterName)
+			Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
+			placement := &seaplanev1alpha1.Placement{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      clusterName + ".placement",
+					Namespace: testNS,
+					Labels:    map[string]string{clusterUIDLabel: string(cluster.UID)},
+				},
+				Spec: seaplanev1alpha1.PlacementSpec{
+					ClusterName:       clusterName,
+					ManagementCluster: "mc01",
+					HCPSlot:           1,
+				},
+			}
+			Expect(k8sClient.Create(ctx, placement)).To(Succeed())
+			placement.Status.Phase = seaplanev1alpha1.PlacementPhaseBound
+			Expect(k8sClient.Status().Update(ctx, placement)).To(Succeed())
+
+			fd := &fakeDynamo{}
+			reconciler := &ClusterReconciler{
+				Client:                     k8sClient,
+				Scheme:                     k8sClient.Scheme(),
+				Dynamo:                     fd,
+				RegionalConfig:             render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightConfigFingerprint: "test-config-fingerprint",
+			}
+			request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred(), "first reconcile adds the Cluster finalizer")
+
+			result, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+			Expect(fd.applyCount).To(BeZero(), "failed or missing blocking checks must prevent HyperShift rendering")
+
+			var preflightResource preflight.PreflightResource
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Namespace: testNS,
+				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+			}, &preflightResource)).To(Succeed())
+			preflightResource.Status = preflight.PreflightResourceStatus{
+				Phase:                            preflight.PhaseSucceeded,
+				InputFingerprint:                 "current-input",
+				ObservedGeneration:               preflightResource.Generation,
+				ObservedTargetGeneration:         preflightResource.Spec.TargetGeneration,
+				ObservedConfigurationFingerprint: preflightResource.Spec.ConfigurationFingerprint,
+				Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
+					{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue},
+					{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue},
+				}),
+			}
+			Expect(k8sClient.Status().Update(ctx, &preflightResource)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fd.applyCount).To(Equal(7), "Cluster resources should render after all blocking checks pass")
+		})
+
 		It("should create DynamoDB desires when Placement is Bound", func() {
 			resource := newTestCluster(clusterName)
 			Expect(createTestClusterWithReservation(ctx, resource)).To(Succeed())
@@ -461,10 +563,11 @@ var _ = Describe("Cluster Controller", func() {
 
 			fd := &fakeDynamo{}
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         fd,
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          fd,
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile: adds finalizer.
@@ -521,10 +624,11 @@ var _ = Describe("Cluster Controller", func() {
 
 			fd := &fakeDynamo{}
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         fd,
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          fd,
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile: adds finalizer.
@@ -565,10 +669,11 @@ var _ = Describe("Cluster Controller", func() {
 
 			fd := &fakeDynamo{}
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         fd,
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          fd,
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile: adds finalizer.
@@ -696,10 +801,11 @@ var _ = Describe("Cluster Controller", func() {
 				},
 			}
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         fd,
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          fd,
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile: adds finalizer.
@@ -774,10 +880,11 @@ var _ = Describe("Cluster Controller", func() {
 				},
 			}
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         fd,
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          fd,
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// Finalizer + desires + third reconcile (same as Ready test).
@@ -805,10 +912,11 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(createTestClusterWithReservation(ctx, resource)).To(Succeed())
 
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         &fakeDynamo{},
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          &fakeDynamo{},
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile adds finalizer.
@@ -852,10 +960,11 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(k8sClient.Status().Update(ctx, placement)).To(Succeed())
 
 			reconciler := &ClusterReconciler{
-				Client:         k8sClient,
-				Scheme:         k8sClient.Scheme(),
-				Dynamo:         &fakeDynamo{},
-				RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				Dynamo:          &fakeDynamo{},
+				RegionalConfig:  render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
+				PreflightPolicy: nonBlockingTestPreflightPolicy(),
 			}
 
 			// First reconcile: adds finalizer.
@@ -894,6 +1003,14 @@ func mustParseCIDR(s string) ipnet.IPNet {
 		panic(err)
 	}
 	return *parsed
+}
+
+func nonBlockingTestPreflightPolicy() preflight.Policy {
+	policy := preflight.DefaultPolicy()
+	for i := range policy.Checks {
+		policy.Checks[i].Blocking = false
+	}
+	return policy
 }
 
 func newTestCluster(name string) *seaplanev1alpha1.Cluster {

@@ -6,6 +6,7 @@ replace (
 	github.com/openshift-online/rosa-seaplane-api/api => ../api
 	github.com/openshift-online/rosa-seaplane-api/featuregate => ../featuregate
 	github.com/openshift-online/rosa-seaplane-api/hack/api-codegen => ../hack/api-codegen
+	github.com/openshift-online/rosa-seaplane-api/seaplane-common => ../seaplane-common
 	github.com/openshift-online/rosa-seaplane-api/seaplane-db => ../seaplane-db
 )
 
@@ -13,7 +14,7 @@ require (
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/aws/aws-sdk-go-v2 v1.46.0
 	github.com/aws/aws-sdk-go-v2/config v1.32.38
-	github.com/aws/aws-sdk-go-v2/credentials v1.19.37
+	github.com/aws/aws-sdk-go-v2/credentials v1.20.3
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.67.0
 	github.com/cedar-policy/cedar-go v1.8.0
 	github.com/go-redis/redis_rate/v10 v10.0.1
@@ -23,6 +24,7 @@ require (
 	github.com/openshift-online/rosa-seaplane-api/api v0.0.0
 	github.com/openshift-online/rosa-seaplane-api/featuregate v0.0.0
 	github.com/openshift-online/rosa-seaplane-api/hack/api-codegen v0.0.0-00010101000000-000000000000
+	github.com/openshift-online/rosa-seaplane-api/seaplane-common v0.0.0
 	github.com/openshift-online/rosa-seaplane-api/seaplane-db v0.0.0
 	github.com/openshift/api v0.0.0-20261123012947-9ac77f18ba5d
 	github.com/openshift/hypershift/api v0.0.0-20261114214040-8401e2dc80dc
@@ -42,18 +44,18 @@ require (
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.18.38 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.19.2 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.2 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.2 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.4.39 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.321.2
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.19 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.13.38 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.5.7 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.33.7 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.38.7 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.45.7
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.9.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.37.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.42.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.49.0
 	github.com/aws/smithy-go v1.28.1
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect

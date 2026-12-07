@@ -18,17 +18,27 @@ sequenceDiagram
     participant PG as PostgreSQL
     participant PC as Placement Controller
     participant CC as Cluster Controller
+    participant PF as Preflight Controller
     participant DDB as DynamoDB
+    participant STS as AWS STS
     participant KA as kube-applier-aws
     participant MC as Management Cluster
 
     API->>PG: Create Cluster CR
     CC->>PG: Watch detects new Cluster
     CC->>PG: Add finalizer (seaplane.io/cluster), requeue
-    CC->>PG: Set phase=WaitingForPlacement, requeue
-    PC->>PG: Watch detects Cluster without Placement
-    PC->>PG: Create Placement CR (mc=mc01, phase=Bound)
-    CC->>PG: Detect Bound Placement
+    CC->>PG: Create owned PreflightResource for Cluster UID/generation
+    PG-->>PF: Watch detects new PreflightResource
+    par preflight validation and placement
+        PF->>DDB: Read account association and verify account/environment/revision
+        PF->>STS: Assume jump role, then installer role with account ExternalId
+        PF->>PG: Write per-check results to PreflightResource.status
+    and placement allocation
+        PC->>PG: Watch detects Cluster without Placement
+        PC->>PG: Create Placement CR (mc=mc01, phase=Bound)
+        CC->>PG: Detect Bound Placement
+    end
+    CC->>PG: Wait until all blocking preflight checks pass
     CC->>CC: Generate resource manifests (6 base + conditional)
     CC->>DDB: Write ApplyDesires (specs table)
     CC->>DDB: Write 1 ReadDesire for HostedCluster status
@@ -44,12 +54,25 @@ sequenceDiagram
 ### Reconcile Steps
 
 1. **Finalizer**: Adds `seaplane.io/cluster` finalizer on first reconcile, requeues
-2. **Placement lookup**: Waits for a Bound Placement (created by Placement controller)
-3. **Manifest generation**: Generates base and conditional Kubernetes manifests (see below)
-4. **ApplyDesires**: Writes one ApplyDesire per manifest to `{mc}-specs-applydesires`
-5. **ReadDesire**: Creates a ReadDesire for the HostedCluster to get status feedback
-6. **Status propagation**: Reads status from DynamoDB, propagates conditions/endpoint/version to Cluster CR
-7. **Requeue**: Requeues every 5 minutes as a fallback; GSI two-speed polling via EventRouter provides the primary notification path (~15s latency)
+2. **Preflight resource**: Creates one operator-owned `PreflightResource` for the Cluster UID and generation. Its separate reconciler runs checks asynchronously and persists each result in `PreflightResource.status`.
+3. **Placement lookup**: Waits for a Bound Placement (created by Placement controller)
+4. **Blocking preflight gate**: Waits until each check marked blocking in `PreflightResource.spec.policy` has passed. Failed or indeterminate blocking checks are retried and hold rendering.
+5. **Manifest generation**: Generates base and conditional Kubernetes manifests (see below)
+6. **ApplyDesires**: Writes one ApplyDesire per manifest to `{mc}-specs-applydesires`
+7. **ReadDesire**: Creates a ReadDesire for the HostedCluster to get status feedback
+8. **Status propagation**: Reads status from DynamoDB, propagates conditions/endpoint/version to Cluster CR
+9. **Requeue**: Requeues every 5 minutes as a fallback; GSI two-speed polling via EventRouter provides the primary notification path (~15s latency)
+
+The current preflight validates the account/environment association in the shared
+DynamoDB table and confirms the operator can assume the associated installer
+role through the configured jump role using the account ID as ExternalId. The
+association and role-assumption results are separate checks; both block
+HyperShift resource rendering by default. The policy is stored in the internal
+resource's spec, while check outcomes are stored in its status. Preflight does
+not change `Cluster.status`. The resource is stored in SeaplaneDB and excluded
+from customer REST routes, public OpenAPI, and generated client SDKs.
+See the [Preflight Controller documentation](preflight-controller.md) for its
+status, retry, configuration, and concurrency behavior.
 
 ### Generated Resources
 

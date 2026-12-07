@@ -47,6 +47,18 @@ serviceMonitor:
   port: metrics
   interval: 60s
 
+# Same approved installer-role config consumed by the platform API. The
+# ApplicationSet fills these fields from regional-cluster Terraform outputs.
+installerRole:
+  formatVersion: 1
+  environmentId: ""
+  jumpRoleArn: ""
+  installerManagedPolicyArn: arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy
+  trustTemplateVersion: "1"
+  accountAccess:
+    tableArn: ""
+    tableRegion: ""
+
 postgres:
   secretName: postgres-dsn
   secretKey: dsn
