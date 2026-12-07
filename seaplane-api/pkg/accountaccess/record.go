@@ -1,33 +1,27 @@
 package accountaccess
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"regexp"
-	"strings"
 
-	"github.com/google/uuid"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
 var (
-	ErrInvalidInput  = errors.New("invalid account-access input")
-	ErrConflict      = errors.New("account-access assignment or configuration changed")
-	ErrSetupRequired = errors.New("installer-role setup is required")
-	ErrNotFound      = errors.New("account access resource not found")
-	ErrCorruptRecord = errors.New("invalid stored account-access record")
+	ErrInvalidInput  = seaplanecommon.ErrInvalidInput
+	ErrConflict      = seaplanecommon.ErrConflict
+	ErrSetupRequired = seaplanecommon.ErrSetupRequired
+	ErrNotFound      = seaplanecommon.ErrNotFound
+	ErrCorruptRecord = seaplanecommon.ErrCorruptRecord
 	accountPattern   = regexp.MustCompile(`^[0-9]{12}$`)
-	prefixPattern    = regexp.MustCompile(`^[A-Za-z0-9_+=,.@-]+$`)
-	revisionPattern  = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
-const InstallerRoleSuffix = "-HCP-ROSA-Installer-Role"
+const InstallerRoleSuffix = seaplanecommon.InstallerRoleSuffix
 
 // AWSAccountAccess is an environment/account association, not a Kubernetes resource.
 type AWSAccountAccess struct {
@@ -45,44 +39,30 @@ type AWSAccountAccess struct {
 // DeriveRole validates the customer-selected name/path and binds the role to an
 // independently verified owner. Neither role ARN nor ExternalId is customer input.
 func DeriveRole(account, prefix, path string) (string, string, error) {
-	if !accountPattern.MatchString(account) {
-		return "", "", fmt.Errorf("%w: account must contain 12 digits", ErrInvalidInput)
-	}
-	if !prefixPattern.MatchString(prefix) || len(prefix)+len(InstallerRoleSuffix) > 64 {
-		return "", "", fmt.Errorf("%w: prefix must contain 1-%d IAM role-name characters", ErrInvalidInput, 64-len(InstallerRoleSuffix))
-	}
-	if path == "" || path == "//" || len(path) > 512 || path[0] != '/' || path[len(path)-1] != '/' {
-		return "", "", fmt.Errorf("%w: IAM path must start and end with / and contain at most 512 bytes", ErrInvalidInput)
-	}
-	for _, c := range path {
-		if c < 0x21 || c > 0x7e || c == '*' || c == '?' {
-			return "", "", fmt.Errorf("%w: IAM path must contain printable ASCII without wildcards", ErrInvalidInput)
-		}
-	}
-	name := prefix + InstallerRoleSuffix
-	return name, "arn:aws:iam::" + account + ":role" + path + name, nil
+	return seaplanecommon.DeriveRole(account, prefix, path)
 }
 
 // Validate binds every read and AWS operation to the deployment and verified owner.
 func (r AWSAccountAccess) Validate(environment, account string) error {
-	_, expectedARN, err := DeriveRole(account, r.Prefix, r.Path)
-	if err != nil || r.AccountID != account || r.EnvironmentID != environment || r.InstallerRoleARN != expectedARN || !ValidVersion(r.AssignmentID) || !ValidVersion(r.ResourceVersion) {
-		return ErrCorruptRecord
-	}
-	// Older PoC assignments have no registration revision. They retain their
-	// account/role binding and acquire one on the next successful registration.
-	if r.ConfigurationRevision != "" && !ValidConfigurationRevision(r.ConfigurationRevision) {
-		return ErrCorruptRecord
-	}
-	return nil
+	return r.common().Validate(environment, account)
 }
 
 func ValidVersion(value string) bool {
-	id, err := uuid.Parse(value)
-	return err == nil && id != uuid.Nil && id.String() == value
+	return seaplanecommon.ValidVersion(value)
 }
 
-func ValidConfigurationRevision(value string) bool { return revisionPattern.MatchString(value) }
+func ValidConfigurationRevision(value string) bool {
+	return seaplanecommon.ValidConfigurationRevision(value)
+}
+
+func (r AWSAccountAccess) common() seaplanecommon.Association {
+	return seaplanecommon.Association{
+		AssignmentID: r.AssignmentID, ResourceVersion: r.ResourceVersion,
+		AccountID: r.AccountID, EnvironmentID: r.EnvironmentID, Prefix: r.Prefix,
+		Path: r.Path, InstallerRoleARN: r.InstallerRoleARN,
+		ConfigurationRevision: r.ConfigurationRevision,
+	}
+}
 
 // Resource projects the DynamoDB record into the public Kubernetes-shaped resource.
 func (r AWSAccountAccess) Resource() *public.AWSAccountAssociation {
@@ -96,34 +76,23 @@ func (r AWSAccountAccess) Resource() *public.AWSAccountAssociation {
 
 // RequiredTags identifies a shared managed role, without exclusive environment ownership.
 func RequiredTags() map[string]string {
-	return map[string]string{"red-hat-managed": "true", "seaplane-access": "true"}
+	return seaplanecommon.RequiredTags()
 }
 
 // ConfigurationRevision is stable across regions and YAML formatting. It includes
 // the environment and table location as well as all approved IAM configuration.
 func ConfigurationRevision(cfg config.InstallerRoleConfig) string {
-	content, _ := json.Marshal(struct {
-		Config config.InstallerRoleConfig
-		Tags   map[string]string
-	}{cfg, RequiredTags()})
-	return fmt.Sprintf("%x", sha256.Sum256(content))
+	return seaplanecommon.ConfigurationRevision(cfg)
 }
 
-func RoleName(r AWSAccountAccess) string { return r.Prefix + InstallerRoleSuffix }
+func RoleName(r AWSAccountAccess) string { return seaplanecommon.RoleName(r.common()) }
 
 // TrustPolicy returns the complete initial trust, or the statement to merge into
 // compatible existing trust. Existing statements for other environments survive.
 func TrustPolicy(jump, account string) json.RawMessage {
-	policy, _ := json.Marshal(map[string]any{
-		"Version": "2012-10-17",
-		"Statement": []any{map[string]any{
-			"Effect": "Allow", "Principal": map[string]string{"AWS": jump}, "Action": "sts:AssumeRole",
-			"Condition": map[string]any{"StringEquals": map[string]string{"sts:ExternalId": account}},
-		}},
-	})
-	return policy
+	return seaplanecommon.TrustPolicy(jump, account)
 }
 
 func recordKey(environment, account string) string {
-	return strings.Join([]string{"ENV", environment, "ACCOUNT", account}, "#")
+	return seaplanecommon.AssociationPartitionKey(environment, account)
 }

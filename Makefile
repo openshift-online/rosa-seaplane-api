@@ -1,10 +1,10 @@
 .PHONY: help build test test-unit test-integration lint clean \
 	build-seaplane-db build-operator build-api build-api-codegen \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset \
+	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
-	manifests generate generate-deepcopy generate-clientset verify-clientset setup-envtest \
+	manifests generate generate-mocks generate-deepcopy generate-clientset verify-clientset setup-envtest \
 	codegen-passthrough codegen-registry codegen-verify codegen verify-codegen \
     codegen-passthrough-clobber \
 	codegen-conversion verify-conversion \
@@ -52,6 +52,7 @@ BRIDGE_GEN         := $(abspath $(TOOLS_BIN_DIR)/bridge-gen)
 PATHBIND_GEN       := $(abspath $(TOOLS_BIN_DIR)/pathbind-gen)
 SETUP_ENVTEST    := $(abspath $(TOOLS_BIN_DIR)/setup-envtest)
 GINKGO           := $(abspath $(TOOLS_BIN_DIR)/ginkgo)
+MOCKGEN          := $(abspath $(TOOLS_BIN_DIR)/mockgen)
 COVERAGE         ?=
 
 # ── SDK generation ───────────────────────────────────────────────────────
@@ -96,6 +97,9 @@ $(PATHBIND_GEN): $(wildcard clientset/cmd/pathbind-gen/*.go clientset/cmd/pathbi
 $(GINKGO): $(TOOLS_DIR)/go.mod
 	cd $(TOOLS_DIR); go build -tags=tools -o $(abspath $(TOOLS_BIN_DIR))/ginkgo.$$$$ github.com/onsi/ginkgo/v2/ginkgo && \
 		mv -f $(abspath $(TOOLS_BIN_DIR))/ginkgo.$$$$ $(GINKGO)
+
+$(MOCKGEN): $(TOOLS_DIR)/go.mod
+	cd $(TOOLS_DIR); go build -tags=tools -o $(abspath $(TOOLS_BIN_DIR))/mockgen go.uber.org/mock/mockgen
 
 # ── Help ─────────────────────────────────────────────────────────────────
 
@@ -180,7 +184,7 @@ build-api-codegen:
 
 test: test-unit test-integration
 
-test-unit: test-api test-operator test-api-codegen test-clientset
+test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common
 
 test-integration: test-seaplane-db test-operator-int test-api-int
 
@@ -198,6 +202,9 @@ test-api-codegen:
 test-clientset:
 	cd clientset && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-clientset.out,) ./...
 	$(if $(filter html,$(COVERAGE)),cd clientset && go tool cover -html=../coverage-clientset.out -o ../coverage-clientset.html,)
+
+test-seaplane-common:
+	cd seaplane-common && go test -race -count=1 ./...
 
 test-operator: $(SETUP_ENVTEST)
 	@ASSETS=$$($(SETUP_ENVTEST) use -p path --bin-dir $(ENVTEST_BIN_DIR)) && \
@@ -424,7 +431,11 @@ generate-pathbind-draft: $(PATHBIND_GEN) codegen-registry generate-openapi
 
 # codegen-passthrough must complete before conversion-gen, manifests, and
 # generate-deepcopy so all downstream generators see the regenerated markers.
-generate: codegen-passthrough codegen-conversion generate-deepcopy manifests generate-clientset generate-openapi generate-pathbind-draft
+generate: generate-mocks codegen-passthrough codegen-conversion generate-deepcopy manifests generate-clientset generate-openapi generate-pathbind-draft
+
+generate-mocks: $(MOCKGEN)
+	mkdir -p seaplane-common/mocks
+	$(MOCKGEN) -copyright_file=hack/tools/mock-license-boilerplate.go.txt -source=seaplane-common/interfaces.go -destination=seaplane-common/mocks/mock_interfaces.go -package=mocks
 
 verify-pathbind-draft: generate-pathbind-draft
 	git diff --exit-code clientset/pathbind/pathbind-draft.yaml

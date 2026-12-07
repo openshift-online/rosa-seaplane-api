@@ -10,6 +10,7 @@ COPY seaplane-db/go.mod seaplane-db/go.sum ./seaplane-db/
 COPY api/go.mod api/go.sum ./api/
 COPY hack/api-codegen/go.mod hack/api-codegen/go.sum ./hack/api-codegen/
 COPY featuregate/go.mod ./featuregate/
+COPY seaplane-common/go.mod seaplane-common/go.sum ./seaplane-common/
 COPY seaplane-api/go.mod seaplane-api/go.sum ./seaplane-api/
 RUN cd seaplane-api && go mod download
 
@@ -17,6 +18,7 @@ COPY seaplane-db/ ./seaplane-db/
 COPY api/ ./api/
 COPY hack/api-codegen/ ./hack/api-codegen/
 COPY featuregate/ ./featuregate/
+COPY seaplane-common/ ./seaplane-common/
 COPY seaplane-api/ ./seaplane-api/
 
 ENV GOMEMLIMIT=3500MiB

@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	seaplaneiov1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	preflightv1 "github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -69,6 +70,8 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	err = hypershiftv1beta1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
+	err = preflightv1.AddToScheme(scheme.Scheme)
+	Expect(err).NotTo(HaveOccurred())
 
 	// +kubebuilder:scaffold:scheme
 
@@ -79,6 +82,7 @@ var _ = BeforeSuite(func() {
 		CRDs: []*apiextensionsv1.CustomResourceDefinition{
 			hostedClusterCRD(),
 			nodePoolCRD(),
+			preflightResourceCRD(),
 		},
 		UseExistingCluster: boolPtr(false),
 	}
@@ -134,6 +138,32 @@ func hypershiftCRD(plural, singular, kind string) *apiextensionsv1.CustomResourc
 						Type:                   "object",
 						XPreserveUnknownFields: boolPtr(true),
 					},
+				},
+			}},
+		},
+	}
+}
+
+func preflightResourceCRD() *apiextensionsv1.CustomResourceDefinition {
+	groupVersion := preflightv1.SchemeGroupVersion
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "preflightresources." + groupVersion.Group},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: groupVersion.Group,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{
+				Plural: "preflightresources", Singular: "preflightresource", Kind: "PreflightResource",
+			},
+			Scope: apiextensionsv1.NamespaceScoped,
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+				Name: groupVersion.Version, Served: true, Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{
+					OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+						Type:                   "object",
+						XPreserveUnknownFields: boolPtr(true),
+					},
+				},
+				Subresources: &apiextensionsv1.CustomResourceSubresources{
+					Status: &apiextensionsv1.CustomResourceSubresourceStatus{},
 				},
 			}},
 		},

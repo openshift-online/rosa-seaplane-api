@@ -46,11 +46,13 @@ import (
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	v1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo/statusstream"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/metrics"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/silence"
 )
@@ -129,6 +131,35 @@ func main() {
 		setupLog.Error(err, "Failed to load AWS config")
 		os.Exit(1)
 	}
+	preflightConfig, err := preflight.ConfigFromEnv()
+	if err != nil {
+		setupLog.Error(err, "Failed to load installer-role preflight configuration")
+		os.Exit(1)
+	}
+	tableAWSConfig := awsCfg.Copy()
+	tableAWSConfig.Region = preflightConfig.InstallerRole.AccountAccess.TableRegion
+	associationDB := dynamodb.NewFromConfig(tableAWSConfig)
+	associationReader, err := seaplanecommon.NewDynamoDBAssociationReader(associationDB, *preflightConfig.InstallerRole)
+	if err != nil {
+		setupLog.Error(err, "Failed to configure installer-role association reader")
+		os.Exit(1)
+	}
+	roleAssumer, err := seaplanecommon.NewAssumerWithLogger(
+		awsCfg,
+		*preflightConfig.InstallerRole,
+		nil,
+		ctrl.Log.WithName("installer-role-assumption"),
+	)
+	if err != nil {
+		setupLog.Error(err, "Failed to configure installer-role assumption")
+		os.Exit(1)
+	}
+	preflightRunner, err := preflight.NewRunner(*preflightConfig.InstallerRole, associationReader, roleAssumer)
+	if err != nil {
+		setupLog.Error(err, "Failed to configure preflight runner")
+		os.Exit(1)
+	}
+	preflightPolicy := preflight.DefaultPolicy()
 
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
@@ -137,6 +168,10 @@ func main() {
 	}
 	if err := hypershiftv1beta1.AddToScheme(scheme); err != nil {
 		setupLog.Error(err, "Failed to add HyperShift v1beta1 to scheme")
+		os.Exit(1)
+	}
+	if err := preflight.AddToScheme(scheme); err != nil {
+		setupLog.Error(err, "Failed to add preflight types to scheme")
 		os.Exit(1)
 	}
 
@@ -198,15 +233,29 @@ func main() {
 	nodePoolStatusEvents := make(chan event.GenericEvent, 256)
 
 	if err := (&controller.ClusterReconciler{
-		Client:                  mgr.GetClient(),
-		Scheme:                  mgr.GetScheme(),
-		Dynamo:                  dynamoClient,
-		RegionalConfig:          rcfg,
-		StatusEvents:            clusterStatusEvents,
-		EventRouter:             eventRouter,
-		MaxConcurrentReconciles: maxConcurrentReconciles,
+		Client:                     mgr.GetClient(),
+		Scheme:                     mgr.GetScheme(),
+		Dynamo:                     dynamoClient,
+		RegionalConfig:             rcfg,
+		StatusEvents:               clusterStatusEvents,
+		EventRouter:                eventRouter,
+		PreflightPolicy:            preflightPolicy,
+		PreflightConfigFingerprint: preflightConfig.Fingerprint(),
+		MaxConcurrentReconciles:    maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "cluster")
+		os.Exit(1)
+	}
+	if err := (&controller.PreflightResourceReconciler{
+		Client:                  mgr.GetClient(),
+		APIReader:               mgr.GetAPIReader(),
+		Scheme:                  mgr.GetScheme(),
+		Config:                  preflightConfig,
+		Runner:                  preflightRunner,
+		WorkerContext:           signalCtx,
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "preflight")
 		os.Exit(1)
 	}
 	if err := (&controller.DNSReservationReconciler{
