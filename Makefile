@@ -262,6 +262,7 @@ test-e2e-rosa-cli: $(GINKGO)
 	cd "$$ROSA_TMPDIR" && GOBIN="$$ROSA_TMPDIR" $(MAKE) $(ROSA_BUILD_TARGET) && \
 	export PATH="$$ROSA_TMPDIR:$$PATH" && \
 	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
+	export OCM_CONFIG="$$ROSA_TMPDIR/ocm.json" && \
 	echo "Logging in to Seaplane endpoint $$SEAPLANE_URL..." && \
 	rosa login --seaplane-url="$$SEAPLANE_URL" && \
 	echo "Running rosa cli E2E tests..." && \
@@ -291,6 +292,7 @@ test-e2e-rosa-cli: $(GINKGO)
 			NODEPOOL_TIMEOUT="$${NODEPOOL_TIMEOUT}" \
 			GINKGO_SEED="$${GINKGO_SEED}" \
 			GINKGO_BIN="$(GINKGO)" \
+			GOBIN="$${ROSA_TMPDIR}" \
 			ROSA_BIN="$${ROSA_TMPDIR}/rosa" \
 			ARTIFACT_DIR="$$TEST_OUTPUT_DIR_ABS" \
 			$(ROSA_MAKE_TARGET); \
