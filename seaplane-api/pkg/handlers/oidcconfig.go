@@ -266,16 +266,12 @@ func (h *OidcConfigHandler) Create(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("fast-path issuer URL uniqueness check failed; falling through to async reservation", "error", err, "account_id", accountID, "config_name", configName)
 	}
 	if err := h.db.CreateOidcConfig(ctx, cr); err != nil {
-		if seaplanedb.IsAlreadyExists(err) {
-			writeAPIError(w, ErrOidcConfigCreateNameConflict, h.logger)
-			return
-		}
-		if seaplanedb.IsInvalid(err) {
-			writeAPIError(w, ErrOidcConfigCreateInvalidFields.WithErrors(storageValidationErrors(err)), h.logger)
-			return
-		}
-		h.logger.Error("failed to create oidc config", "error", err, "account_id", accountID, "config_name", configName)
-		writeAPIError(w, ErrOidcConfigCreateFailed, h.logger)
+		writeStorageCreateError(w, err,
+			ErrOidcConfigCreateNameConflict,
+			ErrOidcConfigCreateInvalidFields,
+			ErrOidcConfigCreateFailed,
+			h.logger, "failed to create oidc config", "account_id", accountID, "config_name", configName,
+		)
 		return
 	}
 

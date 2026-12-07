@@ -13,9 +13,9 @@ import (
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	apivalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
-	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 )
 
 // MaxObjectSizeBytes caps the JSON payload validated and saved per object (3 MiB).
@@ -201,9 +201,9 @@ func selectStorageSchema(crd *apiextensions.CustomResourceDefinition) *apiextens
 }
 
 var (
-	inBodyPathRe    = regexp.MustCompile(`^([a-zA-Z0-9_.\[\]-]+)\s+in body\s+(.*)$`)
-	shouldMatchRe   = regexp.MustCompile(`should match .*`)
-	invalidValueRe  = regexp.MustCompile(`Invalid value: .*?: `)
+	inBodyPathRe   = regexp.MustCompile(`^([a-zA-Z0-9_.\[\]-]+)\s+in body\s+(.*)$`)
+	shouldMatchRe  = regexp.MustCompile(`should match .*`)
+	invalidValueRe = regexp.MustCompile(`Invalid value: .*?: `)
 )
 
 // sanitizeOpenAPIError extracts the field path and reason without echoing the

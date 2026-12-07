@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	runtimescheme "sigs.k8s.io/controller-runtime/pkg/scheme"
 )
 
 type storageTestNodePoolSpec struct {
@@ -47,7 +46,7 @@ func (in *storageTestNodePool) DeepCopyObject() runtime.Object {
 	}
 	out := new(storageTestNodePool)
 	*out = *in
-	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
+	in.DeepCopyInto(&out.ObjectMeta)
 	return out
 }
 
@@ -64,37 +63,21 @@ func (in *storageTestHostedCluster) DeepCopyObject() runtime.Object {
 	}
 	out := new(storageTestHostedCluster)
 	*out = *in
-	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
+	in.DeepCopyInto(&out.ObjectMeta)
 	return out
 }
 
 func newValidationTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
-
-	seaplaneBuilder := &runtimescheme.Builder{
-		GroupVersion: schema.GroupVersion{Group: "seaplane.io", Version: "v1alpha1"},
-	}
-	seaplaneBuilder.SchemeBuilder.Register(func(sc *runtime.Scheme) error {
-		sc.AddKnownTypeWithName(
-			schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "NodePool"},
-			&storageTestNodePool{},
-		)
-		return nil
-	})
-	require.NoError(t, seaplaneBuilder.AddToScheme(s))
-
-	hsBuilder := &runtimescheme.Builder{
-		GroupVersion: schema.GroupVersion{Group: "hypershift.openshift.io", Version: "v1beta1"},
-	}
-	hsBuilder.SchemeBuilder.Register(func(sc *runtime.Scheme) error {
-		sc.AddKnownTypeWithName(
-			schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "HostedCluster"},
-			&storageTestHostedCluster{},
-		)
-		return nil
-	})
-	require.NoError(t, hsBuilder.AddToScheme(s))
+	s.AddKnownTypeWithName(
+		schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "NodePool"},
+		&storageTestNodePool{},
+	)
+	s.AddKnownTypeWithName(
+		schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "HostedCluster"},
+		&storageTestHostedCluster{},
+	)
 	return s
 }
 

@@ -59,7 +59,7 @@ type Guard struct {
 	refreshInterval time.Duration
 
 	mu       sync.RWMutex
-	active   map[string]int64              // gvk -> active revision (used in WatchCached mode)
+	active   map[string]int64                // gvk -> active revision (used in WatchCached mode)
 	compiled map[cacheKey]*CompiledValidator // (gvk, revision) -> compiled immutable validator
 }
 
@@ -108,7 +108,7 @@ func (g *Guard) RefreshAll(ctx context.Context) error {
 
 // StartWatch listens on PostgreSQL's storage_schema_changes channel and
 // refreshes the cache on startup, notification, periodic tick, and reconnect.
-// It blocks until ctx is cancelled.
+// It blocks until ctx is canceled.
 func (g *Guard) StartWatch(ctx context.Context) error {
 	if g.mode != ValidationModeWatchCached {
 		<-ctx.Done()

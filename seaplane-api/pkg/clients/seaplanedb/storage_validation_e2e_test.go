@@ -1,8 +1,11 @@
+//go:build integration
+
 package seaplanedb_test
 
 import (
 	"context"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -26,6 +29,11 @@ import (
 func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres and codegen binaries")
+	}
+	if os.Getenv("PGCTL_DSN") == "" {
+		if _, err := exec.LookPath("podman"); err != nil {
+			t.Skip("requires PGCTL_DSN or podman")
+		}
 	}
 
 	repoRoot, err := filepath.Abs("../../../..")

@@ -802,25 +802,32 @@ func (g *Generator) findReferencedNamedTypes(restTypeSet map[string]bool) []*nam
 	return result
 }
 
+func formatRESTDocComment(doc *ast.CommentGroup, joiner string, skipEmpty bool) string {
+	if doc == nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(doc.Text()), "\n")
+	var out []string
+	for _, line := range lines {
+		if skipEmpty && line == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
+			continue
+		}
+		if !strings.HasPrefix(line, "//") {
+			out = append(out, "// "+line)
+		} else {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, joiner)
+}
+
 func (g *Generator) generateRESTConstants(namedTypes []*namedTypeInfo) error {
 	var types []restConstTypeData
 	for _, nt := range namedTypes {
-		docComment := ""
-		if nt.Doc != nil {
-			lines := strings.Split(strings.TrimSpace(nt.Doc.Text()), "\n")
-			var docLines []string
-			for _, line := range lines {
-				if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
-					continue
-				}
-				if !strings.HasPrefix(line, "//") {
-					docLines = append(docLines, "// "+line)
-				} else {
-					docLines = append(docLines, line)
-				}
-			}
-			docComment = strings.Join(docLines, "\n")
-		}
+		docComment := formatRESTDocComment(nt.Doc, "\n", false)
 
 		var consts []restConstEntryData
 		for _, ce := range g.constsByType[nt.Name] {
@@ -1011,24 +1018,7 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 			}
 		}
 
-		comment := ""
-		if fi.Doc != nil {
-			lines := strings.Split(strings.TrimSpace(fi.Doc.Text()), "\n")
-			var commentLines []string
-			for _, line := range lines {
-				if line != "" {
-					if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
-						continue
-					}
-					if !strings.HasPrefix(line, "//") {
-						commentLines = append(commentLines, "// "+line)
-					} else {
-						commentLines = append(commentLines, line)
-					}
-				}
-			}
-			comment = strings.Join(commentLines, "\n\t")
-		}
+		comment := formatRESTDocComment(fi.Doc, "\n\t", true)
 
 		// A mirror marked RESTOptional relaxes the upstream +required marker
 		// in the REST projection: the reduced mirror exposes only a subset of
@@ -1053,22 +1043,8 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 		})
 	}
 
-	docComment := ""
-	if ti.Doc != nil {
-		lines := strings.Split(strings.TrimSpace(ti.Doc.Text()), "\n")
-		var docLines []string
-		for _, line := range lines {
-			if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
-				continue
-			}
-			if !strings.HasPrefix(line, "//") {
-				docLines = append(docLines, "// "+line)
-			} else {
-				docLines = append(docLines, line)
-			}
-		}
-		docComment = strings.Join(docLines, "\n")
-	} else {
+	docComment := formatRESTDocComment(ti.Doc, "\n", false)
+	if ti.Doc == nil {
 		docComment = fmt.Sprintf("// %s is the REST representation of %s (visible fields only)", ti.Name, ti.Name)
 	}
 

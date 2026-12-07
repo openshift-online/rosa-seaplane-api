@@ -15,11 +15,11 @@ import (
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	apivalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
-	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	apiservercel "k8s.io/apiserver/pkg/apis/cel"
 )
 
 func v1alpha1Dir(t *testing.T) string {
@@ -249,14 +249,14 @@ func TestGenerateNodePoolStorageCRD_ShapeOnlyAndAcceptanceCases(t *testing.T) {
 
 	t.Run("replacement strategy with rollingUpdate", func(t *testing.T) {
 		surge := intstr.FromInt32(1)
-		for _, strat := range []hypershiftv1beta1.UpgradeStrategy{"", hypershiftv1beta1.UpgradeStrategyRollingUpdate} {
+		for _, strategy := range []hypershiftv1beta1.UpgradeStrategy{"", hypershiftv1beta1.UpgradeStrategyRollingUpdate} {
 			np := baseNodePool()
 			np.Spec.NodePool.Management.Replace = &hypershiftv1beta1.ReplaceUpgrade{
-				Strategy:      strat,
+				Strategy:      strategy,
 				RollingUpdate: &hypershiftv1beta1.RollingUpdate{MaxSurge: &surge},
 			}
 			if errs := validateObjectAgainstCRD(t, crd, np, nil); len(errs) > 0 {
-				t.Fatalf("expected strategy %q with rollingUpdate allowed, got %v", strat, errs)
+				t.Fatalf("expected strategy %q with rollingUpdate allowed, got %v", strategy, errs)
 			}
 		}
 
