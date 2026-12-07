@@ -262,6 +262,7 @@ test-e2e-rosa-cli: $(GINKGO)
 	cd "$$ROSA_TMPDIR" && GOBIN="$$ROSA_TMPDIR" $(MAKE) $(ROSA_BUILD_TARGET) && \
 	export PATH="$$ROSA_TMPDIR:$$PATH" && \
 	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
+	unset OCM_KEYRING && \
 	export OCM_CONFIG="$$ROSA_TMPDIR/ocm.json" && \
 	echo "Logging in to Seaplane endpoint $$SEAPLANE_URL..." && \
 	rosa login --seaplane-url="$$SEAPLANE_URL" && \
