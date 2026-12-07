@@ -22,13 +22,16 @@ import (
 )
 
 // ManagementClusterSpec defines the desired state of a ManagementCluster.
+// +seaplane:storage:schema={"required":["region","accountId"]}
 type ManagementClusterSpec struct {
 	// Region is the AWS region (e.g. us-east-1).
 	// +kubebuilder:validation:MinLength=1
+	// +seaplane:storage:schema={"minLength":1}
 	Region string `json:"region"`
 
 	// AccountID is the AWS account ID hosting this management cluster.
 	// +kubebuilder:validation:Pattern=`^\d{12}$`
+	// +seaplane:storage:schema={"pattern":"^[0-9]{12}$"}
 	AccountID string `json:"accountId"`
 }
 

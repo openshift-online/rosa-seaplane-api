@@ -330,6 +330,6 @@ key is tricky are in [sharding.md](../seaplane-operator/docs/sharding.md).
 - [ ] Update or delete? Writes the **checked snapshot's** `resourceVersion`; a retry re-checks.
 - [ ] Something unique beyond the name? One **`Index`** held by a **uid**, value stored on the owner.
 - [ ] Needed before the cluster exists (like DNS)? A **top-level account object** the cluster claims.
-- [ ] Validation? In **seaplane-api**; CRD markers aren't enforced.
+- [ ] Validation? Storage shape and `+seaplane:storage:*` markers are compiled into CRDs, published to PostgreSQL, and enforced in `seaplane-db` before `pgctl_write`. Caller authorization and customer-editable checks stay in **seaplane-api**.
 - [ ] Reconciler safe to run twice? No **local counts** for cross-cluster decisions.
 - [ ] New database constraint or special query? Use code instead.

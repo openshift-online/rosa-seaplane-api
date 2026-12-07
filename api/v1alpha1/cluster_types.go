@@ -40,6 +40,17 @@ const HostedClusterNamePending = "uid-pending"
 // ClusterSpec defines the desired state of a ROSA HCP cluster.
 // metadata.Name is the client-chosen account-scoped name; metadata.Namespace
 // is account-<accountID>.
+// +seaplane:storage:schema={"path":"hostedCluster.release.image","maxLength":253}
+// +seaplane:storage:schema={"path":"hostedCluster.services","nullable":true}
+// +seaplane:storage:schema={"path":"hostedCluster.autoscaling.scaling","enum":["","ScaleUpOnly","ScaleUpAndScaleDown"]}
+// +seaplane:storage:schema={"path":"hostedCluster.etcd.managementType","enum":["","Managed","Unmanaged"]}
+// +seaplane:storage:cel={"path":"hostedCluster.autoscaling","rule":"!has(self.scaleDown) || !has(self.scaling) || self.scaling == '' || self.scaling == 'ScaleUpAndScaleDown'","message":"scaleDown requires scaling to be omitted or ScaleUpAndScaleDown"}
+// +seaplane:storage:cel={"path":"hostedCluster.etcd","rule":"!has(oldSelf.managementType) || oldSelf.managementType == '' || (has(self.managementType) && self.managementType == oldSelf.managementType)","message":"etcd.managementType cannot be changed or cleared once set"}
+// +seaplane:storage:cel={"path":"hostedCluster.networking","rule":"(!has(oldSelf.clusterNetwork) || size(oldSelf.clusterNetwork) == 0 || (has(self.clusterNetwork) && self.clusterNetwork == oldSelf.clusterNetwork)) && (!has(oldSelf.serviceNetwork) || size(oldSelf.serviceNetwork) == 0 || (has(self.serviceNetwork) && self.serviceNetwork == oldSelf.serviceNetwork)) && (!has(oldSelf.machineNetwork) || size(oldSelf.machineNetwork) == 0 || (has(self.machineNetwork) && self.machineNetwork == oldSelf.machineNetwork))","message":"bound Cluster networks cannot be changed or cleared"}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.accountId) || oldSelf.accountId == '' || (has(self.accountId) && self.accountId == oldSelf.accountId)","message":"accountId is immutable once set"}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.dnsReservationId) || oldSelf.dnsReservationId == '' || (has(self.dnsReservationId) && self.dnsReservationId == oldSelf.dnsReservationId)","message":"dnsReservationId is immutable once set"}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.hostedClusterName) || oldSelf.hostedClusterName == '' || oldSelf.hostedClusterName == 'uid-pending' || (has(self.hostedClusterName) && self.hostedClusterName == oldSelf.hostedClusterName)","message":"hostedClusterName is immutable once allocated"}
+// +seaplane:storage:cel={"rule":"(has(self.oidcConfigId) ? self.oidcConfigId : '') == (has(oldSelf.oidcConfigId) ? oldSelf.oidcConfigId : '')","message":"oidcConfigId is fixed at creation and cannot be changed"}
 type ClusterSpec struct {
 	// DeleteProtection prevents accidental deletion when enabled.
 	// +seaplane:write-mode=mutable
@@ -54,6 +65,7 @@ type ClusterSpec struct {
 	// Properties are arbitrary key-value pairs for customer metadata.
 	// +seaplane:write-mode=mutable
 	// +kubebuilder:validation:MaxProperties=100
+	// +seaplane:storage:schema={"maxProperties":100}
 	// +optional
 	Properties map[string]string `json:"properties,omitempty"`
 
@@ -62,6 +74,7 @@ type ClusterSpec struct {
 	// +seaplane:write-mode=mutable
 	// +seaplane:response-redact
 	// +kubebuilder:validation:MaxLength=1048576
+	// +seaplane:storage:schema={"maxLength":1048576}
 	// +optional
 	AdditionalTrustBundle *string `json:"additionalTrustBundle,omitempty"`
 
@@ -71,6 +84,7 @@ type ClusterSpec struct {
 	// HostedCluster's ImageSpec.
 	// +seaplane:write-mode=mutable
 	// +kubebuilder:validation:MaxProperties=256
+	// +seaplane:storage:schema={"maxProperties":256}
 	// +optional
 	RegistryAdditionalTrustedCA map[string]string `json:"registryAdditionalTrustedCA,omitempty"`
 
@@ -83,6 +97,7 @@ type ClusterSpec struct {
 	// +seaplane:write-mode=mutable
 	// +seaplane:resettable=true
 	// +kubebuilder:validation:MaxProperties=23
+	// +seaplane:storage:schema={"maxProperties":23}
 	// +optional
 	Tags map[string]string `json:"tags,omitempty"`
 

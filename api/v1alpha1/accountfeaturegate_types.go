@@ -35,9 +35,11 @@ const (
 
 // AccountFeatureGateSpec defines the feature-gate configuration for one account.
 // An absent resource, or an omitted featureSet, resolves to Default.
+// +seaplane:storage:cel={"rule":"!has(oldSelf.accountId) || oldSelf.accountId == '' || (has(self.accountId) && self.accountId == oldSelf.accountId)","message":"accountId is immutable once set"}
 type AccountFeatureGateSpec struct {
 	// FeatureSet selects the baseline feature-gate set for the account.
 	// +kubebuilder:default=Default
+	// +seaplane:storage:schema={"enum":["","Default","TechPreviewNoUpgrade","DevPreviewNoUpgrade"]}
 	// +optional
 	FeatureSet AccountFeatureSet `json:"featureSet,omitempty"`
 

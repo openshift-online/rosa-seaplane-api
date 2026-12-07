@@ -810,6 +810,9 @@ func (g *Generator) generateRESTConstants(namedTypes []*namedTypeInfo) error {
 			lines := strings.Split(strings.TrimSpace(nt.Doc.Text()), "\n")
 			var docLines []string
 			for _, line := range lines {
+				if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
+					continue
+				}
 				if !strings.HasPrefix(line, "//") {
 					docLines = append(docLines, "// "+line)
 				} else {
@@ -1014,6 +1017,9 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 			var commentLines []string
 			for _, line := range lines {
 				if line != "" {
+					if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
+						continue
+					}
 					if !strings.HasPrefix(line, "//") {
 						commentLines = append(commentLines, "// "+line)
 					} else {
@@ -1052,6 +1058,9 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 		lines := strings.Split(strings.TrimSpace(ti.Doc.Text()), "\n")
 		var docLines []string
 		for _, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "//")), "+seaplane:storage:") {
+				continue
+			}
 			if !strings.HasPrefix(line, "//") {
 				docLines = append(docLines, "// "+line)
 			} else {

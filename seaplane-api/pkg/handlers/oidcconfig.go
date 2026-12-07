@@ -270,6 +270,10 @@ func (h *OidcConfigHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrOidcConfigCreateNameConflict, h.logger)
 			return
 		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrOidcConfigCreateInvalidFields.WithErrors(storageValidationErrors(err)), h.logger)
+			return
+		}
 		h.logger.Error("failed to create oidc config", "error", err, "account_id", accountID, "config_name", configName)
 		writeAPIError(w, ErrOidcConfigCreateFailed, h.logger)
 		return

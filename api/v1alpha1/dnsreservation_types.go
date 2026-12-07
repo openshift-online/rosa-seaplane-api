@@ -75,6 +75,7 @@ type DNSReservationSpec struct {
 	// operator-created automatic reservations use Delete.
 	// +k8s:openapi-gen=false
 	// +seaplane:write-mode=service-set
+	// +seaplane:storage:schema={"enum":["","Retain","Delete"]}
 	// +optional
 	ClusterDeletionPolicy DNSReservationClusterDeletionPolicy `json:"clusterDeletionPolicy,omitempty"`
 }
@@ -94,6 +95,7 @@ const (
 )
 
 // DNSReservationStatus describes the operator-allocated DNS name.
+// +seaplane:storage:cel={"rule":"!has(oldSelf.internalHostedClusterName) || oldSelf.internalHostedClusterName == '' || (has(self.internalHostedClusterName) && self.internalHostedClusterName == oldSelf.internalHostedClusterName)","message":"internalHostedClusterName is immutable once allocated"}
 type DNSReservationStatus struct {
 	// Conditions represent the latest observations of the reservation's state.
 	// +listType=map
@@ -102,6 +104,7 @@ type DNSReservationStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
 	// Phase summarizes allocation state. BaseDomain is empty unless Phase is Ready.
+	// +seaplane:storage:schema={"enum":["","Pending","Ready"]}
 	// +optional
 	Phase DNSReservationPhase `json:"phase,omitempty"`
 

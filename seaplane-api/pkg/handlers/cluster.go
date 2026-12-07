@@ -243,6 +243,10 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrClusterCreateNameConflict.WithReason(req.Name), h.logger)
 			return
 		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrClusterValidation.WithErrors(storageValidationErrors(err)), h.logger)
+			return
+		}
 		h.logger.Error("failed to create cluster", "error", err, "account_id", accountID)
 		writeAPIError(w, ErrClusterCreateFailed, h.logger)
 		return
@@ -645,6 +649,10 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 		}
 		if seaplanedb.IsNotFound(err) {
 			writeAPIError(w, ErrClusterUpdateNotFound, h.logger)
+			return nil, errResponded
+		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrClusterValidation.WithErrors(storageValidationErrors(err)), h.logger)
 			return nil, errResponded
 		}
 		h.logger.Error("failed to update cluster", "error", err, "account_id", accountID, "cluster_name", clusterName)

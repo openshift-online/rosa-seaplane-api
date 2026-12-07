@@ -106,14 +106,15 @@ func (w *Writer) ReadBack(ctx context.Context, gvk, namespace, name string, txid
 
 // --- Stored procedure path (production, hooks==nil) ---
 
-const pgctlWriteSQL = `SELECT * FROM pgctl_write($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+const pgctlWriteSQL = `SELECT * FROM pgctl_write($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
 
 func (w *Writer) writeStoredProc(ctx context.Context, req model.WriteRequest) (model.WriteResult, error) {
 	start := time.Now()
 
 	result, err := w.callStoredProc(ctx, writeParams{
 		statusOnly: false, gvk: req.GVK, namespace: req.Namespace, name: req.Name,
-		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID, forceWrite: req.ForceWrite,
+		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
+		expectedSchemaRevision: req.ExpectedSchemaRevision, forceWrite: req.ForceWrite,
 		spec: req.Spec, status: req.Status, metadata: req.Metadata,
 		deletionTimestamp: req.DeletionTimestamp,
 	})
@@ -127,7 +128,8 @@ func (w *Writer) writeStatusStoredProc(ctx context.Context, req model.StatusWrit
 
 	result, err := w.callStoredProc(ctx, writeParams{
 		statusOnly: true, gvk: req.GVK, namespace: req.Namespace, name: req.Name,
-		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID, forceWrite: req.ForceWrite,
+		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
+		expectedSchemaRevision: req.ExpectedSchemaRevision, forceWrite: req.ForceWrite,
 		spec: nil, status: req.Status, metadata: nil,
 		deletionTimestamp: nil,
 	})
@@ -141,7 +143,8 @@ func (w *Writer) writeObjectStoredProc(ctx context.Context, req model.ObjectWrit
 
 	result, err := w.callStoredProc(ctx, writeParams{
 		statusOnly: false, gvk: req.GVK, namespace: req.Namespace, name: req.Name,
-		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID, forceWrite: req.ForceWrite,
+		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
+		expectedSchemaRevision: req.ExpectedSchemaRevision, forceWrite: req.ForceWrite,
 		spec: req.Spec, status: nil, metadata: req.Metadata,
 		deletionTimestamp: req.DeletionTimestamp,
 	})
@@ -162,11 +165,16 @@ func (w *Writer) callStoredProc(ctx context.Context, p writeParams) (model.Write
 	if p.expectedUID != nil {
 		expectedUID = *p.expectedUID
 	}
+	var expectedSchemaRev any
+	if p.expectedSchemaRevision != nil {
+		expectedSchemaRev = *p.expectedSchemaRevision
+	}
 
 	err := w.conn.QueryRow(ctx, pgctlWriteSQL,
 		p.statusOnly, p.gvk, p.namespace, p.name,
 		p.expectedVersion, expectedUID, p.forceWrite,
 		p.spec, p.status, p.metadata, p.deletionTimestamp,
+		expectedSchemaRev,
 	).Scan(&uid, &version, &txid, &changed, &suppressUs, &upsertUs)
 	w.observeStep("stored_proc", time.Since(t0))
 
@@ -204,6 +212,8 @@ func mapStoredProcError(err error) error {
 			return ErrAlreadyExists
 		case "P0004":
 			return fmt.Errorf("WriteStatus requires ExpectedVersion > 0: object must exist")
+		case "P0005":
+			return ErrStaleSchemaRevision
 		}
 	}
 	return fmt.Errorf("stored proc: %w", err)
@@ -216,7 +226,8 @@ func (w *Writer) writeMultiStatement(ctx context.Context, req model.WriteRequest
 		statusOnly: false,
 		gvk:        req.GVK, namespace: req.Namespace, name: req.Name,
 		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
-		forceWrite: req.ForceWrite,
+		expectedSchemaRevision: req.ExpectedSchemaRevision,
+		forceWrite:             req.ForceWrite,
 	}
 
 	checker := func(existing *existingRow) bool {
@@ -308,7 +319,8 @@ func (w *Writer) writeStatusMultiStatement(ctx context.Context, req model.Status
 		statusOnly: true,
 		gvk:        req.GVK, namespace: req.Namespace, name: req.Name,
 		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
-		forceWrite: req.ForceWrite,
+		expectedSchemaRevision: req.ExpectedSchemaRevision,
+		forceWrite:             req.ForceWrite,
 	}
 
 	checker := func(existing *existingRow) bool {
@@ -347,7 +359,8 @@ func (w *Writer) writeObjectMultiStatement(ctx context.Context, req model.Object
 		statusOnly: false,
 		gvk:        req.GVK, namespace: req.Namespace, name: req.Name,
 		expectedVersion: req.ExpectedVersion, expectedUID: req.ExpectedUID,
-		forceWrite: req.ForceWrite,
+		expectedSchemaRevision: req.ExpectedSchemaRevision,
+		forceWrite:             req.ForceWrite,
 	}
 
 	checker := func(existing *existingRow) bool {
@@ -401,17 +414,18 @@ type existingRow struct {
 }
 
 type writeParams struct {
-	statusOnly        bool
-	gvk               string
-	namespace         string
-	name              string
-	expectedVersion   int64
-	expectedUID       *uuid.UUID
-	forceWrite        bool
-	spec              json.RawMessage
-	status            json.RawMessage
-	metadata          json.RawMessage
-	deletionTimestamp *time.Time
+	statusOnly             bool
+	gvk                    string
+	namespace              string
+	name                   string
+	expectedVersion        int64
+	expectedUID            *uuid.UUID
+	expectedSchemaRevision *int64
+	forceWrite             bool
+	spec                   json.RawMessage
+	status                 json.RawMessage
+	metadata               json.RawMessage
+	deletionTimestamp      *time.Time
 }
 
 func (w *Writer) execWrite(ctx context.Context, p writeParams, isContentEqual contentChecker, upsert upsertFunc) (model.WriteResult, error) {
@@ -438,6 +452,8 @@ func (w *Writer) observeResult(start time.Time, gvk string, result model.WriteRe
 		resultLabel = "conflict"
 	case errors.Is(err, ErrAlreadyExists):
 		resultLabel = "already_exists"
+	case errors.Is(err, ErrStaleSchemaRevision):
+		resultLabel = "stale_schema_revision"
 	default:
 		var ambErr *AmbiguousCommitError
 		if errors.As(err, &ambErr) {
@@ -470,6 +486,24 @@ func (w *Writer) execWriteInner(ctx context.Context, p writeParams, isContentEqu
 	}
 	w.observeStep("begin_tx", time.Since(t0))
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if p.expectedSchemaRevision != nil {
+		var activeRev int64
+		err := tx.QueryRow(ctx, `
+			SELECT active_revision
+			  FROM storage_schema_active
+			 WHERE gvk = $1
+			   FOR SHARE`, p.gvk).Scan(&activeRev)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return model.WriteResult{}, ErrStaleSchemaRevision
+			}
+			return model.WriteResult{}, fmt.Errorf("check active schema revision: %w", err)
+		}
+		if activeRev != *p.expectedSchemaRevision {
+			return model.WriteResult{}, ErrStaleSchemaRevision
+		}
+	}
 
 	t0 = time.Now()
 	if !p.forceWrite {
