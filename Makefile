@@ -35,7 +35,7 @@ FOCUS       ?=
 
 ROSA_REPO_URL          ?= https://github.com/openshift/rosa
 ROSA_REPO_BRANCH       ?= seaplane-v2
-ROSA_MAKE_TARGET       ?= e2e-seaplane
+ROSA_MAKE_TARGET       ?= e2e_test
 ROSA_BUILD_TARGET      ?= install
 ROSA_FOCUS      ?=
 ROSA_SKIP       ?=
@@ -259,9 +259,11 @@ test-e2e-rosa-cli: $(GINKGO)
 	echo "Building rosa CLI..." && \
 	cd "$$ROSA_TMPDIR" && GOBIN="$$ROSA_TMPDIR" $(MAKE) $(ROSA_BUILD_TARGET) && \
 	export PATH="$$ROSA_TMPDIR:$$PATH" && \
+	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
+	echo "Logging in to Seaplane endpoint $$SEAPLANE_URL..." && \
+	rosa login --seaplane-url="$$SEAPLANE_URL" && \
 	echo "Running rosa cli E2E tests..." && \
 	name=$${CLUSTER_NAME:-hf-e2e-$$(date +%s)} && \
-	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
 	export CLUSTER_NAME="$$name" && \
 	export OPERATOR_ROLES_PREFIX="$${OPERATOR_ROLES_PREFIX}" && \
 	export AWS_DEFAULT_REGION="$${AWS_DEFAULT_REGION:-$${AWS_REGION}}" && \
@@ -278,11 +280,14 @@ test-e2e-rosa-cli: $(GINKGO)
 			$(if $(ROSA_LABEL_FILTER),--label-filter="$(ROSA_LABEL_FILTER)") \
 			./tests/e2e/; \
 	else \
-		echo "Running default rosa e2e-seaplane target..." && \
+		echo "Running default rosa $(ROSA_MAKE_TARGET) target..." && \
 		$(MAKE) \
 			TEST_PROFILE="$${TEST_PROFILE}" \
 			TEST_PROFILE_DIR="$$ROSA_TMPDIR/tests/ci/data/profiles" \
 			WORKSPACE="$$ROSA_TMPDIR" \
+			CLUSTER_TIMEOUT="$${CLUSTER_TIMEOUT}" \
+			NODEPOOL_TIMEOUT="$${NODEPOOL_TIMEOUT}" \
+			GINKGO_SEED="$${GINKGO_SEED}" \
 			$(ROSA_MAKE_TARGET); \
 	fi
 

@@ -46,11 +46,14 @@ if [[ -z "${CLUSTER_NAME:-}" ]]; then
   [[ ${#_prefix} -gt 11 ]] && _prefix="${_prefix:0:11}"
   export CLUSTER_NAME="${_prefix}hf-$(printf '%04x' $((RANDOM % 65536)))"
 fi
-export TEST_PROFILE="${TEST_PROFILE:-rosa-hcp-basic}"
-# seaplane-sanity default mirrors ci/e2e-tests.sh nightly behavior. rosa cli
-# e2e is moving to test-profile-driven scoping (4 profiles planned, with
-# hyperfleet-sanity as a possible 5th); until then the label filter is the knob.
-export ROSA_LABEL_FILTER="${ROSA_LABEL_FILTER:-seaplane-sanity}"
+export TEST_PROFILE="${TEST_PROFILE:-rosa-seaplane-basic}"
+# Leave ROSA_LABEL_FILTER unset by default: rosa's `make e2e_test` only takes
+# the profile-driven, phased Seaplane lifecycle (day1/day1-readiness/tests/
+# destroy/destroy-post) when LabelFilter is unset or "seaplane-validated" —
+# any other value, including the old "seaplane-sanity" default, forces the
+# legacy single-ginkgo OCM path and TEST_PROFILE is ignored. Callers can still
+# set ROSA_LABEL_FILTER explicitly for an ad-hoc OCM-style run.
+export ROSA_LABEL_FILTER="${ROSA_LABEL_FILTER:-}"
 export OPERATOR_ROLES_PREFIX="${OPERATOR_ROLES_PREFIX:-${CLUSTER_NAME}}"
 
 # JUnit reports must land outside the temporary rosa clone the Makefile
