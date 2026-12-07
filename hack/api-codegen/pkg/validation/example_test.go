@@ -128,9 +128,6 @@ func ExampleValidator_ValidateFieldAccess() {
 		fmt.Println("Default customer cannot access machine config")
 	}
 
-	// TechPreview customer cannot access it while the gate is disabled.
-	err = v.ValidateFieldAccess("Cluster", "spec.hostedCluster.configuration.machineConfig.allowedKernelArguments", featuregate.TechPreviewNoUpgrade)
-
 	// Output:
 	// Default customer cannot access machine config
 }
