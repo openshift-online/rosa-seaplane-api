@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	v1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	configv1 "github.com/openshift/api/config/v1"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
@@ -20,7 +19,7 @@ func TestPreserveServiceSet(t *testing.T) {
 		candidate.NodePool.Management = hypershiftv1beta1.NodePoolManagement{}
 		candidate.NodePool.Replicas = &replicas
 
-		if err := NewFieldValidator("NodePool").PreserveServiceSet(&candidate, &stored, featuregate.Default); err != nil {
+		if err := NewFieldValidator("NodePool").PreserveServiceSet(&candidate, &stored, DefaultFeatureGateContext()); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(candidate.NodePool.Management, stored.NodePool.Management) || candidate.AccountID != stored.AccountID {
@@ -38,7 +37,7 @@ func TestPreserveServiceSet(t *testing.T) {
 		candidate.HostedCluster.Configuration.Proxy.HTTPProxy = "http://new"
 		candidate.HostedCluster.Configuration.Proxy.TrustedCA = configv1.ConfigMapNameReference{}
 
-		if err := NewFieldValidator("Cluster").PreserveServiceSet(&candidate, &stored, featuregate.Default); err != nil {
+		if err := NewFieldValidator("Cluster").PreserveServiceSet(&candidate, &stored, DefaultFeatureGateContext()); err != nil {
 			t.Fatal(err)
 		}
 		proxy := candidate.HostedCluster.Configuration.Proxy
@@ -51,7 +50,7 @@ func TestPreserveServiceSet(t *testing.T) {
 		stored := v1.NodePoolSpec{AccountID: "123456789012", Labels: map[string]string{"team": "old"}}
 		candidate := *stored.DeepCopy()
 		candidate.Labels = map[string]string{"team": "new"}
-		if err := NewFieldValidator("NodePool").PreserveServiceSet(&candidate, &stored, featuregate.Default); err != nil || candidate.Labels["team"] != "new" {
+		if err := NewFieldValidator("NodePool").PreserveServiceSet(&candidate, &stored, DefaultFeatureGateContext()); err != nil || candidate.Labels["team"] != "new" {
 			t.Fatalf("candidate changed: %+v %v", candidate, err)
 		}
 	})

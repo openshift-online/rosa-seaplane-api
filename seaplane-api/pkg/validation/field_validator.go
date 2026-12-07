@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/hack/api-codegen/pkg/registry"
 )
 
@@ -59,25 +58,25 @@ func NewFieldValidator(resourceType string) *FieldValidator {
 
 // ValidateCreate checks that a create request does not set service-set or
 // feature-gated fields. The spec is JSON-roundtripped to extract field paths.
-func (v *FieldValidator) ValidateCreate(spec any, fs featuregate.FeatureSet) ValidationErrors {
+func (v *FieldValidator) ValidateCreate(spec any, ctx FeatureGateContext) ValidationErrors {
 	if spec == nil {
 		return nil
 	}
 	fields := flattenToFieldPaths(spec)
 	pointers := make(map[string]bool)
 	collectPointerSet("spec", reflect.ValueOf(spec), pointers)
-	return v.validate(fields, nil, OperationCreate, fs, pointers)
+	return v.validate(fields, nil, OperationCreate, ctx, pointers)
 }
 
 // ValidateUpdate checks that an update request does not change service-set or
 // immutable fields, or use feature-gated fields without the gate enabled. When
 // newSpec is a raw map, its explicit null and zero values are used for immutable
 // field checks as well.
-func (v *FieldValidator) ValidateUpdate(newSpec, existingSpec any, fs featuregate.FeatureSet) ValidationErrors {
-	return v.validateUpdate(newSpec, newSpec, existingSpec, fs)
+func (v *FieldValidator) ValidateUpdate(newSpec, existingSpec any, ctx FeatureGateContext) ValidationErrors {
+	return v.validateUpdate(newSpec, newSpec, existingSpec, ctx)
 }
 
-func (v *FieldValidator) validateUpdate(newSpec, rawSpec, existingSpec any, fs featuregate.FeatureSet) ValidationErrors {
+func (v *FieldValidator) validateUpdate(newSpec, rawSpec, existingSpec any, ctx FeatureGateContext) ValidationErrors {
 	if newSpec == nil {
 		return nil
 	}
@@ -88,10 +87,10 @@ func (v *FieldValidator) validateUpdate(newSpec, rawSpec, existingSpec any, fs f
 	if existingSpec != nil {
 		existingFields = flattenToFieldPaths(existingSpec)
 	}
-	errs := v.validate(newFields, existingFields, OperationUpdate, fs, pointers)
+	errs := v.validate(newFields, existingFields, OperationUpdate, ctx, pointers)
 	if rawSpec != nil && existingFields != nil {
 		rawFields := flattenToFieldPaths(rawSpec)
-		errs = appendUniqueValidationErrors(errs, v.validateRawImmutableChanges(rawFields, existingFields, fs))
+		errs = appendUniqueValidationErrors(errs, v.validateRawImmutableChanges(rawFields, existingFields, ctx))
 	}
 	return errs
 }
@@ -102,22 +101,22 @@ func (v *FieldValidator) validateUpdate(newSpec, rawSpec, existingSpec any, fs f
 // explicitly sent, including null and zero values that typed omitempty fields
 // may lose. A missing or empty raw spec is rejected so immutable-field checks
 // cannot silently fall back to the typed representation.
-func (v *FieldValidator) ValidateUpdateWithRawSpec(newSpec any, rawSpec map[string]any, existingSpec any, fs featuregate.FeatureSet) ValidationErrors {
+func (v *FieldValidator) ValidateUpdateWithRawSpec(newSpec any, rawSpec map[string]any, existingSpec any, ctx FeatureGateContext) ValidationErrors {
 	if newSpec == nil {
 		return ValidationErrors{&ValidationError{Field: "spec", Reason: "typed spec is required for update validation"}}
 	}
 	if len(rawSpec) == 0 {
 		return ValidationErrors{&ValidationError{Field: "spec", Reason: "raw spec is required for update validation"}}
 	}
-	return v.validateUpdate(newSpec, rawSpec, existingSpec, fs)
+	return v.validateUpdate(newSpec, rawSpec, existingSpec, ctx)
 }
 
-func (v *FieldValidator) validateRawImmutableChanges(rawFields, existingFields map[string]any, fs featuregate.FeatureSet) ValidationErrors {
+func (v *FieldValidator) validateRawImmutableChanges(rawFields, existingFields map[string]any, ctx FeatureGateContext) ValidationErrors {
 	var errs ValidationErrors
 	fieldMetaMap := v.typedRegistry[v.resourceType]
 
 	for fieldPath, meta := range fieldMetaMap {
-		if meta.Hidden || isStructuralContainer(fieldPath, fieldMetaMap) || effectiveWriteMode(meta, fs) != registry.Immutable {
+		if meta.Hidden || isStructuralContainer(fieldPath, fieldMetaMap) || EffectiveWriteMode(meta, ctx) != registry.Immutable {
 			continue
 		}
 
@@ -169,7 +168,7 @@ func appendUniqueValidationErrors(existing, additional ValidationErrors) Validat
 	return existing
 }
 
-func (v *FieldValidator) validate(fields, existingFields map[string]any, op Operation, fs featuregate.FeatureSet, pointers map[string]bool) ValidationErrors {
+func (v *FieldValidator) validate(fields, existingFields map[string]any, op Operation, ctx FeatureGateContext, pointers map[string]bool) ValidationErrors {
 	var errs ValidationErrors
 
 	// Get the field metadata map for this resource type
@@ -188,7 +187,7 @@ func (v *FieldValidator) validate(fields, existingFields map[string]any, op Oper
 		if isStructuralContainer(fieldPath, fieldMetaMap) {
 			continue
 		}
-		if meta.Hidden && effectiveWriteMode(meta, fs) != registry.ServiceSet {
+		if meta.Hidden && EffectiveWriteMode(meta, ctx) != registry.ServiceSet {
 			continue
 		}
 
@@ -196,16 +195,24 @@ func (v *FieldValidator) validate(fields, existingFields map[string]any, op Oper
 		// objects. Treat only a literal empty object as unset; scalar zero values
 		// can be meaningful configuration and must still require their gate.
 		if meta.FeatureGate != "" && !isEmptyObject(fields[fieldPath]) {
-			if !featuregate.IsGateEnabled(meta.FeatureGate, fs) {
+			// An update may resend an already-stored gated value (for example,
+			// when a full-object client echoes the current resource). The gate is
+			// still required for new or changed values.
+			unchanged := false
+			if op == OperationUpdate && existingFields != nil {
+				oldValue, exists := existingFields[canonical]
+				unchanged = exists && reflect.DeepEqual(oldValue, value)
+			}
+			if !unchanged && !ctx.IsGateEnabled(meta.FeatureGate) {
 				errs = append(errs, &ValidationError{
 					Field:  canonical,
-					Reason: fmt.Sprintf("requires feature gate %s which is not enabled in %s feature set", meta.FeatureGate, fs),
+					Reason: fmt.Sprintf("requires feature gate %s which is not enabled in %s feature set", meta.FeatureGate, ctx.FeatureSet),
 				})
 				continue
 			}
 		}
 
-		if err := v.validateWriteMode(canonical, meta, op, value, existingFields, fs, pointers); err != nil {
+		if err := v.validateWriteMode(canonical, meta, op, value, existingFields, ctx, pointers); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -255,8 +262,8 @@ func lookupFieldMeta(fieldMetaMap map[string]registry.FieldMeta, fieldPath strin
 	return registry.FieldMeta{}, "", false
 }
 
-func (v *FieldValidator) validateWriteMode(fieldPath string, meta registry.FieldMeta, op Operation, value any, existingFields map[string]any, fs featuregate.FeatureSet, pointers map[string]bool) *ValidationError {
-	switch effectiveWriteMode(meta, fs) {
+func (v *FieldValidator) validateWriteMode(fieldPath string, meta registry.FieldMeta, op Operation, value any, existingFields map[string]any, ctx FeatureGateContext, pointers map[string]bool) *ValidationError {
+	switch EffectiveWriteMode(meta, ctx) {
 	case registry.ServiceSet:
 		// Update allows an exact echo of the stored value, or a zero value where none
 		// is stored; clearing or changing a stored value is rejected. Create skips
@@ -292,7 +299,9 @@ func (v *FieldValidator) validateWriteMode(fieldPath string, meta registry.Field
 	}
 }
 
-func effectiveWriteMode(meta registry.FieldMeta, fs featuregate.FeatureSet) registry.WriteMode {
+// EffectiveWriteMode resolves a field's write mode using specific gate-aware
+// rules first, then the default gate-aware rule, then the base write mode.
+func EffectiveWriteMode(meta registry.FieldMeta, ctx FeatureGateContext) registry.WriteMode {
 	effectiveMode := meta.WriteMode
 	if len(meta.FeatureGateAwareWriteModes) == 0 {
 		return effectiveMode
@@ -300,7 +309,7 @@ func effectiveWriteMode(meta registry.FieldMeta, fs featuregate.FeatureSet) regi
 
 	matched := false
 	for _, override := range meta.FeatureGateAwareWriteModes {
-		if override.FeatureGate != "" && featuregate.IsGateEnabled(override.FeatureGate, fs) {
+		if override.FeatureGate != "" && ctx.IsGateEnabled(override.FeatureGate) {
 			effectiveMode = override.WriteMode
 			matched = true
 			break

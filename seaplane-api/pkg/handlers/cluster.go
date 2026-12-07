@@ -18,10 +18,10 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
+	requestfeaturegate "github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
 )
@@ -42,6 +42,7 @@ type ClusterHandler struct {
 	validator                *validation.FieldValidator
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
+	gateResolver             *requestfeaturegate.Resolver
 }
 
 // NewClusterHandler creates a new cluster handler
@@ -56,6 +57,7 @@ func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultC
 		validator:                validation.NewFieldValidator("Cluster"),
 		logger:                   logger,
 		authorizer:               authorizer,
+		gateResolver:             requestfeaturegate.NewResolver(db),
 	}
 }
 
@@ -140,7 +142,14 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, requestErr := h.decodeClusterCreateRequest(accountID, body)
+	featureGateContext, err := h.gateResolver.Resolve(ctx, accountID)
+	if err != nil {
+		h.logger.Error("failed to resolve account feature gates", "error", err, "account_id", accountID)
+		writeAPIError(w, ErrClusterCreateFailed, h.logger)
+		return
+	}
+
+	req, requestErr := h.decodeClusterCreateRequest(accountID, body, featureGateContext)
 	if requestErr != nil {
 		writeAPIError(w, *requestErr, h.logger)
 		return
@@ -169,17 +178,9 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	queueURL, region := requestedTerminationHandlerQueue(req.Spec.HostedCluster.Platform.AWS)
-	if queueURL != "" {
-		existing, err := h.db.ListClusters(ctx)
-		if err != nil {
-			h.logger.Error("failed to check Spot termination handler queue URL uniqueness", "error", err, "account_id", accountID)
-			writeAPIError(w, ErrClusterCreateNameCheck, h.logger)
-			return
-		}
-		if errs := validation.ValidateSpotTerminationHandlerQueueURL(queueURL, region, terminationHandlerQueueURLs(existing.Items, "")); errs != nil {
-			writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
-			return
-		}
+	if apiErr := h.validateTerminationHandlerQueue(ctx, accountID, queueURL, region); apiErr != nil {
+		writeAPIError(w, *apiErr, h.logger)
+		return
 	}
 
 	h.logger.Info("creating cluster", "account_id", accountID, "cluster_name", req.Name)
@@ -262,7 +263,24 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byte) (*public.Cluster, *APIError) {
+func (h *ClusterHandler) validateTerminationHandlerQueue(ctx context.Context, accountID, queueURL, region string) *APIError {
+	if queueURL == "" {
+		return nil
+	}
+
+	existing, err := h.db.ListClusters(ctx)
+	if err != nil {
+		h.logger.Error("failed to check Spot termination handler queue URL uniqueness", "error", err, "account_id", accountID)
+		return &ErrClusterCreateNameCheck
+	}
+	if errs := validation.ValidateSpotTerminationHandlerQueueURL(queueURL, region, terminationHandlerQueueURLs(existing.Items, "")); errs != nil {
+		apiErr := ErrClusterValidation.WithErrors(errs)
+		return &apiErr
+	}
+	return nil
+}
+
+func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byte, featureGateContext validation.FeatureGateContext) (*public.Cluster, *APIError) {
 	var req public.Cluster
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, &ErrClusterCreateInvalidBody
@@ -290,7 +308,7 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 	if err := validation.ValidateAccountNamespace(req.Namespace, accountID); err != nil {
 		return nil, &ErrClusterCreateNamespaceMismatch
 	}
-	errs := h.validator.ValidateCreate(&req.Spec, featuregate.Default)
+	errs := h.validator.ValidateCreate(&req.Spec, featureGateContext)
 	errs = append(errs, validation.ValidateCustomerAWSTags(req.Spec.Tags, "spec.tags")...)
 	errs = append(errs, validation.ValidateClusterAWSTagBudget(req.Spec.Tags)...)
 	errs = append(errs, validation.ValidateEtcdBackupKMSKeyARN(req.Spec)...)
@@ -576,7 +594,13 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	if !authorizeResource(w, r, h.authorizer, h.logger, authz.UpdateCluster, h.clusterResource(cr)) {
 		return nil, errResponded
 	}
-	if errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featuregate.Default); errs != nil {
+	featureGateContext, err := h.gateResolver.Resolve(ctx, accountID)
+	if err != nil {
+		h.logger.Error("failed to resolve account feature gates", "error", err, "account_id", accountID)
+		writeAPIError(w, ErrClusterUpdateFailed, h.logger)
+		return nil, errResponded
+	}
+	if errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featureGateContext); errs != nil {
 		writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
 		return nil, errResponded
 	}
@@ -586,7 +610,7 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 		writeAPIError(w, ErrClusterUpdateInvalidSpec, h.logger)
 		return nil, errResponded
 	}
-	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featuregate.Default); err != nil {
+	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featureGateContext); err != nil {
 		h.logger.Error("failed to preserve service-set fields", "error", err, "account_id", accountID, "cluster_name", clusterName)
 		writeAPIError(w, ErrClusterUpdateFailed, h.logger)
 		return nil, errResponded

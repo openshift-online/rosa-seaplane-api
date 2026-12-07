@@ -134,7 +134,7 @@ func TestEnrollmentLookupFailureFailsClosed(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		t.Run(method, func(t *testing.T) {
 			shouldFailEnrollment := false
-			enrollmentReads, resourceReads, writes := 0, 0, 0
+			enrollmentReads, featureGateReads, resourceReads, writes := 0, 0, 0, 0
 			hooks := interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 					if _, isConfigMap := obj.(*corev1.ConfigMap); isConfigMap && key == (client.ObjectKey{Namespace: "accounts", Name: resourceTestAccount}) {
@@ -142,6 +142,10 @@ func TestEnrollmentLookupFailureFailsClosed(t *testing.T) {
 						if shouldFailEnrollment {
 							return errors.New("enrollment-db-secret")
 						}
+						return c.Get(ctx, key, obj, opts...)
+					}
+					if _, isFeatureGate := obj.(*v1.AccountFeatureGate); isFeatureGate {
+						featureGateReads++
 						return c.Get(ctx, key, obj, opts...)
 					}
 					resourceReads++
@@ -171,8 +175,12 @@ func TestEnrollmentLookupFailureFailsClosed(t *testing.T) {
 			}
 			before := authzMetricSamples(t)
 			w := resourceRequest(srv, method, "clusters/parent", body)
-			if w.Code != http.StatusOK || enrollmentReads != 1 || resourceReads != 1 {
-				t.Fatalf("enrolled and granted caller: status=%d enrollmentReads=%d resourceReads=%d body=%s", w.Code, enrollmentReads, resourceReads, w.Body)
+			wantFeatureGateReads := 0
+			if method == http.MethodPut {
+				wantFeatureGateReads = 1
+			}
+			if w.Code != http.StatusOK || enrollmentReads != 1 || featureGateReads != wantFeatureGateReads || resourceReads != 1 {
+				t.Fatalf("enrolled and granted caller: status=%d enrollmentReads=%d featureGateReads=%d resourceReads=%d body=%s", w.Code, enrollmentReads, featureGateReads, resourceReads, w.Body)
 			}
 			action := "DescribeCluster"
 			wantWrites := 0
@@ -185,7 +193,7 @@ func TestEnrollmentLookupFailureFailsClosed(t *testing.T) {
 			}
 
 			shouldFailEnrollment = true
-			enrollmentReads, resourceReads, writes = 0, 0, 0
+			enrollmentReads, featureGateReads, resourceReads, writes = 0, 0, 0, 0
 			before = authzMetricSamples(t)
 			w = resourceRequest(srv, method, "clusters/parent", body)
 			var status metav1.Status
@@ -195,8 +203,8 @@ func TestEnrollmentLookupFailureFailsClosed(t *testing.T) {
 			if w.Code != http.StatusForbidden || status.Kind != "Status" || status.Status != metav1.StatusFailure || status.Code != http.StatusForbidden || status.Reason != metav1.StatusReasonForbidden || status.Message != "AUTH-002: Account is not registered" || status.Details != nil || strings.Contains(w.Body.String(), "enrollment-db-secret") {
 				t.Fatalf("unsafe enrollment lookup failure: status=%d body=%s", w.Code, w.Body)
 			}
-			if enrollmentReads != 1 || resourceReads != 0 || writes != 0 {
-				t.Fatalf("lookup failure crossed admission: enrollmentReads=%d resourceReads=%d writes=%d", enrollmentReads, resourceReads, writes)
+			if enrollmentReads != 1 || featureGateReads != 0 || resourceReads != 0 || writes != 0 {
+				t.Fatalf("lookup failure crossed admission: enrollmentReads=%d featureGateReads=%d resourceReads=%d writes=%d", enrollmentReads, featureGateReads, resourceReads, writes)
 			}
 			if !reflect.DeepEqual(before, authzMetricSamples(t)) {
 				t.Fatal("enrollment lookup failure counted as an authorization attempt")

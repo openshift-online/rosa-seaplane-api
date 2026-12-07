@@ -22,19 +22,20 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
+	requestfeaturegate "github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
 )
 
 type NodePoolHandler struct {
-	db         *seaplanedb.Client
-	validator  *validation.FieldValidator
-	logger     *slog.Logger
-	authorizer authz.Resolver
+	db           *seaplanedb.Client
+	validator    *validation.FieldValidator
+	logger       *slog.Logger
+	authorizer   authz.Resolver
+	gateResolver *requestfeaturegate.Resolver
 }
 
 func NewNodePoolHandler(db *seaplanedb.Client, authorizer authz.Resolver, logger *slog.Logger) *NodePoolHandler {
@@ -42,10 +43,11 @@ func NewNodePoolHandler(db *seaplanedb.Client, authorizer authz.Resolver, logger
 		panic("node pool authorizer is required")
 	}
 	return &NodePoolHandler{
-		authorizer: authorizer,
-		db:         db,
-		validator:  validation.NewFieldValidator("NodePool"),
-		logger:     logger,
+		authorizer:   authorizer,
+		db:           db,
+		validator:    validation.NewFieldValidator("NodePool"),
+		logger:       logger,
+		gateResolver: requestfeaturegate.NewResolver(db),
 	}
 }
 
@@ -229,7 +231,13 @@ func (h *NodePoolHandler) Create(w http.ResponseWriter, r *http.Request) {
 		req.Spec.EC2InstanceMetadataHttpTokens = public.EC2InstanceMetadataHttpTokensRequired
 	}
 
-	errs := append(h.validator.ValidateCreate(&req.Spec, featuregate.Default), validateNodePoolReplicas(&req.Spec)...)
+	featureGateContext, err := h.gateResolver.Resolve(ctx, accountID)
+	if err != nil {
+		h.logger.Error("failed to resolve account feature gates", "error", err, "account_id", accountID)
+		writeAPIError(w, ErrNodePoolCreateFailed, h.logger)
+		return
+	}
+	errs := append(h.validator.ValidateCreate(&req.Spec, featureGateContext), validateNodePoolReplicas(&req.Spec)...)
 	errs = append(errs, validation.ValidateCustomerAWSTags(req.Spec.Tags, "spec.tags")...)
 	errs = append(errs, validateNodePoolEC2InstanceMetadataHttpTokens(req.Spec.EC2InstanceMetadataHttpTokens)...)
 	if len(errs) > 0 {
@@ -399,7 +407,13 @@ func (h *NodePoolHandler) updateOnce(w http.ResponseWriter, r *http.Request, nod
 		return nil, errResponded
 	}
 
-	errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featuregate.Default)
+	featureGateContext, err := h.gateResolver.Resolve(ctx, accountID)
+	if err != nil {
+		h.logger.Error("failed to resolve account feature gates", "error", err, "account_id", accountID)
+		writeAPIError(w, ErrNodePoolUpdateFailed, h.logger)
+		return nil, errResponded
+	}
+	errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featureGateContext)
 	errs = append(errs, validateNodePoolReplicas(reqSpec)...)
 	if len(errs) > 0 {
 		writeAPIError(w, ErrNodePoolValidation.WithErrors(errs), h.logger)
@@ -411,7 +425,7 @@ func (h *NodePoolHandler) updateOnce(w http.ResponseWriter, r *http.Request, nod
 		writeAPIError(w, ErrNodePoolUpdateInvalidSpec, h.logger)
 		return nil, errResponded
 	}
-	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featuregate.Default); err != nil {
+	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featureGateContext); err != nil {
 		h.logger.Error("failed to preserve service-set fields", "error", err, "account_id", accountID, "nodepool_name", nodepoolName)
 		writeAPIError(w, ErrNodePoolUpdateFailed, h.logger)
 		return nil, errResponded
