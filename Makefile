@@ -251,6 +251,8 @@ test-e2e-rosa-cli: $(GINKGO)
 	@ROSA_TMPDIR=$$(mktemp -d) && \
 	ROSA_TMPDIR=$$(cd "$$ROSA_TMPDIR" && pwd) && \
 	trap "rm -rf \"$$ROSA_TMPDIR\"" EXIT && \
+	mkdir -p "$(TEST_OUTPUT_DIR)" && \
+	TEST_OUTPUT_DIR_ABS=$$(cd "$(TEST_OUTPUT_DIR)" && pwd) && \
 	echo "Temporary directory: $$ROSA_TMPDIR" && \
 	echo "Cloning rosa repo from $(ROSA_REPO_URL)@$(ROSA_REPO_BRANCH)..." && \
 	git init -q "$$ROSA_TMPDIR" && \
@@ -275,7 +277,7 @@ test-e2e-rosa-cli: $(GINKGO)
 		echo "Running with custom ginkgo filters..." && \
 		$(GINKGO) run -v --timeout 3h --fail-on-empty \
 			--junit-report=junit-rosa-cli.xml \
-			--output-dir=$(TEST_OUTPUT_DIR) \
+			--output-dir="$$TEST_OUTPUT_DIR_ABS" \
 			$(if $(ROSA_SKIP),--skip="$(ROSA_SKIP)") \
 			$(if $(ROSA_LABEL_FILTER),--label-filter="$(ROSA_LABEL_FILTER)") \
 			./tests/e2e/; \
@@ -289,7 +291,8 @@ test-e2e-rosa-cli: $(GINKGO)
 			NODEPOOL_TIMEOUT="$${NODEPOOL_TIMEOUT}" \
 			GINKGO_SEED="$${GINKGO_SEED}" \
 			GINKGO_BIN="$(GINKGO)" \
-			ARTIFACT_DIR="$(TEST_OUTPUT_DIR)" \
+			ROSA_BIN="$${ROSA_TMPDIR}/rosa" \
+			ARTIFACT_DIR="$$TEST_OUTPUT_DIR_ABS" \
 			$(ROSA_MAKE_TARGET); \
 	fi
 
