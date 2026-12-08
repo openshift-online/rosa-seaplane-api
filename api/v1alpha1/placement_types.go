@@ -82,6 +82,7 @@ type PlacementStatus struct {
 
 // Placement is the Schema for the placements API.
 // It assigns a Cluster to a management cluster.
+// +seaplane:storage:schema={"required":["spec"]}
 type Placement struct {
 	metav1.TypeMeta `json:",inline"`
 

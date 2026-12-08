@@ -202,4 +202,87 @@ func TestGenerateAllSevenSeaplaneStorageCRDs(t *testing.T) {
 			t.Fatalf("expected valid Index, got %v", errs)
 		}
 	})
+
+	t.Run("rejects omitting required containers and locked ancestors", func(t *testing.T) {
+		// Root spec is required for ManagementCluster, Placement, OidcConfig, AccountFeatureGate, Cluster, NodePool.
+		for _, kind := range []string{"ManagementCluster", "Placement", "OidcConfig", "AccountFeatureGate", "Cluster", "NodePool"} {
+			noSpec := map[string]any{
+				"apiVersion": "seaplane.io/v1alpha1",
+				"kind":       kind,
+				"metadata":   map[string]any{"name": "demo", "namespace": "account-123"},
+			}
+			if errs := validateObjectAgainstCRD(t, byKind[kind], noSpec, nil); len(errs) == 0 {
+				t.Fatalf("expected %s without spec to be rejected", kind)
+			}
+		}
+
+		// Cluster: removing hostedCluster.etcd or hostedCluster.networking after binding is rejected.
+		oldCluster := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "Cluster",
+			"metadata":   map[string]any{"name": "demo", "namespace": "account-123"},
+			"spec": map[string]any{
+				"hostedCluster": map[string]any{
+					"etcd":       map[string]any{"managementType": "Managed"},
+					"networking": map[string]any{"clusterNetwork": []any{map[string]any{"cidr": "10.128.0.0/14"}}},
+				},
+			},
+		}
+		droppedNetworking := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "Cluster",
+			"metadata":   map[string]any{"name": "demo", "namespace": "account-123"},
+			"spec": map[string]any{
+				"hostedCluster": map[string]any{
+					"etcd": map[string]any{"managementType": "Managed"},
+				},
+			},
+		}
+		if errs := validateObjectAgainstCRD(t, byKind["Cluster"], droppedNetworking, oldCluster); len(errs) == 0 {
+			t.Fatalf("expected dropping hostedCluster.networking after binding to be rejected")
+		}
+		droppedEtcd := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "Cluster",
+			"metadata":   map[string]any{"name": "demo", "namespace": "account-123"},
+			"spec": map[string]any{
+				"hostedCluster": map[string]any{
+					"networking": map[string]any{"clusterNetwork": []any{map[string]any{"cidr": "10.128.0.0/14"}}},
+				},
+			},
+		}
+		if errs := validateObjectAgainstCRD(t, byKind["Cluster"], droppedEtcd, oldCluster); len(errs) == 0 {
+			t.Fatalf("expected dropping hostedCluster.etcd after binding to be rejected")
+		}
+
+		// DNSReservation: absent status allowed before allocation, rejected if removed after allocation.
+		dnsNoStatus := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "DNSReservation",
+			"metadata":   map[string]any{"name": "d1", "namespace": "account-123"},
+		}
+		if errs := validateObjectAgainstCRD(t, byKind["DNSReservation"], dnsNoStatus, nil); len(errs) > 0 {
+			t.Fatalf("expected DNSReservation without status allowed on create, got %v", errs)
+		}
+		dnsAllocated := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "DNSReservation",
+			"metadata":   map[string]any{"name": "d1", "namespace": "account-123"},
+			"status":     map[string]any{"internalHostedClusterName": "hc-abc123"},
+		}
+		if errs := validateObjectAgainstCRD(t, byKind["DNSReservation"], dnsNoStatus, dnsAllocated); len(errs) == 0 {
+			t.Fatalf("expected removing DNSReservation status after allocation to be rejected")
+		}
+
+		// NodePool: omitting nodePool.management is rejected so upgradeType lock cannot be bypassed.
+		npNoMgmt := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "NodePool",
+			"metadata":   map[string]any{"name": "demo.workers", "namespace": "account-123"},
+			"spec":       map[string]any{"nodePool": map[string]any{}},
+		}
+		if errs := validateObjectAgainstCRD(t, byKind["NodePool"], npNoMgmt, nil); len(errs) == 0 {
+			t.Fatalf("expected NodePool without nodePool.management to be rejected")
+		}
+	})
 }

@@ -40,13 +40,14 @@ const HostedClusterNamePending = "uid-pending"
 // ClusterSpec defines the desired state of a ROSA HCP cluster.
 // metadata.Name is the client-chosen account-scoped name; metadata.Namespace
 // is account-<accountID>.
+// +seaplane:storage:schema={"required":["hostedCluster"]}
 // +seaplane:storage:schema={"path":"hostedCluster.release.image","maxLength":253}
 // +seaplane:storage:schema={"path":"hostedCluster.services","nullable":true}
 // +seaplane:storage:schema={"path":"hostedCluster.autoscaling.scaling","enum":["","ScaleUpOnly","ScaleUpAndScaleDown"]}
 // +seaplane:storage:schema={"path":"hostedCluster.etcd.managementType","enum":["","Managed","Unmanaged"]}
 // +seaplane:storage:cel={"path":"hostedCluster.autoscaling","rule":"!has(self.scaleDown) || !has(self.scaling) || self.scaling == '' || self.scaling == 'ScaleUpAndScaleDown'","message":"scaleDown requires scaling to be omitted or ScaleUpAndScaleDown"}
-// +seaplane:storage:cel={"path":"hostedCluster.etcd","rule":"!has(oldSelf.managementType) || oldSelf.managementType == '' || (has(self.managementType) && self.managementType == oldSelf.managementType)","message":"etcd.managementType cannot be changed or cleared once set"}
-// +seaplane:storage:cel={"path":"hostedCluster.networking","rule":"(!has(oldSelf.clusterNetwork) || size(oldSelf.clusterNetwork) == 0 || (has(self.clusterNetwork) && self.clusterNetwork == oldSelf.clusterNetwork)) && (!has(oldSelf.serviceNetwork) || size(oldSelf.serviceNetwork) == 0 || (has(self.serviceNetwork) && self.serviceNetwork == oldSelf.serviceNetwork)) && (!has(oldSelf.machineNetwork) || size(oldSelf.machineNetwork) == 0 || (has(self.machineNetwork) && self.machineNetwork == oldSelf.machineNetwork))","message":"bound Cluster networks cannot be changed or cleared"}
+// +seaplane:storage:cel={"path":"hostedCluster","rule":"!has(oldSelf.etcd) || !has(oldSelf.etcd.managementType) || oldSelf.etcd.managementType == '' || (has(self.etcd) && has(self.etcd.managementType) && self.etcd.managementType == oldSelf.etcd.managementType)","message":"etcd.managementType cannot be changed or cleared once set"}
+// +seaplane:storage:cel={"path":"hostedCluster","rule":"(!has(oldSelf.networking) || !has(oldSelf.networking.clusterNetwork) || size(oldSelf.networking.clusterNetwork) == 0 || (has(self.networking) && has(self.networking.clusterNetwork) && self.networking.clusterNetwork == oldSelf.networking.clusterNetwork)) && (!has(oldSelf.networking) || !has(oldSelf.networking.serviceNetwork) || size(oldSelf.networking.serviceNetwork) == 0 || (has(self.networking) && has(self.networking.serviceNetwork) && self.networking.serviceNetwork == oldSelf.networking.serviceNetwork)) && (!has(oldSelf.networking) || !has(oldSelf.networking.machineNetwork) || size(oldSelf.networking.machineNetwork) == 0 || (has(self.networking) && has(self.networking.machineNetwork) && self.networking.machineNetwork == oldSelf.networking.machineNetwork))","message":"bound Cluster networks cannot be changed or cleared"}
 // +seaplane:storage:cel={"rule":"!has(oldSelf.accountId) || oldSelf.accountId == '' || (has(self.accountId) && self.accountId == oldSelf.accountId)","message":"accountId is immutable once set"}
 // +seaplane:storage:cel={"rule":"!has(oldSelf.dnsReservationId) || oldSelf.dnsReservationId == '' || (has(self.dnsReservationId) && self.dnsReservationId == oldSelf.dnsReservationId)","message":"dnsReservationId is immutable once set"}
 // +seaplane:storage:cel={"rule":"!has(oldSelf.hostedClusterName) || oldSelf.hostedClusterName == '' || oldSelf.hostedClusterName == 'uid-pending' || (has(self.hostedClusterName) && self.hostedClusterName == oldSelf.hostedClusterName)","message":"hostedClusterName is immutable once allocated"}
@@ -220,6 +221,7 @@ type PlacementReference struct {
 // metadata.Name is a client-chosen DNS label of at most 63 characters;
 // metadata.Namespace is account-<accountID>. The owning account is recorded in
 // the seaplane.io/account-id label.
+// +seaplane:storage:schema={"required":["spec"]}
 type Cluster struct {
 	metav1.TypeMeta `json:",inline"`
 

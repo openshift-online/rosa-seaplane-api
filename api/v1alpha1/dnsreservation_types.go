@@ -41,6 +41,7 @@ import (
 // Labels:
 //   - seaplane.io/account-id: AWS account that owns this reservation (always set).
 //   - seaplane.io/claimed-by-cluster-uid: set when a Cluster claims the reservation.
+// +seaplane:storage:cel={"rule":"!has(oldSelf.status) || !has(oldSelf.status.internalHostedClusterName) || oldSelf.status.internalHostedClusterName == '' || (has(self.status) && has(self.status.internalHostedClusterName) && self.status.internalHostedClusterName == oldSelf.status.internalHostedClusterName)","message":"internalHostedClusterName is immutable once allocated"}
 type DNSReservation struct {
 	metav1.TypeMeta `json:",inline"`
 
@@ -95,7 +96,6 @@ const (
 )
 
 // DNSReservationStatus describes the operator-allocated DNS name.
-// +seaplane:storage:cel={"rule":"!has(oldSelf.internalHostedClusterName) || oldSelf.internalHostedClusterName == '' || (has(self.internalHostedClusterName) && self.internalHostedClusterName == oldSelf.internalHostedClusterName)","message":"internalHostedClusterName is immutable once allocated"}
 type DNSReservationStatus struct {
 	// Conditions represent the latest observations of the reservation's state.
 	// +listType=map

@@ -53,6 +53,7 @@ type ManagementClusterStatus struct {
 
 // ManagementCluster is the Schema for the managementclusters API.
 // It represents a management cluster in the fleet.
+// +seaplane:storage:schema={"required":["spec"]}
 type ManagementCluster struct {
 	metav1.TypeMeta `json:",inline"`
 

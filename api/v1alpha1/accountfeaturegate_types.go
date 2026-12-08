@@ -88,6 +88,7 @@ type AccountFeatureGateStatus struct {
 // The resource is stored in namespace account-<accountID>. The canonical object
 // name is "features"; the account ID is derived from the authenticated request
 // and is also recorded in the seaplane.io/account-id label.
+// +seaplane:storage:schema={"required":["spec"]}
 type AccountFeatureGate struct {
 	metav1.TypeMeta `json:",inline"`
 

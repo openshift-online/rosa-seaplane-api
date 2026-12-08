@@ -147,7 +147,37 @@ func buildShapeOnlyCRDs(apiDir string, filterKinds []string) ([]apiextensionsv1.
 		crds = append(crds, crd)
 	}
 
+	if err := collectPackageErrors(roots); err != nil {
+		return nil, err
+	}
+
 	return crds, nil
+}
+
+func collectPackageErrors(roots []*loader.Package) error {
+	visited := make(map[*loader.Package]bool)
+	var errs []string
+	var walk func(pkg *loader.Package)
+	walk = func(pkg *loader.Package) {
+		if pkg == nil || visited[pkg] {
+			return
+		}
+		visited[pkg] = true
+		for _, e := range pkg.Errors {
+			errs = append(errs, fmt.Sprintf("%s: %v", pkg.PkgPath, e))
+		}
+		for _, dep := range pkg.Imports() {
+			walk(dep)
+		}
+	}
+	for _, root := range roots {
+		walk(root)
+	}
+	if len(errs) > 0 {
+		sort.Strings(errs)
+		return fmt.Errorf("controller-tools package errors: %s", strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 // stripToShapeOnly removes all kubebuilder and upstream HyperShift validation

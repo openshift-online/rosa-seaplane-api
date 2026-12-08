@@ -149,6 +149,7 @@ type OidcConfigStatus struct {
 // metadata.Name is the client-chosen config name; metadata.Namespace is account-<accountID>.
 // Not exposed to REST clients — the platform API is flat (/oidc_configs) and
 // derives the account from the caller's identity, not a URL parameter.
+// +seaplane:storage:schema={"required":["spec"]}
 type OidcConfig struct {
 	metav1.TypeMeta `json:",inline"`
 

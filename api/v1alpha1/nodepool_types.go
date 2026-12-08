@@ -57,6 +57,8 @@ const (
 // +kubebuilder:validation:XValidation:rule="!((!has(self.maxUnavailable) || string(self.maxUnavailable) == '0' || string(self.maxUnavailable) == '0%') && has(self.maxSurge) && (string(self.maxSurge) == '0' || string(self.maxSurge) == '0%'))",message="maxUnavailable and maxSurge cannot both be 0: an upgrade can neither remove an existing node nor add a new one, so it would never make progress. maxUnavailable defaults to 0 when omitted"
 // +kubebuilder:validation:XValidation:rule="!has(self.maxUnavailable) || type(self.maxUnavailable) == string || !has(self.nodePool) || !has(self.nodePool.replicas) || self.maxUnavailable <= self.nodePool.replicas",message="maxUnavailable cannot exceed spec.nodePool.replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || self.nodePool.management.upgradeType == 'Replace'",message="maxSurge is only valid when the upgrade type is Replace: InPlace upgrades never provision additional nodes"
+// +seaplane:storage:schema={"required":["nodePool"]}
+// +seaplane:storage:schema={"path":"nodePool","required":["management"]}
 // +seaplane:storage:schema={"path":"nodePool.platform.aws.rootVolume.size","anyOf":[{"enum":[0]},{"minimum":8}]}
 // +seaplane:storage:schema={"path":"nodePool.release.image","maxLength":253}
 // +seaplane:storage:schema={"path":"nodePool.management.upgradeType","enum":["","Replace","InPlace"]}
@@ -196,6 +198,7 @@ type NodePoolStatus struct {
 // <cluster>.<child> name.
 // The parent Cluster name is the prefix of metadata.name; the server sets its
 // ownerReference and cluster-uid label after resolving that Cluster by account namespace/name.
+// +seaplane:storage:schema={"required":["spec"]}
 type NodePool struct {
 	metav1.TypeMeta `json:",inline"`
 
