@@ -617,6 +617,7 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	// Preserve queue uniqueness checks without writing before authorization.
 	oldQueueURL, oldRegion := clusterTerminationHandlerQueue(cr)
 	queueURL, region := clusterTerminationHandlerQueue(candidate)
+	queueClaimCreated := false
 	if (queueURL != oldQueueURL || region != oldRegion) && queueURL != "" {
 		existing, err := h.db.ListClusters(ctx)
 		if err != nil {
@@ -628,7 +629,8 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 			writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
 			return nil, errResponded
 		}
-		if _, err := h.db.ClaimSpotTerminationQueue(ctx, queueURL, clusterName); err != nil {
+		queueClaimCreated, err = h.db.ClaimSpotTerminationQueue(ctx, queueURL, clusterName)
+		if err != nil {
 			if seaplanedb.IsAlreadyExists(err) {
 				writeAPIError(w, ErrClusterValidation.WithErrors(validation.SpotTerminationHandlerQueueAlreadyInUse()), h.logger)
 				return nil, errResponded
@@ -640,6 +642,11 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	}
 
 	if err := h.db.UpdateCluster(ctx, candidate); err != nil {
+		if queueClaimCreated {
+			if releaseErr := h.db.ReleaseSpotTerminationQueue(context.WithoutCancel(ctx), queueURL, clusterName); releaseErr != nil {
+				h.logger.Warn("failed to release Spot termination handler queue claim after cluster update failure", "error", releaseErr, "account_id", accountID, "cluster_name", clusterName)
+			}
+		}
 		if seaplanedb.IsConflict(err) {
 			return nil, err
 		}
