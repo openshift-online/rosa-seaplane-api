@@ -179,6 +179,7 @@ func main() {
 		},
 		Logger:                 log,
 		HealthProbeBindAddress: probeAddr,
+		Validation:             &seaplanedb.ValidationConfig{Mode: seaplanedb.ValidationModeWatchCached},
 	})
 	if err != nil {
 		setupLog.Error(err, "Failed to create pgruntime manager")

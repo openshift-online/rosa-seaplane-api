@@ -111,6 +111,10 @@ func (h *DNSReservationHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrDNSReservationCreateNameConflict, h.logger)
 			return
 		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrDNSReservationCreateInvalidBody.WithErrors(storageValidationErrors(err)), h.logger)
+			return
+		}
 		h.logger.Error("failed to create DNS reservation", "error", err, "account_id", accountID)
 		writeAPIError(w, ErrDNSReservationCreateFailed, h.logger)
 		return
