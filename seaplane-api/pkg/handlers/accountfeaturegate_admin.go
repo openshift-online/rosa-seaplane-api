@@ -57,6 +57,10 @@ func (h *AccountFeatureGateAdminHandler) Create(w http.ResponseWriter, r *http.R
 			writeAPIError(w, ErrAccountFeatureGateCreateNameConflict, h.logger)
 			return
 		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrAccountFeatureGateCreateInvalidBody.WithErrors(storageValidationErrors(err)), h.logger)
+			return
+		}
 		h.logger.Error("failed to create account feature gates", "error", err, "account_id", accountID)
 		writeAPIError(w, ErrAccountFeatureGateCreateFailed, h.logger)
 		return
@@ -138,6 +142,10 @@ func (h *AccountFeatureGateAdminHandler) Update(w http.ResponseWriter, r *http.R
 		}
 		if seaplanedb.IsNotFound(err) {
 			writeAPIError(w, ErrAccountFeatureGateUpdateNotFound, h.logger)
+			return
+		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrAccountFeatureGateUpdateInvalidBody.WithErrors(storageValidationErrors(err)), h.logger)
 			return
 		}
 		h.logger.Error("failed to update account feature gates", "error", err, "account_id", accountID)
