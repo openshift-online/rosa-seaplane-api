@@ -97,11 +97,11 @@ func ExampleValidator_Validate_featureGate() {
 	//   field spec.hostedCluster.configuration.machineConfig.allowedKernelArguments: requires feature gate SeaplaneMachineConfig which is not enabled in Default feature set
 }
 
-// Example of feature gate allowing access
-func ExampleValidator_Validate_featureGateAllowed() {
+// Example of a disabled feature gate
+func ExampleValidator_Validate_featureGateDisabledInTechPreview() {
 	v := validation.NewValidator()
 
-	// TechPreview customer can use TechPreview features
+	// Machine config remains disabled until its conversion is supported.
 	req := &validation.Request{
 		Operation:    validation.OperationCreate,
 		ResourceType: "Cluster",
@@ -112,11 +112,10 @@ func ExampleValidator_Validate_featureGateAllowed() {
 	}
 
 	if err := v.Validate(req); err != nil {
-		log.Fatalf("Validation failed: %v", err)
+		fmt.Println("TechPreview customer cannot use machine config")
 	}
 
-	fmt.Println("TechPreview customer can use machine config")
-	// Output: TechPreview customer can use machine config
+	// Output: TechPreview customer cannot use machine config
 }
 
 // Example of checking field access
@@ -129,15 +128,8 @@ func ExampleValidator_ValidateFieldAccess() {
 		fmt.Println("Default customer cannot access machine config")
 	}
 
-	// TechPreview customer can access it
-	err = v.ValidateFieldAccess("Cluster", "spec.hostedCluster.configuration.machineConfig.allowedKernelArguments", featuregate.TechPreviewNoUpgrade)
-	if err == nil {
-		fmt.Println("TechPreview customer can access machine config")
-	}
-
 	// Output:
 	// Default customer cannot access machine config
-	// TechPreview customer can access machine config
 }
 
 // Example of getting field metadata

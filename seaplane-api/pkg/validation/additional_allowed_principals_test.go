@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 )
 
 func TestValidateAdditionalAllowedPrincipals(t *testing.T) {
@@ -83,15 +81,15 @@ func TestFieldValidator_ValidatesAdditionalAllowedPrincipals(t *testing.T) {
 		},
 	}
 
-	if errs := validator.ValidateCreate(spec, featuregate.Default); len(errs) != 1 || errs[0].Field != additionalAllowedPrincipalsPath {
+	if errs := validator.ValidateCreate(spec, DefaultFeatureGateContext()); len(errs) != 1 || errs[0].Field != additionalAllowedPrincipalsPath {
 		t.Fatalf("expected create validation error for %s, got %v", additionalAllowedPrincipalsPath, errs)
 	}
-	if errs := validator.ValidateUpdate(spec, nil, featuregate.Default); len(errs) != 1 || errs[0].Field != additionalAllowedPrincipalsPath {
+	if errs := validator.ValidateUpdate(spec, nil, DefaultFeatureGateContext()); len(errs) != 1 || errs[0].Field != additionalAllowedPrincipalsPath {
 		t.Fatalf("expected update validation error for %s, got %v", additionalAllowedPrincipalsPath, errs)
 	}
 
 	spec["hostedCluster"].(map[string]any)["platform"].(map[string]any)["aws"].(map[string]any)["additionalAllowedPrincipals"] = []any{"arn:aws:iam::123456789012:root"}
-	if errs := validator.ValidateCreate(spec, featuregate.Default); errs != nil {
+	if errs := validator.ValidateCreate(spec, DefaultFeatureGateContext()); errs != nil {
 		t.Fatalf("expected valid additional allowed principal to pass, got %v", errs)
 	}
 }

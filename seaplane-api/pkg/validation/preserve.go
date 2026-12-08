@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/hack/api-codegen/pkg/registry"
 )
 
@@ -15,7 +14,7 @@ import (
 // explicit null on a parent (e.g. configuration.proxy) is a structural container
 // it skips, and the merge would clear the platform-managed children with it.
 // Structural containers are skipped here too so their mutable descendants stay editable.
-func (v *FieldValidator) PreserveServiceSet(candidate, stored any, fs featuregate.FeatureSet) error {
+func (v *FieldValidator) PreserveServiceSet(candidate, stored any, ctx FeatureGateContext) error {
 	want, err := specMap(stored)
 	if err != nil {
 		return err
@@ -28,7 +27,7 @@ func (v *FieldValidator) PreserveServiceSet(candidate, stored any, fs featuregat
 	fieldMetaMap := v.typedRegistry[v.resourceType]
 	isChanged := false
 	for path, meta := range fieldMetaMap {
-		if effectiveWriteMode(meta, fs) != registry.ServiceSet || isStructuralContainer(path, fieldMetaMap) {
+		if EffectiveWriteMode(meta, ctx) != registry.ServiceSet || isStructuralContainer(path, fieldMetaMap) {
 			continue
 		}
 		keys := strings.Split(strings.TrimPrefix(path, "spec."), ".")
