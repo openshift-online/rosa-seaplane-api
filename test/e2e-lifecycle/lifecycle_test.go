@@ -55,10 +55,12 @@ package e2e_lifecycle_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -134,7 +136,6 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		clusterNamespace  string
 		oidcName          string
 		oidcUID           string
-		issuerURL         string
 		hostedClusterName string
 		baseDomain        string
 		vpcID             string
@@ -295,9 +296,54 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 	})
 
 	It("provisions the customer AWS prerequisites (VPC, OIDC, IAM)", func() {
-		By("creating the VPC network")
+		createIdentity := func() error {
+			oidcName = clusterName + "-oidc"
+			oidcConfigs := cs.SeaplaneV1alpha1().OidcConfigs()
+			oidcCreated = true
+			managed, err := oidcConfigs.Create(ctx, &v1alpha1.OidcConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: oidcName},
+				Spec:       v1alpha1.OidcConfigSpec{Type: "managed"},
+			}, platform.CreateOptions{})
+			if err != nil {
+				return fmt.Errorf("create managed OIDC config: %w", err)
+			}
+			oidcUID = string(managed.UID)
+			issuerURL := managed.Spec.IssuerUrl
+			if issuerURL == "" {
+				return errors.New("managed OIDC config returned an empty issuer URL")
+			}
+
+			oidcProviderCreated = true
+			if err := rosaCreateOidcProvider(rosaBin, rosaE, oidcName); err != nil {
+				return fmt.Errorf("create OIDC provider: %w", err)
+			}
+			operatorRolesCreated = true
+			if err := rosaCreateOperatorRoles(rosaBin, rosaE, rolePrefix, oidcName); err != nil {
+				return fmt.Errorf("create operator IAM roles: %w", err)
+			}
+			roles = computeRolesRef(rolePrefix, accountID)
+			instanceProfile = computeInstanceProfile(rolePrefix)
+			GinkgoWriter.Printf("OIDC uid=%s issuer=%s  instanceProfile=%s\n", oidcUID, issuerURL, instanceProfile)
+			return nil
+		}
+
+		By("starting VPC creation in parallel with OIDC and IAM setup")
 		networkCreated = true
-		Expect(rosaCreateNetwork(rosaBin, rosaE, networkStackName, hostedClusterName, region)).To(Succeed(), "rosa create network")
+		var setup sync.WaitGroup
+		var networkErr, identityErr error
+		setup.Go(func() {
+			if err := rosaCreateNetwork(rosaBin, rosaE, networkStackName, hostedClusterName, region); err != nil {
+				networkErr = fmt.Errorf("create VPC network: %w", err)
+			}
+		})
+		setup.Go(func() {
+			identityErr = createIdentity()
+		})
+		// Join both paths before reporting errors so teardown can safely delete their resources.
+		setup.Wait()
+		Expect(errors.Join(networkErr, identityErr)).To(Succeed(), "customer AWS prerequisites")
+
+		By("reading the VPC network details")
 		var err error
 		vpcID, subnetID, err = networkOutputs(rosaE, networkStackName, region)
 		Expect(err).ToNot(HaveOccurred(), "reading network stack outputs")
@@ -309,33 +355,10 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		Expect(err).ToNot(HaveOccurred(), "describing subnet %s", subnetID)
 		Expect(subnetOut.Subnets).ToNot(BeEmpty(), "subnet %s not found", subnetID)
 		zone = *subnetOut.Subnets[0].AvailabilityZone
-
-		By("creating a managed OIDC config via the platform API")
-		oidcName = clusterName + "-oidc"
-		oidcConfigs := cs.SeaplaneV1alpha1().OidcConfigs()
-		oidcCreated = true
-		managed, err := oidcConfigs.Create(ctx, &v1alpha1.OidcConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: oidcName},
-			Spec:       v1alpha1.OidcConfigSpec{Type: "managed"},
-		}, platform.CreateOptions{})
-		Expect(err).ToNot(HaveOccurred(), "OidcConfig create")
-		oidcUID = string(managed.UID)
-		issuerURL = managed.Spec.IssuerUrl
-		Expect(issuerURL).ToNot(BeEmpty(), "managed OidcConfig should return its issuer URL")
-
-		By("creating the customer AWS OIDC provider")
-		oidcProviderCreated = true
-		Expect(rosaCreateOidcProvider(rosaBin, rosaE, oidcName)).To(Succeed(), "rosa create oidc-provider")
-
-		By("creating the operator IAM roles")
-		operatorRolesCreated = true
-		Expect(rosaCreateOperatorRoles(rosaBin, rosaE, rolePrefix, oidcName)).To(Succeed(), "rosa create operator-roles")
-		roles = computeRolesRef(rolePrefix, accountID)
-		instanceProfile = computeInstanceProfile(rolePrefix)
-		GinkgoWriter.Printf("OIDC uid=%s issuer=%s  instanceProfile=%s\n", oidcUID, issuerURL, instanceProfile)
 	})
 
-	It("creates the cluster, silences it while provisioning, and reaches Ready", func() {
+	It("creates the cluster and its nodepool", func() {
+		By("creating the cluster")
 		subnetRef := subnetID
 		clusterCreated = true
 		cluster, err := cs.SeaplaneV1alpha1().Clusters().Create(ctx, &v1alpha1.Cluster{
@@ -369,6 +392,32 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		Expect(clusterNamespace).ToNot(BeEmpty())
 		GinkgoWriter.Printf("Cluster %s created (uid=%s ns=%s)\n", clusterName, clusterUID, clusterNamespace)
 
+		By("creating the nodepool so provisioning can overlap with the cluster")
+		nodepoolName = clusterName + ".np"
+		replicas := int32(2)
+		nodepools := cs.SeaplaneV1alpha1().NodePools()
+		_, err = nodepools.Create(ctx, &v1alpha1.NodePool{
+			ObjectMeta: metav1.ObjectMeta{Name: nodepoolName},
+			Spec: v1alpha1.NodePoolSpec{
+				NodePool: v1alpha1.NodePoolSpecPassthrough{
+					ClusterName: clusterName,
+					Replicas:    &replicas,
+					Platform: v1alpha1.NodePoolPlatform{
+						Type: hypershiftv1beta1.AWSPlatform,
+						AWS: &v1alpha1.AWSNodePoolPlatform{
+							InstanceType:    instanceType,
+							InstanceProfile: instanceProfile,
+							Subnet:          hypershiftv1beta1.AWSResourceReference{ID: &subnetRef},
+						},
+					},
+					Release: hypershiftv1beta1.Release{Image: version},
+				},
+			},
+		}, platform.CreateOptions{})
+		Expect(err).ToNot(HaveOccurred(), "nodepool create")
+	})
+
+	It("observes the installing silence and waits for the cluster to reach Ready", func() {
 		clusters := cs.SeaplaneV1alpha1().Clusters()
 		sawInstalling := false
 		Eventually(func(g Gomega) {
@@ -397,31 +446,8 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		GinkgoWriter.Printf("Cluster %s is Ready\n", clusterName)
 	})
 
-	It("creates a nodepool that reaches Ready in the account namespace", func() {
-		nodepoolName = clusterName + ".np"
-		replicas := int32(2)
-		subnetRef := subnetID
+	It("waits for the nodepool to reach Ready in the account namespace", func() {
 		nodepools := cs.SeaplaneV1alpha1().NodePools()
-		_, err := nodepools.Create(ctx, &v1alpha1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Name: nodepoolName},
-			Spec: v1alpha1.NodePoolSpec{
-				NodePool: v1alpha1.NodePoolSpecPassthrough{
-					ClusterName: clusterName,
-					Replicas:    &replicas,
-					Platform: v1alpha1.NodePoolPlatform{
-						Type: hypershiftv1beta1.AWSPlatform,
-						AWS: &v1alpha1.AWSNodePoolPlatform{
-							InstanceType:    instanceType,
-							InstanceProfile: instanceProfile,
-							Subnet:          hypershiftv1beta1.AWSResourceReference{ID: &subnetRef},
-						},
-					},
-					Release: hypershiftv1beta1.Release{Image: version},
-				},
-			},
-		}, platform.CreateOptions{})
-		Expect(err).ToNot(HaveOccurred(), "nodepool create")
-
 		Expect(nodepools.WaitUntil(ctx, nodepoolName,
 			func(n *v1alpha1.NodePool) bool {
 				if n == nil {
