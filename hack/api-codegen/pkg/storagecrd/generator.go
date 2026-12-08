@@ -164,6 +164,11 @@ func collectPackageErrors(roots []*loader.Package) error {
 		}
 		visited[pkg] = true
 		for _, e := range pkg.Errors {
+			// Skip packages.TypeError produced by controller-tools's partial syntax loading
+			// of transitive stdlib/upstream packages (matches controller-gen's PrintErrors filter).
+			if e.Kind == packages.TypeError {
+				continue
+			}
 			errs = append(errs, fmt.Sprintf("%s: %v", pkg.PkgPath, e))
 		}
 		for _, dep := range pkg.Imports() {
