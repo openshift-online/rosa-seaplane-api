@@ -11,7 +11,9 @@ COPY api/go.mod api/go.sum ./api/
 COPY hack/api-codegen/go.mod hack/api-codegen/go.sum ./hack/api-codegen/
 COPY featuregate/go.mod ./featuregate/
 COPY seaplane-api/go.mod seaplane-api/go.sum ./seaplane-api/
-RUN cd seaplane-api && go mod download
+RUN cd seaplane-api && go mod download && \
+    cd ../seaplane-db && go mod download && \
+    cd ../hack/api-codegen && go mod download
 
 COPY seaplane-db/ ./seaplane-db/
 COPY api/ ./api/
@@ -27,7 +29,15 @@ RUN cd seaplane-api && \
     -buildvcs=false \
     -ldflags="-w -s" \
     -o /app/rosa-seaplane-api \
-    ./cmd
+    ./cmd && \
+    cd ../seaplane-db && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -buildvcs=false \
+    -ldflags="-w -s" \
+    -o /app/storage-schema-ctl \
+    ./cmd/storage-schema-ctl && \
+    cd ../hack/api-codegen && \
+    go run ./cmd/storage-crd-gen --api-dir ../../api/v1alpha1 --output-dir /app/storage-crds
 
 FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796160797
 
@@ -49,6 +59,8 @@ LABEL name="rosa-seaplane-api" \
 WORKDIR /app
 
 COPY --from=builder /app/rosa-seaplane-api /app/rosa-seaplane-api
+COPY --from=builder /app/storage-schema-ctl /app/storage-schema-ctl
+COPY --from=builder /app/storage-crds /app/storage-crds
 
 EXPOSE 8000 8081 9090
 

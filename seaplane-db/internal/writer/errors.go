@@ -6,8 +6,9 @@ import (
 )
 
 var (
-	ErrConflict      = errors.New("conflict: object version mismatch (409)")
-	ErrAlreadyExists = errors.New("already exists: resource with this key already exists")
+	ErrConflict            = errors.New("conflict: object version mismatch (409)")
+	ErrAlreadyExists       = errors.New("already exists: resource with this key already exists")
+	ErrStaleSchemaRevision = errors.New("stale schema revision: active schema changed before commit")
 )
 
 type AmbiguousCommitError struct {

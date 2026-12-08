@@ -182,6 +182,9 @@ STORAGE_CRD_OUT_DIR ?= bin/storage-crds
 generate-storage-crds: build-api-codegen
 	./bin/storage-crd-gen --api-dir ./api/v1alpha1 --output-dir $(STORAGE_CRD_OUT_DIR)
 
+build-storage-schema-ctl:
+	cd seaplane-db && go build -o ../bin/storage-schema-ctl ./cmd/storage-schema-ctl
+
 # ── Test ─────────────────────────────────────────────────────────────────
 
 test: test-unit test-integration

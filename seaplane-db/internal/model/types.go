@@ -37,38 +37,41 @@ type Resource struct {
 }
 
 type WriteRequest struct {
-	GVK               string
-	Namespace         string
-	Name              string
-	Spec              json.RawMessage
-	Status            json.RawMessage
-	Metadata          json.RawMessage
-	DeletionTimestamp *time.Time
-	ExpectedVersion   int64      // 0 for create, >0 for update
-	ExpectedUID       *uuid.UUID // UID precondition for writes to an existing object
-	ForceWrite        bool       // skip no-op suppression; default false = suppress content-equal writes
+	GVK                    string
+	Namespace              string
+	Name                   string
+	Spec                   json.RawMessage
+	Status                 json.RawMessage
+	Metadata               json.RawMessage
+	DeletionTimestamp      *time.Time
+	ExpectedVersion        int64      // 0 for create, >0 for update
+	ExpectedUID            *uuid.UUID // UID precondition for writes to an existing object
+	ExpectedSchemaRevision *int64     // active storage schema revision checked by Go validator
+	ForceWrite             bool       // skip no-op suppression; default false = suppress content-equal writes
 }
 
 type StatusWriteRequest struct {
-	GVK             string
-	Namespace       string
-	Name            string
-	Status          json.RawMessage
-	ExpectedVersion int64
-	ExpectedUID     *uuid.UUID // UID precondition for writes to an existing object
-	ForceWrite      bool       // skip no-op suppression; default false = suppress content-equal writes
+	GVK                    string
+	Namespace              string
+	Name                   string
+	Status                 json.RawMessage
+	ExpectedVersion        int64
+	ExpectedUID            *uuid.UUID // UID precondition for writes to an existing object
+	ExpectedSchemaRevision *int64     // active storage schema revision checked by Go validator
+	ForceWrite             bool       // skip no-op suppression; default false = suppress content-equal writes
 }
 
 type ObjectWriteRequest struct {
-	GVK               string
-	Namespace         string
-	Name              string
-	Spec              json.RawMessage
-	Metadata          json.RawMessage
-	DeletionTimestamp *time.Time
-	ExpectedVersion   int64
-	ExpectedUID       *uuid.UUID // UID precondition for writes to an existing object
-	ForceWrite        bool
+	GVK                    string
+	Namespace              string
+	Name                   string
+	Spec                   json.RawMessage
+	Metadata               json.RawMessage
+	DeletionTimestamp      *time.Time
+	ExpectedVersion        int64
+	ExpectedUID            *uuid.UUID // UID precondition for writes to an existing object
+	ExpectedSchemaRevision *int64     // active storage schema revision checked by Go validator
+	ForceWrite             bool
 }
 
 type WriteResult struct {
