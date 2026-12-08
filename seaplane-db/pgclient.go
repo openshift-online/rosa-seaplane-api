@@ -236,6 +236,9 @@ func (c *pgClient) Update(ctx context.Context, obj client.Object, opts ...client
 		return apierrors.NewConflict(groupResource(gvk), name,
 			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
 	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
 
 	newSpec, err := extractSpec(obj)
 	if err != nil {
@@ -489,6 +492,9 @@ func (sw *pgStatusWriter) Update(ctx context.Context, obj client.Object, opts ..
 			if expectedUID != nil && current.UID != *expectedUID {
 				return model.WriteResult{}, apierrors.NewConflict(groupResource(gvk), name,
 					fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
+			}
+			if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+				return model.WriteResult{}, apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
 			}
 			var vErr error
 			schemaRev, vErr = sw.c.validateUpdate(ctx, conn, gvk, gvkStr, ns, name, current, current.Spec, status, current.Metadata, forceFetch)

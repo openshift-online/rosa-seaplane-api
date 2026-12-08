@@ -56,9 +56,18 @@ func Compile(ctx context.Context, gvk string, revision int64, crdJSON []byte) (*
 		return nil, fmt.Errorf("invalid CRD: %s", errs.ToAggregate().Error())
 	}
 
-	rootSchema := selectStorageSchema(internalCRD)
+	wantGroup, wantVersion, wantKind, err := splitGVKString(gvk)
+	if err != nil {
+		return nil, err
+	}
+	if internalCRD.Spec.Group != wantGroup || internalCRD.Spec.Names.Kind != wantKind {
+		return nil, fmt.Errorf("CRD identity %s/%s does not match requested GVK %s",
+			internalCRD.Spec.Group, internalCRD.Spec.Names.Kind, gvk)
+	}
+
+	rootSchema := selectVersionSchema(internalCRD, wantVersion)
 	if rootSchema == nil {
-		return nil, fmt.Errorf("CRD has no openAPIV3Schema")
+		return nil, fmt.Errorf("CRD %s has no openAPIV3Schema for version %s", gvk, wantVersion)
 	}
 
 	schemaVal, _, err := apivalidation.NewSchemaValidator(rootSchema)
@@ -180,22 +189,25 @@ func decodeExactUnstructured(raw []byte) (map[string]any, error) {
 	return u.Object, nil
 }
 
-func selectStorageSchema(crd *apiextensions.CustomResourceDefinition) *apiextensions.JSONSchemaProps {
+func splitGVKString(gvk string) (group, version, kind string, err error) {
+	parts := strings.SplitN(gvk, "/", 3)
+	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+		return "", "", "", fmt.Errorf("invalid GVK %q: expected group/version/kind", gvk)
+	}
+	return parts[0], parts[1], parts[2], nil
+}
+
+func selectVersionSchema(crd *apiextensions.CustomResourceDefinition, wantVersion string) *apiextensions.JSONSchemaProps {
 	for _, ver := range crd.Spec.Versions {
-		if !ver.Storage {
+		if ver.Name != wantVersion {
 			continue
 		}
 		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
 			return ver.Schema.OpenAPIV3Schema
 		}
-	}
-	for _, ver := range crd.Spec.Versions {
-		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
-			return ver.Schema.OpenAPIV3Schema
+		if crd.Spec.Validation != nil {
+			return crd.Spec.Validation.OpenAPIV3Schema
 		}
-	}
-	if crd.Spec.Validation != nil {
-		return crd.Spec.Validation.OpenAPIV3Schema
 	}
 	return nil
 }

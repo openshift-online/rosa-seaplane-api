@@ -2,6 +2,7 @@ package validator
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -142,7 +143,7 @@ func findOwnerRefUID(refs []metav1.OwnerReference, kind string) string {
 
 func hasMatchingOwnerRef(refs []metav1.OwnerReference, want metav1.OwnerReference) bool {
 	for _, ref := range refs {
-		if ref.UID == want.UID && ref.Kind == want.Kind && ref.APIVersion == want.APIVersion {
+		if reflect.DeepEqual(ref, want) {
 			return true
 		}
 	}

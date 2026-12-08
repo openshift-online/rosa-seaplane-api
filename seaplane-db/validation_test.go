@@ -193,8 +193,12 @@ func TestStorageValidation_EndToEnd(t *testing.T) {
 		Spec:       map[string]any{"infraID": "abc"},
 	}))
 
-	// 3. Publish r1 (size 0 or >= 8) and activate it.
+	// 3. Reject CRD/GVK mismatch before publishing, then publish and activate r1 (size 0 or >= 8).
 	conn := db.Connect(t)
+	wrongGVK := schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "Placement"}
+	_, err = seaplanedb.PublishStorageSchema(ctx, conn, wrongGVK, testNodePoolCRDJSON(t, 8))
+	require.Error(t, err, "publishing NodePool CRD under Placement GVK must fail")
+
 	r1, err := seaplanedb.PublishStorageSchema(ctx, conn, npGVK, testNodePoolCRDJSON(t, 8))
 	require.NoError(t, err)
 	require.NoError(t, seaplanedb.ActivateStorageSchema(ctx, pool, npGVK, r1, seaplanedb.ActivateStorageSchemaOptions{}))
@@ -293,10 +297,24 @@ func TestStorageValidation_EndToEnd(t *testing.T) {
 	require.NoError(t, apiClient.Get(ctx, client.ObjectKey{Namespace: "account-123", Name: "demo.workers"}, got))
 	assert.Equal(t, int64(0), got.Spec.RootVolumeSize, "size 0 must stay 0 without defaulting")
 
+	// Stale resourceVersion returns Conflict before running CEL against the newer row.
+	staleSnap := got.DeepCopyObject().(*storageTestNodePool)
+
 	// 7. Update spec: set internalPoolId once succeeds; DNS claim label stays mutable.
 	got.Spec.InternalPoolID = "pool-a"
 	got.Labels["seaplane.io/dns-claim"] = "claim-1"
 	require.NoError(t, apiClient.Update(ctx, got))
+
+	err = apiClient.Update(ctx, staleSnap)
+	require.Error(t, err)
+	assert.True(t, apierrors.IsConflict(err), "stale version must return 409 Conflict, not 422 Invalid; got: %v", err)
+
+	// Mutating ownerReference.Name while keeping UID/Kind/APIVersion is rejected.
+	badOwnerName := got.DeepCopyObject().(*storageTestNodePool)
+	badOwnerName.OwnerReferences[0].Name = "other-cluster"
+	err = apiClient.Update(ctx, badOwnerName)
+	require.Error(t, err)
+	assert.True(t, apierrors.IsInvalid(err), "changing ownerReference.Name must be rejected")
 
 	// Status update via operator preserves spec and metadata.
 	got.Status.Phase = "Ready"

@@ -204,50 +204,37 @@ func scanStoredRecords(
 	}
 	defer rows.Close()
 
-	type storedRow struct {
-		namespace  string
-		name       string
-		uid        string
-		version    int64
-		spec       json.RawMessage
-		status     json.RawMessage
-		metadata   json.RawMessage
-		deletionTS *time.Time
-		createdAt  time.Time
-	}
-
-	var stored []storedRow
+	// Stream and validate one row at a time so large tables never buffer full
+	// JSON payloads in memory while holding the activation lock.
 	for rows.Next() {
-		var r storedRow
-		if err := rows.Scan(&r.namespace, &r.name, &r.uid, &r.version, &r.spec, &r.status, &r.metadata, &r.deletionTS, &r.createdAt); err != nil {
+		var namespace, name, uid string
+		var version int64
+		var spec, status, metadata json.RawMessage
+		var deletionTS *time.Time
+		var createdAt time.Time
+		if err := rows.Scan(&namespace, &name, &uid, &version, &spec, &status, &metadata, &deletionTS, &createdAt); err != nil {
 			return fmt.Errorf("scan row for %s: %w", gvkStr, err)
 		}
-		stored = append(stored, r)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
 
-	for _, r := range stored {
-		fullJSON, err := AssembleObjectJSON(gvk, r.namespace, r.name, r.uid, r.version, r.spec, r.status, r.metadata, r.deletionTS, &r.createdAt)
+		fullJSON, err := AssembleObjectJSON(gvk, namespace, name, uid, version, spec, status, metadata, deletionTS, &createdAt)
 		if err != nil {
-			return fmt.Errorf("%w: assemble %s/%s: %v", ErrSchemaIncompatible, r.namespace, r.name, err)
+			return fmt.Errorf("%w: assemble %s/%s: %v", ErrSchemaIncompatible, namespace, name, err)
 		}
 		if err := compiled.Validate(ctx, fullJSON, fullJSON); err != nil {
-			return fmt.Errorf("%w: record %s/%s failed validation: %v", ErrSchemaIncompatible, r.namespace, r.name, err)
+			return fmt.Errorf("%w: record %s/%s failed validation: %v", ErrSchemaIncompatible, namespace, name, err)
 		}
 		for i, rt := range roundTrips {
 			candidate, err := rt(fullJSON)
 			if err != nil {
-				return fmt.Errorf("%w: writer round-trip #%d for %s/%s failed: %v", ErrSchemaIncompatible, i, r.namespace, r.name, err)
+				return fmt.Errorf("%w: writer round-trip #%d for %s/%s failed: %v", ErrSchemaIncompatible, i, namespace, name, err)
 			}
 			if err := compiled.Validate(ctx, candidate, fullJSON); err != nil {
 				return fmt.Errorf("%w: writer round-trip #%d for %s/%s invalid under revision %d: %v",
-					ErrSchemaIncompatible, i, r.namespace, r.name, compiled.Revision, err)
+					ErrSchemaIncompatible, i, namespace, name, compiled.Revision, err)
 			}
 		}
 	}
-	return nil
+	return rows.Err()
 }
 
 // AssembleObjectJSON builds the exact JSON representation of a resource from

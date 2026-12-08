@@ -1,17 +1,18 @@
 package validator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/writer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -86,8 +87,11 @@ func (g *Guard) RefreshAll(ctx context.Context) error {
 		return fmt.Errorf("acquire conn for schema refresh: %w", err)
 	}
 	defer poolConn.Release()
+	return g.refreshAllWithConn(ctx, poolConn.Conn())
+}
 
-	list, err := ListActive(ctx, poolConn.Conn())
+func (g *Guard) refreshAllWithConn(ctx context.Context, conn *pgx.Conn) error {
+	list, err := ListActive(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -160,9 +164,9 @@ func (g *Guard) watchOnce(ctx context.Context) error {
 		_, _ = conn.Exec(unlistenCtx, "UNLISTEN "+SchemaNotifyChannel)
 	}()
 
-	// Rebuild cache immediately after LISTEN so notifications missed while
-	// disconnected are never skipped.
-	if err := g.RefreshAll(ctx); err != nil {
+	// Rebuild cache immediately after LISTEN using the same connection so a
+	// pool with MaxConns=1 cannot deadlock waiting on a second connection.
+	if err := g.refreshAllWithConn(ctx, conn); err != nil {
 		return fmt.Errorf("refresh after listen: %w", err)
 	}
 
@@ -175,7 +179,7 @@ func (g *Guard) watchOnce(ctx context.Context) error {
 				return nil
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
-				if rErr := g.RefreshAll(ctx); rErr != nil {
+				if rErr := g.refreshAllWithConn(ctx, conn); rErr != nil {
 					return fmt.Errorf("periodic refresh: %w", rErr)
 				}
 				continue
@@ -184,7 +188,7 @@ func (g *Guard) watchOnce(ctx context.Context) error {
 		}
 
 		if notif != nil && notif.Payload != "" {
-			if _, err := g.reloadGVK(ctx, notif.Payload); err != nil {
+			if _, err := g.resolveValidator(ctx, conn, notif.Payload, true); err != nil {
 				g.logger.Error(err, "reload active schema after notification", "gvk", notif.Payload)
 			}
 		}
@@ -309,10 +313,6 @@ func (g *Guard) resolveValidator(ctx context.Context, conn *pgx.Conn, gvkStr str
 	return cv, nil
 }
 
-func (g *Guard) reloadGVK(ctx context.Context, gvkStr string) (*CompiledValidator, error) {
-	return g.resolveValidator(ctx, nil, gvkStr, true)
-}
-
 func (g *Guard) getOrCompile(ctx context.Context, gvkStr string, revision int64, crdJSON []byte) (*CompiledValidator, error) {
 	key := cacheKey{gvk: gvkStr, revision: revision}
 
@@ -352,7 +352,7 @@ func IsFinalizerOnlyRemoval(
 	if oldDeletionTS == nil || newDeletionTS == nil || !oldDeletionTS.Equal(*newDeletionTS) {
 		return false
 	}
-	if !writer.JSONEqual(oldSpec, newSpec) {
+	if !exactJSONEqual(oldSpec, newSpec) {
 		return false
 	}
 
@@ -396,5 +396,22 @@ func IsFinalizerOnlyRemoval(
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	return writer.JSONEqual(prevClean, curClean)
+	return exactJSONEqual(prevClean, curClean)
+}
+
+// exactJSONEqual compares two JSON documents while preserving exact numeric
+// tokens (json.Number) so large 64-bit integers beyond 2^53 are never rounded.
+func exactJSONEqual(a, b json.RawMessage) bool {
+	var va, vb any
+	decA := json.NewDecoder(bytes.NewReader(a))
+	decA.UseNumber()
+	if err := decA.Decode(&va); err != nil {
+		return false
+	}
+	decB := json.NewDecoder(bytes.NewReader(b))
+	decB.UseNumber()
+	if err := decB.Decode(&vb); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }

@@ -67,7 +67,8 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			conn := db.Connect(t)
 			ctx := context.Background()
 
-			const gvk = "seaplane.io/v1alpha1, Kind=NodePool"
+			gvk := "seaplane.io/v1alpha1/NodePool-" + tc.name
+			objName := "demo.workers." + tc.name
 			bell := &spyDoorbell{}
 			w := writer.New(conn, tc.hooks).WithDoorbell(bell)
 
@@ -76,7 +77,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			_, err := w.Write(ctx, model.WriteRequest{
 				GVK:                    gvk,
 				Namespace:              "account-1",
-				Name:                   "demo.workers",
+				Name:                   objName,
 				Spec:                   json.RawMessage(`{"replicas":2}`),
 				Status:                 json.RawMessage(`{}`),
 				Metadata:               json.RawMessage(`{}`),
@@ -91,7 +92,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			created, err := w.Write(ctx, model.WriteRequest{
 				GVK:                    gvk,
 				Namespace:              "account-1",
-				Name:                   "demo.workers",
+				Name:                   objName,
 				Spec:                   json.RawMessage(`{"replicas":2}`),
 				Status:                 json.RawMessage(`{}`),
 				Metadata:               json.RawMessage(`{}`),
@@ -109,7 +110,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			_, err = w.WriteObject(ctx, model.ObjectWriteRequest{
 				GVK:                    gvk,
 				Namespace:              "account-1",
-				Name:                   "demo.workers",
+				Name:                   objName,
 				Spec:                   json.RawMessage(`{"replicas":3}`),
 				Metadata:               json.RawMessage(`{}`),
 				ExpectedVersion:        created.ObjectVersion,
@@ -123,7 +124,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			_, err = w.WriteStatus(ctx, model.StatusWriteRequest{
 				GVK:                    gvk,
 				Namespace:              "account-1",
-				Name:                   "demo.workers",
+				Name:                   objName,
 				Status:                 json.RawMessage(`{"phase":"Ready"}`),
 				ExpectedVersion:        created.ObjectVersion,
 				ExpectedUID:            &created.UID,
@@ -138,7 +139,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			err = conn.QueryRow(ctx, `
 				SELECT object_version, spec FROM kubernetes_resources
 				WHERE gvk = $1 AND namespace = $2 AND name = $3`,
-				gvk, "account-1", "demo.workers",
+				gvk, "account-1", objName,
 			).Scan(&version, &spec)
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), version)
@@ -148,7 +149,7 @@ func TestWrite_EnforcesSchemaRevisionPrecondition(t *testing.T) {
 			updated, err := w.WriteObject(ctx, model.ObjectWriteRequest{
 				GVK:                    gvk,
 				Namespace:              "account-1",
-				Name:                   "demo.workers",
+				Name:                   objName,
 				Spec:                   json.RawMessage(`{"replicas":3}`),
 				Metadata:               json.RawMessage(`{}`),
 				ExpectedVersion:        created.ObjectVersion,
