@@ -33,18 +33,24 @@ const (
 // PlacementSpec defines the desired placement of a Cluster on a management cluster.
 // +kubebuilder:validation:XValidation:rule="self.clusterName == oldSelf.clusterName",message="spec.clusterName is immutable"
 // +kubebuilder:validation:XValidation:rule="self.hcpSlot == oldSelf.hcpSlot",message="spec.hcpSlot is immutable"
+// +seaplane:storage:schema={"required":["clusterName","managementCluster","hcpSlot"]}
+// +seaplane:storage:cel={"rule":"self.clusterName == oldSelf.clusterName","message":"spec.clusterName is immutable"}
+// +seaplane:storage:cel={"rule":"self.hcpSlot == oldSelf.hcpSlot","message":"spec.hcpSlot is immutable"}
 type PlacementSpec struct {
 	// ClusterName is the name of the Cluster CR this placement is for.
 	// +kubebuilder:validation:MinLength=1
+	// +seaplane:storage:schema={"minLength":1}
 	ClusterName string `json:"clusterName"`
 
 	// ManagementCluster is the target management cluster ID (e.g. mc01).
 	// +kubebuilder:validation:MinLength=1
+	// +seaplane:storage:schema={"minLength":1}
 	ManagementCluster string `json:"managementCluster"`
 
 	// HCPSlot is the management cluster slot (own subnets, NACL and NodePool) that runs this Cluster's control plane.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=99
+	// +seaplane:storage:schema={"minimum":1,"maximum":99}
 	HCPSlot int32 `json:"hcpSlot"`
 }
 

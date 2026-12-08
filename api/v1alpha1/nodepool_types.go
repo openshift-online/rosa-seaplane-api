@@ -57,6 +57,18 @@ const (
 // +kubebuilder:validation:XValidation:rule="!((!has(self.maxUnavailable) || string(self.maxUnavailable) == '0' || string(self.maxUnavailable) == '0%') && has(self.maxSurge) && (string(self.maxSurge) == '0' || string(self.maxSurge) == '0%'))",message="maxUnavailable and maxSurge cannot both be 0: an upgrade can neither remove an existing node nor add a new one, so it would never make progress. maxUnavailable defaults to 0 when omitted"
 // +kubebuilder:validation:XValidation:rule="!has(self.maxUnavailable) || type(self.maxUnavailable) == string || !has(self.nodePool) || !has(self.nodePool.replicas) || self.maxUnavailable <= self.nodePool.replicas",message="maxUnavailable cannot exceed spec.nodePool.replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || self.nodePool.management.upgradeType == 'Replace'",message="maxSurge is only valid when the upgrade type is Replace: InPlace upgrades never provision additional nodes"
+// +seaplane:storage:schema={"path":"nodePool.platform.aws.rootVolume.size","anyOf":[{"enum":[0]},{"minimum":8}]}
+// +seaplane:storage:schema={"path":"nodePool.release.image","maxLength":253}
+// +seaplane:storage:schema={"path":"nodePool.management.upgradeType","enum":["","Replace","InPlace"]}
+// +seaplane:storage:schema={"path":"nodePool.management.replace.strategy","enum":["","RollingUpdate","OnDelete"]}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.internalPoolId) || oldSelf.internalPoolId == '' || (has(self.internalPoolId) && self.internalPoolId == oldSelf.internalPoolId)","message":"internalPoolId is immutable once set"}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.accountId) || oldSelf.accountId == '' || (has(self.accountId) && self.accountId == oldSelf.accountId)","message":"accountId is immutable once set"}
+// +seaplane:storage:cel={"path":"nodePool.management","rule":"(!has(oldSelf.upgradeType) || oldSelf.upgradeType == '') ? (!has(self.upgradeType) || self.upgradeType == '' || self.upgradeType == 'Replace') : (has(self.upgradeType) && self.upgradeType == oldSelf.upgradeType)","message":"upgradeType cannot transition from empty to InPlace or change once set"}
+// +seaplane:storage:cel={"path":"nodePool.management.replace","rule":"!has(self.rollingUpdate) || !has(self.strategy) || self.strategy == '' || self.strategy == 'RollingUpdate'","message":"rollingUpdate requires strategy to be omitted, empty, or RollingUpdate"}
+// +seaplane:storage:cel={"path":"nodePool.management.replace.rollingUpdate","rule":"!((!has(self.maxUnavailable) || string(self.maxUnavailable) == '0' || string(self.maxUnavailable) == '0%') && has(self.maxSurge) && (string(self.maxSurge) == '0' || string(self.maxSurge) == '0%'))","message":"rollingUpdate maxUnavailable and maxSurge cannot both be 0"}
+// +seaplane:storage:cel={"rule":"!((!has(self.maxUnavailable) || string(self.maxUnavailable) == '0' || string(self.maxUnavailable) == '0%') && has(self.maxSurge) && (string(self.maxSurge) == '0' || string(self.maxSurge) == '0%'))","message":"maxUnavailable and maxSurge cannot both be 0"}
+// +seaplane:storage:cel={"rule":"!has(self.maxUnavailable) || type(self.maxUnavailable) == string || !has(self.nodePool) || !has(self.nodePool.replicas) || self.maxUnavailable <= self.nodePool.replicas","message":"maxUnavailable cannot exceed spec.nodePool.replicas"}
+// +seaplane:storage:cel={"rule":"!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || !has(self.nodePool.management.upgradeType) || self.nodePool.management.upgradeType == '' || self.nodePool.management.upgradeType == 'Replace'","message":"maxSurge is only valid when upgradeType is empty or Replace"}
 type NodePoolSpec struct {
 	// AutoRepair controls whether unhealthy nodes are automatically replaced.
 	// +seaplane:write-mode=mutable
@@ -69,6 +81,7 @@ type NodePoolSpec struct {
 	// to "required".
 	// +kubebuilder:default="required"
 	// +seaplane:write-mode=immutable
+	// +seaplane:storage:schema={"enum":["","required","optional"]}
 	// +optional
 	EC2InstanceMetadataHttpTokens EC2InstanceMetadataHttpTokens `json:"ec2InstanceMetadataHttpTokens,omitempty"`
 
@@ -76,6 +89,7 @@ type NodePoolSpec struct {
 	// +seaplane:write-mode=mutable
 	// +seaplane:resettable=true
 	// +kubebuilder:validation:MaxProperties=100
+	// +seaplane:storage:schema={"maxProperties":100}
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
 
@@ -86,6 +100,7 @@ type NodePoolSpec struct {
 	// +seaplane:write-mode=mutable
 	// +seaplane:resettable=true
 	// +kubebuilder:validation:MaxProperties=25
+	// +seaplane:storage:schema={"maxProperties":25}
 	// +optional
 	Tags map[string]string `json:"tags,omitempty"`
 
@@ -102,6 +117,7 @@ type NodePoolSpec struct {
 	// ready.
 	// +seaplane:write-mode=mutable
 	// +kubebuilder:validation:XValidation:rule="type(self) == int ? self >= 0 : self.matches('^(0|[1-9][0-9]?|100)%$')",message="maxUnavailable must be a non-negative whole number of nodes or a percentage from 0% to 100%"
+	// +seaplane:storage:cel={"rule":"type(self) == int ? self >= 0 : self.matches('^(0|[1-9][0-9]?|100)%$')","message":"maxUnavailable must be a non-negative whole number of nodes or a percentage from 0% to 100%"}
 	// +optional
 	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
 
@@ -118,6 +134,7 @@ type NodePoolSpec struct {
 	// field existed: one replacement node is built at a time.
 	// +seaplane:write-mode=mutable
 	// +kubebuilder:validation:XValidation:rule="type(self) == int ? self >= 0 : self.matches('^(0|[1-9][0-9]*)%$')",message="maxSurge must be a non-negative whole number of nodes or a percentage"
+	// +seaplane:storage:cel={"rule":"type(self) == int ? self >= 0 : self.matches('^(0|[1-9][0-9]*)%$')","message":"maxSurge must be a non-negative whole number of nodes or a percentage"}
 	// +optional
 	MaxSurge *intstr.IntOrString `json:"maxSurge,omitempty"`
 

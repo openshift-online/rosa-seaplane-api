@@ -175,6 +175,12 @@ build-api-codegen:
 	cd hack/api-codegen && go build -o ../../bin/crd-variants ./cmd/crd-variants
 	cd hack/api-codegen && go build -o ../../bin/featuregate-info ./cmd/featuregate-info
 	cd hack/api-codegen && go build -o ../../bin/verify-configuration ./cmd/verify-configuration
+	cd hack/api-codegen && go build -o ../../bin/storage-crd-gen ./cmd/storage-crd-gen
+
+STORAGE_CRD_OUT_DIR ?= bin/storage-crds
+
+generate-storage-crds: build-api-codegen
+	./bin/storage-crd-gen --api-dir ./api/v1alpha1 --output-dir $(STORAGE_CRD_OUT_DIR)
 
 # ── Test ─────────────────────────────────────────────────────────────────
 
