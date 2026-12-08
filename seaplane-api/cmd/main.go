@@ -16,6 +16,7 @@ import (
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/kubeconfig"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/server"
 )
 
@@ -111,6 +112,17 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--postgres-dsn or POSTGRES_DSN is required")
 	}
 	cfg.DB.DSN = postgresDSN
+
+	if raw := os.Getenv("KUBECONFIG_MINTERS"); raw != "" {
+		endpoints, err := kubeconfig.ParseMinters(raw)
+		if err != nil {
+			return err
+		}
+		cfg.KubeconfigIssuer, err = kubeconfig.NewSigV4Issuer(awsCfg, endpoints, nil)
+		if err != nil {
+			return err
+		}
+	}
 
 	cfg.Regional.OIDCIssuerBaseURL = oidcIssuerBaseURL
 	cfg.Regional.DefaultClusterExpiration = defaultClusterExpiration

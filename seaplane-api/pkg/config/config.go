@@ -1,6 +1,10 @@
 package config
 
-import "time"
+import (
+	"time"
+
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/kubeconfig"
+)
 
 type Config struct {
 	Server    ServerConfig
@@ -8,6 +12,8 @@ type Config struct {
 	Regional  RegionalConfig
 	Logging   LoggingConfig
 	RateLimit RateLimitConfig
+	// KubeconfigIssuer mints a temporary hosted-cluster kubeconfig. Nil disables the route.
+	KubeconfigIssuer kubeconfig.Issuer
 }
 
 type RateLimitConfig struct {

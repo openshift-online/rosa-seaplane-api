@@ -9,7 +9,7 @@ func actionResourceKind(action Action) ResourceKind {
 		return Attachment
 	case CreateAttachmentRegional, ListAttachmentsRegional, DeleteAttachmentRegional:
 		return RegionalAttachment
-	case ListClusters, DescribeCluster, CreateCluster, UpdateCluster, UpdateClusterConfig, UpdateClusterVersion, DeleteCluster:
+	case ListClusters, DescribeCluster, CreateCluster, UpdateCluster, UpdateClusterConfig, UpdateClusterVersion, DeleteCluster, GetClusterKubeconfig:
 		return Cluster
 	case ListNodePools, DescribeNodePool, CreateNodePool, UpdateNodePool, ScaleNodePool, UpdateNodePoolVersion, DeleteNodePool:
 		return NodePool

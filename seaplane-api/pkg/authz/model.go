@@ -25,6 +25,7 @@ const (
 	UpdateClusterConfig      Action = "UpdateClusterConfig"
 	UpdateClusterVersion     Action = "UpdateClusterVersion"
 	DeleteCluster            Action = "DeleteCluster"
+	GetClusterKubeconfig     Action = "GetClusterKubeconfig"
 	ListNodePools            Action = "ListNodePools"
 	DescribeNodePool         Action = "DescribeNodePool"
 	CreateNodePool           Action = "CreateNodePool"

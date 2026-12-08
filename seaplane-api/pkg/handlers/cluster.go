@@ -22,6 +22,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/kubeconfig"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
 )
@@ -42,6 +43,7 @@ type ClusterHandler struct {
 	validator                *validation.FieldValidator
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
+	kubeconfigIssuer         kubeconfig.Issuer
 }
 
 // NewClusterHandler creates a new cluster handler
@@ -57,6 +59,11 @@ func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultC
 		logger:                   logger,
 		authorizer:               authorizer,
 	}
+}
+
+// SetKubeconfigIssuer supplies the management-cluster helper that mints a one-hour kubeconfig.
+func (h *ClusterHandler) SetKubeconfigIssuer(issuer kubeconfig.Issuer) {
+	h.kubeconfigIssuer = issuer
 }
 
 // List handles GET /api/v0/clusters

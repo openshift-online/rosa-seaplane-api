@@ -46,6 +46,12 @@ var (
 	ErrClusterGetNotFound APIError
 	ErrClusterGetFailed   APIError
 
+	ErrClusterKubeconfigNotFound    APIError
+	ErrClusterKubeconfigFailed      APIError
+	ErrClusterKubeconfigNotPlaced   APIError
+	ErrClusterKubeconfigUnavailable APIError
+	ErrClusterKubeconfigMintFailed  APIError
+
 	ErrClusterUpdateInvalidBody       APIError
 	ErrClusterUpdateMissingFields     APIError
 	ErrClusterUpdateNotFound          APIError
@@ -226,6 +232,13 @@ func init() {
 	// Cluster — Get
 	ErrClusterGetNotFound = APIError{Code: "CLUSTERS-MGMT-GET-001", HTTPStatus: http.StatusNotFound, Message: "Cluster not found"}
 	ErrClusterGetFailed = APIError{Code: "CLUSTERS-MGMT-GET-002", HTTPStatus: http.StatusInternalServerError, Message: "Failed to get cluster"}
+
+	// Cluster — temporary kubeconfig. Remove with GetClusterKubeconfig.
+	ErrClusterKubeconfigNotFound = APIError{Code: "CLUSTERS-MGMT-KUBECONFIG-001", HTTPStatus: http.StatusNotFound, Message: "Cluster not found"}
+	ErrClusterKubeconfigFailed = APIError{Code: "CLUSTERS-MGMT-KUBECONFIG-002", HTTPStatus: http.StatusInternalServerError, Message: "Failed to get cluster"}
+	ErrClusterKubeconfigNotPlaced = APIError{Code: "CLUSTERS-MGMT-KUBECONFIG-003", HTTPStatus: http.StatusConflict, Message: "Cluster is not placed on a management cluster yet"}
+	ErrClusterKubeconfigUnavailable = APIError{Code: "CLUSTERS-MGMT-KUBECONFIG-004", HTTPStatus: http.StatusServiceUnavailable, Message: "Kubeconfig minting is not configured"}
+	ErrClusterKubeconfigMintFailed = APIError{Code: "CLUSTERS-MGMT-KUBECONFIG-005", HTTPStatus: http.StatusBadGateway, Message: "Failed to mint a kubeconfig"}
 
 	// Cluster — Update
 	ErrClusterUpdateInvalidBody = APIError{Code: "CLUSTERS-MGMT-UPDATE-001", HTTPStatus: http.StatusBadRequest, Message: "Invalid request body"}

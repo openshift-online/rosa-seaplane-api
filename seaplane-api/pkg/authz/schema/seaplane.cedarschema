@@ -58,6 +58,8 @@ namespace Seaplane {
     action UpdateClusterConfig in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
     action UpdateClusterVersion in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
     action DeleteCluster in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
+    // Temporary hosted-cluster kubeconfig. Not a member of ReadOnly.
+    action GetClusterKubeconfig in [AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
 
     action ListNodePools in [ReadOnly, AllActions] appliesTo { principal: [Principal, Role], resource: Collection, context: RequestContext };
     action DescribeNodePool in [ReadOnly, AllActions] appliesTo { principal: [Principal, Role], resource: NodePool, context: RequestContext };
