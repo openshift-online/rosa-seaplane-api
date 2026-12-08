@@ -98,6 +98,18 @@ const (
 	PlacementPhaseBound   PlacementPhase = "Bound"
 )
 
+// PreflightPhase summarizes a preflight run.
+// +kubebuilder:validation:Enum=Pending;Running;Succeeded;Failed;Retrying
+type PreflightPhase string
+
+const (
+	PreflightPhasePending   PreflightPhase = "Pending"
+	PreflightPhaseRunning   PreflightPhase = "Running"
+	PreflightPhaseSucceeded PreflightPhase = "Succeeded"
+	PreflightPhaseFailed    PreflightPhase = "Failed"
+	PreflightPhaseRetrying  PreflightPhase = "Retrying"
+)
+
 // ScheduleUpgradeType indicates the type of schedule for the control plane upgrade.
 // +kubebuilder:validation:Enum=Manual;Automatic
 type ScheduleUpgradeType string

@@ -8940,6 +8940,59 @@ spec:
                     - managementCluster
                     - name
                   type: object
+                preflight:
+                  description: |-
+                    Preflight summarizes the latest checks performed before the operator
+                    renders HyperShift resources.
+                  properties:
+                    checks:
+                      description: Checks contains the latest result for each configured preflight check.
+                      items:
+                        description: PreflightCheckStatus is the latest result for one preflight check.
+                        properties:
+                          lastCheckTime:
+                            description: LastCheckTime is when this check was last evaluated.
+                            format: date-time
+                            type: string
+                          message:
+                            description: Message is a sanitized human-readable explanation of the result.
+                            type: string
+                          name:
+                            description: Name identifies the preflight check.
+                            type: string
+                          reason:
+                            description: Reason is a machine-readable explanation of the result.
+                            type: string
+                          status:
+                            description: |-
+                              Status is True when the check passed, False when it failed, or Unknown
+                              when the check could not be completed.
+                            enum:
+                              - "True"
+                              - "False"
+                              - Unknown
+                            type: string
+                        required:
+                          - lastCheckTime
+                          - name
+                          - reason
+                          - status
+                        type: object
+                      type: array
+                    lastRunTime:
+                      description: LastRunTime is when the operator last completed a preflight run.
+                      format: date-time
+                      type: string
+                    phase:
+                      description: Phase summarizes the latest preflight run.
+                      enum:
+                        - Pending
+                        - Running
+                        - Succeeded
+                        - Failed
+                        - Retrying
+                      type: string
+                  type: object
                 version:
                   description: Version is the running OpenShift version.
                   type: string

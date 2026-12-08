@@ -3,6 +3,7 @@ package preflight
 import (
 	"strings"
 
+	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -21,14 +22,14 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 	return nil
 }
 
-type Phase string
+type Phase = seaplanev1alpha1.PreflightPhase
 
 const (
-	PhasePending   Phase = "Pending"
-	PhaseRunning   Phase = "Running"
-	PhaseSucceeded Phase = "Succeeded"
-	PhaseFailed    Phase = "Failed"
-	PhaseRetrying  Phase = "Retrying"
+	PhasePending   = seaplanev1alpha1.PreflightPhasePending
+	PhaseRunning   = seaplanev1alpha1.PreflightPhaseRunning
+	PhaseSucceeded = seaplanev1alpha1.PreflightPhaseSucceeded
+	PhaseFailed    = seaplanev1alpha1.PreflightPhaseFailed
+	PhaseRetrying  = seaplanev1alpha1.PreflightPhaseRetrying
 )
 
 const (
@@ -58,24 +59,16 @@ type PreflightResourceSpec struct {
 	Policy                   Policy          `json:"policy"`
 }
 
-// CheckStatus is the persisted result for one preflight validation.
-type CheckStatus struct {
-	Name          string                 `json:"name"`
-	Status        metav1.ConditionStatus `json:"status"`
-	Reason        string                 `json:"reason"`
-	Message       string                 `json:"message,omitempty"`
-	LastCheckTime metav1.Time            `json:"lastCheckTime"`
-}
+// CheckStatus aliases the shared preflight check result used by Cluster.status.
+type CheckStatus = seaplanev1alpha1.PreflightCheckStatus
 
 type PreflightResourceStatus struct {
-	Phase                            Phase         `json:"phase,omitempty"`
-	InputFingerprint                 string        `json:"inputFingerprint,omitempty"`
-	RunID                            string        `json:"runId,omitempty"`
-	Checks                           []CheckStatus `json:"checks,omitempty"`
-	LastRunTime                      *metav1.Time  `json:"lastRunTime,omitempty"`
-	ObservedGeneration               int64         `json:"observedGeneration,omitempty"`
-	ObservedTargetGeneration         int64         `json:"observedTargetGeneration,omitempty"`
-	ObservedConfigurationFingerprint string        `json:"observedConfigurationFingerprint,omitempty"`
+	seaplanev1alpha1.PreflightStatus `json:",inline"`
+	InputFingerprint                 string `json:"inputFingerprint,omitempty"`
+	RunID                            string `json:"runId,omitempty"`
+	ObservedGeneration               int64  `json:"observedGeneration,omitempty"`
+	ObservedTargetGeneration         int64  `json:"observedTargetGeneration,omitempty"`
+	ObservedConfigurationFingerprint string `json:"observedConfigurationFingerprint,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -523,15 +523,17 @@ var _ = Describe("Cluster Controller", func() {
 				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
 			}, &preflightResource)).To(Succeed())
 			preflightResource.Status = preflight.PreflightResourceStatus{
-				Phase:                            preflight.PhaseSucceeded,
+				PreflightStatus: seaplanev1alpha1.PreflightStatus{
+					Phase: preflight.PhaseSucceeded,
+					Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
+						{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue},
+						{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue},
+					}),
+				},
 				InputFingerprint:                 "current-input",
 				ObservedGeneration:               preflightResource.Generation,
 				ObservedTargetGeneration:         preflightResource.Spec.TargetGeneration,
 				ObservedConfigurationFingerprint: preflightResource.Spec.ConfigurationFingerprint,
-				Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
-					{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue},
-					{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue},
-				}),
 			}
 			Expect(k8sClient.Status().Update(ctx, &preflightResource)).To(Succeed())
 
