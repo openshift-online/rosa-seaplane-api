@@ -81,9 +81,68 @@ func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *prefl
 		},
 	}
 	testClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, resource).
-		WithStatusSubresource(&preflight.PreflightResource{}).Build()
+		WithStatusSubresource(&seaplanev1alpha1.Cluster{}, &preflight.PreflightResource{}).Build()
 	store.EXPECT().Get(gomock.Any(), preflightTestAccountID).Return(association, nil).AnyTimes()
 	return resource, runner, store, assumer, testClient
+}
+
+func TestClusterStatusProjectsCurrentPreflightResults(t *testing.T) {
+	resource, _, _, _, client := newPreflightTestObjects(t)
+	var cluster seaplanev1alpha1.Cluster
+	if err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: resource.Spec.Target.Namespace,
+		Name:      resource.Spec.Target.Name,
+	}, &cluster); err != nil {
+		t.Fatal(err)
+	}
+
+	checkedAt := metav1.NewTime(time.Date(2026, time.December, 8, 15, 23, 53, 0, time.UTC))
+	resource.Status = preflight.PreflightResourceStatus{
+		PreflightStatus: seaplanev1alpha1.PreflightStatus{
+			Phase:       preflight.PhaseFailed,
+			LastRunTime: &checkedAt,
+			Checks: []preflight.CheckStatus{
+				{
+					Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue,
+					Reason: "AssociationValid", Message: "Association is current", LastCheckTime: checkedAt,
+				},
+				{
+					Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionFalse,
+					Reason: "AssumeRoleDenied", Message: "Role assumption was denied", LastCheckTime: checkedAt,
+				},
+			},
+		},
+		InputFingerprint:                 "current-input",
+		ObservedGeneration:               resource.Generation,
+		ObservedTargetGeneration:         cluster.Generation,
+		ObservedConfigurationFingerprint: resource.Spec.ConfigurationFingerprint,
+	}
+	if err := client.Status().Update(context.Background(), resource); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &ClusterReconciler{Client: client}
+	if err := reconciler.syncPreflightStatus(context.Background(), &cluster); err != nil {
+		t.Fatalf("syncPreflightStatus(): %v", err)
+	}
+
+	var got seaplanev1alpha1.Cluster
+	if err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: cluster.Namespace, Name: cluster.Name,
+	}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Preflight == nil {
+		t.Fatal("Cluster status.preflight was not populated")
+	}
+	if got.Status.Preflight.Phase != seaplanev1alpha1.PreflightPhaseFailed ||
+		len(got.Status.Preflight.Checks) != 2 ||
+		got.Status.Preflight.Checks[1].Reason != "AssumeRoleDenied" ||
+		!got.Status.Preflight.Checks[1].LastCheckTime.Equal(&checkedAt) ||
+		got.Status.Preflight.LastRunTime == nil ||
+		!got.Status.Preflight.LastRunTime.Equal(&checkedAt) {
+		t.Fatalf("unexpected Cluster preflight status: %+v", got.Status.Preflight)
+	}
 }
 
 func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {

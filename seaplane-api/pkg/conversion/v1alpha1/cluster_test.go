@@ -79,6 +79,31 @@ func TestProjectClusterNilInput(t *testing.T) {
 	}
 }
 
+func TestProjectClusterIncludesPreflightStatus(t *testing.T) {
+	crd := &internal.Cluster{
+		Status: internal.ClusterStatus{
+			Preflight: &internal.PreflightStatus{
+				Phase: internal.PreflightPhaseFailed,
+				Checks: []internal.PreflightCheckStatus{{
+					Name: "AssumeInstallerRole", Status: "False",
+					Reason: "AssumeRoleDenied", Message: "Installer role assumption was denied",
+				}},
+			},
+		},
+	}
+
+	got := ProjectCluster(crd)
+	if got.Status.Preflight == nil {
+		t.Fatal("Cluster.status.preflight was omitted from the REST projection")
+	}
+	if got.Status.Preflight.Phase != rest.PreflightPhaseFailed ||
+		len(got.Status.Preflight.Checks) != 1 ||
+		got.Status.Preflight.Checks[0].Name != "AssumeInstallerRole" ||
+		got.Status.Preflight.Checks[0].Reason != "AssumeRoleDenied" {
+		t.Fatalf("unexpected projected preflight status: %+v", got.Status.Preflight)
+	}
+}
+
 func TestUnprojectClusterPreservesProxyConfiguration(t *testing.T) {
 	got := UnprojectCluster(&rest.ClusterSpec{
 		HostedCluster: rest.HostedClusterSpecPassthrough{

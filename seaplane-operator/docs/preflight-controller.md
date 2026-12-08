@@ -12,7 +12,8 @@ The initial preflight validates two things for a Cluster:
 The association and role-assumption results are reported independently. Both
 checks block HyperShift resource rendering in the initial policy. This
 implementation does not run network checks or write preflight conditions to
-`Cluster.status`.
+`Cluster.status.conditions`. It mirrors the current phase and check results to
+the `Cluster.status.preflight` summary block.
 
 ## Resource ownership and lifecycle
 

@@ -68,9 +68,11 @@ DynamoDB table and confirms the operator can assume the associated installer
 role through the configured jump role using the account ID as ExternalId. The
 association and role-assumption results are separate checks; both block
 HyperShift resource rendering by default. The policy is stored in the internal
-resource's spec, while check outcomes are stored in its status. Preflight does
-not change `Cluster.status`. The resource is stored in SeaplaneDB and excluded
-from customer REST routes, public OpenAPI, and generated client SDKs.
+resource's spec, while check outcomes are stored in its status. The operator
+projects the current phase, check results, and last run time to
+`Cluster.status.preflight`; the internal resource remains the source of truth
+for the provisioning gate. It is stored in SeaplaneDB and excluded from customer
+REST routes, public OpenAPI, and generated client SDKs.
 See the [Preflight Controller documentation](preflight-controller.md) for its
 status, retry, configuration, and concurrency behavior.
 

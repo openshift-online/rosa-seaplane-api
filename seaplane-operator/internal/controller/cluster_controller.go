@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -415,6 +416,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	if err := r.ensurePreflightResource(ctx, &cluster); err != nil {
 		return ctrl.Result{}, fmt.Errorf("ensure preflight resource: %w", err)
+	}
+	if err := r.syncPreflightStatus(ctx, &cluster); err != nil {
+		return ctrl.Result{}, fmt.Errorf("sync preflight status: %w", err)
 	}
 
 	baseDomain, dnsReady, dnsResult, err := r.reconcileDNSReservation(ctx, &cluster)
@@ -849,6 +853,90 @@ func (r *ClusterReconciler) blockingPreflightChecksPassed(ctx context.Context, c
 		return false, nil
 	}
 	return policy.BlockingChecksPassed(resource.Status.Checks), nil
+}
+
+// syncPreflightStatus projects the operator-owned preflight result into the
+// customer-visible Cluster status. The internal PreflightResource remains the
+// source of truth for admission; stale results are represented as Pending.
+func (r *ClusterReconciler) syncPreflightStatus(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	key := types.NamespacedName{
+		Namespace: cluster.Namespace,
+		Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+	}
+	var resource preflight.PreflightResource
+	err := r.Get(ctx, key, &resource)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	var current *preflight.PreflightResource
+	if err == nil {
+		current = &resource
+	}
+
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var latest seaplanev1alpha1.Cluster
+		if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), &latest); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if latest.UID != cluster.UID || latest.DeletionTimestamp != nil && !latest.DeletionTimestamp.IsZero() {
+			return nil
+		}
+		desired := clusterPreflightStatus(current, &latest)
+		if reflect.DeepEqual(latest.Status.Preflight, desired) {
+			return nil
+		}
+		latest.Status.Preflight = desired
+		return r.Status().Update(ctx, &latest)
+	})
+}
+
+func clusterPreflightStatus(
+	resource *preflight.PreflightResource,
+	cluster *seaplanev1alpha1.Cluster,
+) *seaplanev1alpha1.PreflightStatus {
+	pending := &seaplanev1alpha1.PreflightStatus{
+		Phase: seaplanev1alpha1.PreflightPhasePending,
+	}
+	if resource == nil {
+		return pending
+	}
+	target := preflight.TargetReference{
+		APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+		Kind:       "Cluster",
+		Namespace:  cluster.Namespace,
+		Name:       cluster.Name,
+		UID:        cluster.UID,
+	}
+	status := resource.Status
+	if resource.Spec.Target != target ||
+		resource.Spec.TargetGeneration != cluster.Generation ||
+		status.InputFingerprint == "" ||
+		status.ObservedGeneration != resource.Generation ||
+		status.ObservedTargetGeneration != cluster.Generation ||
+		status.ObservedConfigurationFingerprint != resource.Spec.ConfigurationFingerprint {
+		return pending
+	}
+
+	result := &seaplanev1alpha1.PreflightStatus{
+		Phase:       status.Phase,
+		LastRunTime: status.LastRunTime.DeepCopy(),
+	}
+	if result.Phase == "" {
+		result.Phase = seaplanev1alpha1.PreflightPhasePending
+	}
+	if status.Checks != nil {
+		result.Checks = make([]seaplanev1alpha1.PreflightCheckStatus, 0, len(status.Checks))
+		for _, check := range status.Checks {
+			result.Checks = append(result.Checks, seaplanev1alpha1.PreflightCheckStatus{
+				Name:          check.Name,
+				Status:        check.Status,
+				Reason:        check.Reason,
+				Message:       check.Message,
+				LastCheckTime: check.LastCheckTime,
+			})
+		}
+	}
+	return result
 }
 
 func (r *ClusterReconciler) deletePreflightResource(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
