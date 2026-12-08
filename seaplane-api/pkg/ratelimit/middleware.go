@@ -25,6 +25,33 @@ var requestsTotal = promauto.NewCounterVec(
 	[]string{"method", "path", "result"},
 )
 
+var middlewareEnabled = promauto.NewGauge(prometheus.GaugeOpts{
+	Name: "ratelimit_middleware_enabled",
+	Help: "Whether the API rate limiter is enabled in this process.",
+})
+
+const (
+	outcomeOK              = "ok"
+	outcomeOverLimit       = "over_limit"
+	outcomeFailureMode     = "failure_mode_allowed"
+	outcomeDisabled        = "disabled"
+	outcomeMissingIdentity = "missing_identity"
+	outcomeExempt          = "exempt"
+)
+
+var decisionsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "ratelimit_decisions_total",
+	Help: "API requests by limiter outcome, including requests that bypass rate limiting.",
+}, []string{"outcome"})
+
+func init() {
+	// Export each outcome even when this process has received no requests yet.
+	for _, outcome := range []string{outcomeOK, outcomeOverLimit, outcomeFailureMode,
+		outcomeDisabled, outcomeMissingIdentity, outcomeExempt} {
+		decisionsTotal.WithLabelValues(outcome)
+	}
+}
+
 type Limiter struct {
 	limiter RateLimiter
 	config  *Config
@@ -32,6 +59,11 @@ type Limiter struct {
 }
 
 func New(rl RateLimiter, cfg *Config, logger *slog.Logger) *Limiter {
+	enabled := 0.0
+	if cfg.Enabled {
+		enabled = 1
+	}
+	middlewareEnabled.Set(enabled)
 	return &Limiter{
 		limiter: rl,
 		config:  cfg,
@@ -42,17 +74,20 @@ func New(rl RateLimiter, cfg *Config, logger *slog.Logger) *Limiter {
 func (l *Limiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !l.config.Enabled {
+			decisionsTotal.WithLabelValues(outcomeDisabled).Inc()
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		callerID := middleware.GetAccountID(r.Context())
 		if callerID == "" {
+			decisionsTotal.WithLabelValues(outcomeMissingIdentity).Inc()
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		if l.config.isExempt(callerID) {
+			decisionsTotal.WithLabelValues(outcomeExempt).Inc()
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -69,7 +104,8 @@ func (l *Limiter) Middleware(next http.Handler) http.Handler {
 		cancel()
 
 		if err != nil {
-			requestsTotal.WithLabelValues(r.Method, limit.Path, "failure_mode_allowed").Inc()
+			requestsTotal.WithLabelValues(r.Method, limit.Path, outcomeFailureMode).Inc()
+			decisionsTotal.WithLabelValues(outcomeFailureMode).Inc()
 			l.logger.Warn("rate limit check failed, allowing request",
 				"error_type", fmt.Sprintf("%T", err),
 				"method", r.Method,
@@ -84,7 +120,8 @@ func (l *Limiter) Middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-RateLimit-Reset", strconv.Itoa(int(math.Ceil(res.ResetAfter.Seconds()))))
 
 		if res.Allowed == 0 {
-			requestsTotal.WithLabelValues(r.Method, limit.Path, "over_limit").Inc()
+			requestsTotal.WithLabelValues(r.Method, limit.Path, outcomeOverLimit).Inc()
+			decisionsTotal.WithLabelValues(outcomeOverLimit).Inc()
 			retryAfter := max(int(math.Ceil(res.RetryAfter.Seconds())), 1)
 			l.logger.Warn("rate limit exceeded",
 				"account_id", callerID,
@@ -98,7 +135,8 @@ func (l *Limiter) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		requestsTotal.WithLabelValues(r.Method, limit.Path, "ok").Inc()
+		requestsTotal.WithLabelValues(r.Method, limit.Path, outcomeOK).Inc()
+		decisionsTotal.WithLabelValues(outcomeOK).Inc()
 		next.ServeHTTP(w, r)
 	})
 }

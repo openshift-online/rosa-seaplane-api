@@ -112,7 +112,7 @@ Denied requests (429) additionally include:
 
 ## Observability
 
-### Prometheus metric
+### Prometheus metrics
 
 ```
 ratelimit_requests_total{method, path, result}
@@ -125,6 +125,17 @@ ratelimit_requests_total{method, path, result}
 | `failure_mode_allowed` | Backend error, request allowed (fail-open) |
 
 The `path` label is the matched route pattern (e.g. `/api/v0/clusters`) or `"default"` for unmatched routes.
+
+Every API pod also exports `ratelimit_middleware_enabled` (1 when enabled, 0 when disabled)
+and `ratelimit_decisions_total{outcome}`. The decision counter starts at zero for every
+outcome, so a scrape shows whether an idle pod is reporting. It includes the three outcomes
+above and three bypass reasons.
+
+| `outcome` label    | Meaning |
+| ----------------- | ------- |
+| `disabled`        | The limiter was disabled in the API configuration |
+| `missing_identity` | No caller account was available to the middleware |
+| `exempt`          | The caller account was configured as exempt |
 
 ### Denial logging
 
