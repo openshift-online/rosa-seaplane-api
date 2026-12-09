@@ -71,8 +71,9 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 
 	// Rate limiting middleware
 	var redisCloser io.Closer
+	rlCfg := &ratelimit.Config{}
+	var limiter ratelimit.RateLimiter
 	if cfg.RateLimit.Enabled {
-		var rlCfg *ratelimit.Config
 		if cfg.RateLimit.ConfigFile != "" {
 			var err error
 			rlCfg, err = ratelimit.LoadConfig(cfg.RateLimit.ConfigFile)
@@ -87,7 +88,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			)
 		}
 
-		var limiter ratelimit.RateLimiter
 		if cfg.RateLimit.InMemory {
 			limiter = ratelimit.NewLocalRateLimiter()
 			logger.Info("rate limiting enabled", "backend", "in-memory")
@@ -105,10 +105,9 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			redisCloser = rdb
 			logger.Info("rate limiting enabled", "backend", "redis")
 		}
-
-		rl := ratelimit.New(limiter, rlCfg, logger)
-		apiRouter.Use(rl.Middleware)
 	}
+	rl := ratelimit.New(limiter, rlCfg, logger)
+	apiRouter.Use(rl.Middleware)
 
 	// Management and resource routes both require database enrollment; lookup errors deny.
 	isEnrolled := func(ctx context.Context, accountID string) bool {

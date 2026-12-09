@@ -55,6 +55,51 @@ var okHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 })
 
+func TestMiddleware_CoverageMetricsAndBypasses(t *testing.T) {
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, family := range families {
+		if family.GetName() == "ratelimit_decisions_total" {
+			found = true
+			if len(family.Metric) != 6 {
+				t.Fatalf("expected all six outcome series before handling a request, got %d", len(family.Metric))
+			}
+		}
+	}
+	if !found {
+		t.Fatal("outcome series unavailable before handling a request")
+	}
+	for _, tc := range []struct {
+		outcome string
+		account string
+		enabled bool
+	}{
+		{outcomeDisabled, "acct-exempt", false},
+		{outcomeMissingIdentity, "", true},
+		{outcomeExempt, "acct-exempt", true},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			cfg := defaultTestConfig()
+			cfg.Enabled = tc.enabled
+			cfg.exemptSet["acct-exempt"] = struct{}{}
+			handler := New(nil, cfg, slog.Default()).Middleware(okHandler)
+			if got := testutil.ToFloat64(middlewareEnabled); (got == 1) != tc.enabled {
+				t.Errorf("limiter enabled gauge = %v, want enabled = %v", got, tc.enabled)
+			}
+			counter := decisionsTotal.WithLabelValues(tc.outcome)
+			before := testutil.ToFloat64(counter)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, reqWithAccount("GET", "/api/v0/clusters", tc.account))
+			if got := testutil.ToFloat64(counter) - before; got != 1 || response.Code != http.StatusOK {
+				t.Errorf("bypass counter increased by %v, response = %d", got, response.Code)
+			}
+		})
+	}
+}
+
 func TestMiddleware_SetsRateLimitHeadersOnAllowedRequests(t *testing.T) {
 	lim, _ := setupTest(t, defaultTestConfig())
 	handler := lim.Middleware(okHandler)
