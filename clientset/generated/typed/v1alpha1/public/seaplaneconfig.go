@@ -24,8 +24,6 @@ import (
 	v1alpha1public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	scheme "github.com/openshift-online/rosa-seaplane-api/clientset/generated/scheme"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	types "k8s.io/apimachinery/pkg/types"
-	watch "k8s.io/apimachinery/pkg/watch"
 	gentype "k8s.io/client-go/gentype"
 )
 
@@ -37,34 +35,24 @@ type SeaplaneConfigsGetter interface {
 
 // SeaplaneConfigInterface has methods to work with SeaplaneConfig resources.
 type SeaplaneConfigInterface interface {
-	Create(ctx context.Context, seaplaneConfig *v1alpha1public.SeaplaneConfig, opts v1.CreateOptions) (*v1alpha1public.SeaplaneConfig, error)
-	Update(ctx context.Context, seaplaneConfig *v1alpha1public.SeaplaneConfig, opts v1.UpdateOptions) (*v1alpha1public.SeaplaneConfig, error)
-	// Add a +genclient:noStatus comment above the type to avoid generating UpdateStatus().
-	UpdateStatus(ctx context.Context, seaplaneConfig *v1alpha1public.SeaplaneConfig, opts v1.UpdateOptions) (*v1alpha1public.SeaplaneConfig, error)
-	Delete(ctx context.Context, name string, opts v1.DeleteOptions) error
-	DeleteCollection(ctx context.Context, opts v1.DeleteOptions, listOpts v1.ListOptions) error
 	Get(ctx context.Context, name string, opts v1.GetOptions) (*v1alpha1public.SeaplaneConfig, error)
-	List(ctx context.Context, opts v1.ListOptions) (*v1alpha1public.SeaplaneConfigList, error)
-	Watch(ctx context.Context, opts v1.ListOptions) (watch.Interface, error)
-	Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts v1.PatchOptions, subresources ...string) (result *v1alpha1public.SeaplaneConfig, err error)
 	SeaplaneConfigExpansion
 }
 
 // seaplaneConfigs implements SeaplaneConfigInterface
 type seaplaneConfigs struct {
-	*gentype.ClientWithList[*v1alpha1public.SeaplaneConfig, *v1alpha1public.SeaplaneConfigList]
+	*gentype.Client[*v1alpha1public.SeaplaneConfig]
 }
 
 // newSeaplaneConfigs returns a SeaplaneConfigs
 func newSeaplaneConfigs(c *V1alpha1PublicClient) *seaplaneConfigs {
 	return &seaplaneConfigs{
-		gentype.NewClientWithList[*v1alpha1public.SeaplaneConfig, *v1alpha1public.SeaplaneConfigList](
+		gentype.NewClient[*v1alpha1public.SeaplaneConfig](
 			"seaplane_config",
 			c.RESTClient(),
 			scheme.ParameterCodec,
 			"",
 			func() *v1alpha1public.SeaplaneConfig { return &v1alpha1public.SeaplaneConfig{} },
-			func() *v1alpha1public.SeaplaneConfigList { return &v1alpha1public.SeaplaneConfigList{} },
 		),
 	}
 }

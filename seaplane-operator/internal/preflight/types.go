@@ -3,6 +3,7 @@ package preflight
 import (
 	"strings"
 
+	"github.com/google/uuid"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,6 +16,11 @@ var (
 	SchemeBuilder      = runtime.NewSchemeBuilder(addKnownTypes)
 	AddToScheme        = SchemeBuilder.AddToScheme
 )
+
+var currentRunID = uuid.NewString()
+
+// CurrentRunID identifies this operator process for both preflight and admission.
+func CurrentRunID() string { return currentRunID }
 
 func addKnownTypes(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion, &PreflightResource{}, &PreflightResourceList{})
@@ -66,6 +72,7 @@ type PreflightResourceStatus struct {
 	seaplanev1alpha1.PreflightStatus `json:",inline"`
 	InputFingerprint                 string `json:"inputFingerprint,omitempty"`
 	RunID                            string `json:"runId,omitempty"`
+	AttemptID                        string `json:"attemptId,omitempty"`
 	ObservedGeneration               int64  `json:"observedGeneration,omitempty"`
 	ObservedTargetGeneration         int64  `json:"observedTargetGeneration,omitempty"`
 	ObservedConfigurationFingerprint string `json:"observedConfigurationFingerprint,omitempty"`

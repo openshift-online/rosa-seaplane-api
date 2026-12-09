@@ -33,6 +33,12 @@ type activePreflightRun struct {
 	cancel      context.CancelFunc
 }
 
+type preflightAttempt struct {
+	fingerprint string
+	runID       string
+	id          string
+}
+
 // PreflightResourceReconciler starts asynchronous preflight runs and persists
 // each validation result on the internal PreflightResource.
 type PreflightResourceReconciler struct {
@@ -42,7 +48,6 @@ type PreflightResourceReconciler struct {
 	Config                  preflight.Config
 	Runner                  PreflightRunner
 	WorkerContext           context.Context
-	RunID                   string
 	MaxConcurrentReconciles int
 
 	mu       sync.Mutex
@@ -77,9 +82,10 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	runID := preflight.CurrentRunID()
 	if resource.Status.Phase == preflight.PhaseSucceeded &&
 		resource.Status.InputFingerprint == fingerprint &&
-		resource.Status.RunID == r.runID() &&
+		resource.Status.RunID == runID &&
 		resource.Status.ObservedGeneration == resource.Generation &&
 		resource.Status.ObservedTargetGeneration == resource.Spec.TargetGeneration {
 		return ctrl.Result{}, nil
@@ -112,9 +118,9 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	r.inFlight[key] = activePreflightRun{fingerprint: fingerprint, cancel: cancel}
 	r.mu.Unlock()
 
-	runID := r.runID()
+	attempt := preflightAttempt{fingerprint: fingerprint, runID: runID, id: uuid.NewString()}
 	pending := resource.Spec.Policy.PendingChecks()
-	updated, err := r.writeStatus(ctx, req.NamespacedName, resource.UID, fingerprint, runID, preflight.PhaseRunning, pending)
+	updated, err := r.writeStatus(ctx, key, resource.UID, attempt, preflight.PhaseRunning, pending)
 	if err != nil {
 		r.finishRun(key, fingerprint)
 		return ctrl.Result{}, err
@@ -125,29 +131,29 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	spec := resource.Spec
-	go r.run(workerCtx, key, resource.UID, spec, fingerprint, runID)
+	go r.run(workerCtx, key, resource.UID, spec, attempt)
 	log.Info("started preflight", "resource", req.NamespacedName, "target", spec.Target.Name, "targetUID", spec.Target.UID)
 	return ctrl.Result{RequeueAfter: r.Config.RetryInterval}, nil
 }
 
-func (r *PreflightResourceReconciler) run(ctx context.Context, key types.NamespacedName, uid types.UID, spec preflight.PreflightResourceSpec, fingerprint, runID string) {
-	defer r.finishRun(key, fingerprint)
+func (r *PreflightResourceReconciler) run(ctx context.Context, key types.NamespacedName, uid types.UID, spec preflight.PreflightResourceSpec, attempt preflightAttempt) {
+	defer r.finishRun(key, attempt.fingerprint)
 	checks := spec.Policy.Apply(r.Runner.Run(ctx, spec.AccountID))
 	phase := phaseFor(checks)
 	if err := r.workerContext().Err(); err != nil {
 		return
 	}
-	updated, err := r.writeStatus(r.workerContext(), key, uid, fingerprint, runID, phase, checks)
+	updated, err := r.writeStatus(r.workerContext(), key, uid, attempt, phase, checks)
 	if err != nil {
 		logf.Log.Error(err, "failed to persist preflight status", "resource", key)
 		return
 	}
 	if !updated {
-		logf.Log.Info("discarded stale preflight result", "resource", key, "fingerprint", fingerprint)
+		logf.Log.Info("discarded stale preflight result", "resource", key, "attemptID", attempt.id)
 	}
 }
 
-func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types.NamespacedName, uid types.UID, fingerprint, runID string, phase preflight.Phase, checks []preflight.CheckStatus) (bool, error) {
+func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types.NamespacedName, uid types.UID, attempt preflightAttempt, phase preflight.Phase, checks []preflight.CheckStatus) (bool, error) {
 	updated := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		reader := r.APIReader
@@ -161,11 +167,19 @@ func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types
 		if latest.UID != uid || latest.DeletionTimestamp != nil && !latest.DeletionTimestamp.IsZero() {
 			return nil
 		}
+		// On every retry, check that a completion still owns the Running status.
+		if phase != preflight.PhaseRunning &&
+			(latest.Status.Phase != preflight.PhaseRunning ||
+				latest.Status.RunID != attempt.runID ||
+				latest.Status.AttemptID != attempt.id ||
+				latest.Status.ObservedGeneration != latest.Generation) {
+			return nil
+		}
 		liveFingerprint, err := inputFingerprint(latest.Spec, r.Config.Fingerprint())
 		if err != nil {
 			return err
 		}
-		if liveFingerprint != fingerprint ||
+		if liveFingerprint != attempt.fingerprint ||
 			latest.Spec.ConfigurationFingerprint != "" &&
 				latest.Spec.ConfigurationFingerprint != r.Config.Fingerprint() {
 			return nil
@@ -179,8 +193,9 @@ func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types
 		}
 		now := metav1.NewTime(time.Now().UTC())
 		latest.Status.Phase = phase
-		latest.Status.InputFingerprint = fingerprint
-		latest.Status.RunID = runID
+		latest.Status.InputFingerprint = attempt.fingerprint
+		latest.Status.RunID = attempt.runID
+		latest.Status.AttemptID = attempt.id
 		latest.Status.Checks = append([]preflight.CheckStatus(nil), checks...)
 		latest.Status.LastRunTime = &now
 		latest.Status.ObservedGeneration = latest.Generation
@@ -230,18 +245,6 @@ func (r *PreflightResourceReconciler) workerContext() context.Context {
 		return r.WorkerContext
 	}
 	return context.Background()
-}
-
-func (r *PreflightResourceReconciler) runID() string {
-	if r.RunID != "" {
-		return r.RunID
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.RunID == "" {
-		r.RunID = uuid.NewString()
-	}
-	return r.RunID
 }
 
 func (r *PreflightResourceReconciler) finishRun(key types.NamespacedName, fingerprint string) {

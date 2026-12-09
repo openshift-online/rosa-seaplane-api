@@ -24,8 +24,6 @@ import (
 	v1alpha1public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	scheme "github.com/openshift-online/rosa-seaplane-api/clientset/generated/scheme"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	types "k8s.io/apimachinery/pkg/types"
-	watch "k8s.io/apimachinery/pkg/watch"
 	gentype "k8s.io/client-go/gentype"
 )
 
@@ -38,33 +36,23 @@ type AWSAccountAssociationsGetter interface {
 // AWSAccountAssociationInterface has methods to work with AWSAccountAssociation resources.
 type AWSAccountAssociationInterface interface {
 	Create(ctx context.Context, aWSAccountAssociation *v1alpha1public.AWSAccountAssociation, opts v1.CreateOptions) (*v1alpha1public.AWSAccountAssociation, error)
-	Update(ctx context.Context, aWSAccountAssociation *v1alpha1public.AWSAccountAssociation, opts v1.UpdateOptions) (*v1alpha1public.AWSAccountAssociation, error)
-	// Add a +genclient:noStatus comment above the type to avoid generating UpdateStatus().
-	UpdateStatus(ctx context.Context, aWSAccountAssociation *v1alpha1public.AWSAccountAssociation, opts v1.UpdateOptions) (*v1alpha1public.AWSAccountAssociation, error)
-	Delete(ctx context.Context, name string, opts v1.DeleteOptions) error
-	DeleteCollection(ctx context.Context, opts v1.DeleteOptions, listOpts v1.ListOptions) error
-	Get(ctx context.Context, name string, opts v1.GetOptions) (*v1alpha1public.AWSAccountAssociation, error)
-	List(ctx context.Context, opts v1.ListOptions) (*v1alpha1public.AWSAccountAssociationList, error)
-	Watch(ctx context.Context, opts v1.ListOptions) (watch.Interface, error)
-	Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts v1.PatchOptions, subresources ...string) (result *v1alpha1public.AWSAccountAssociation, err error)
 	AWSAccountAssociationExpansion
 }
 
 // aWSAccountAssociations implements AWSAccountAssociationInterface
 type aWSAccountAssociations struct {
-	*gentype.ClientWithList[*v1alpha1public.AWSAccountAssociation, *v1alpha1public.AWSAccountAssociationList]
+	*gentype.Client[*v1alpha1public.AWSAccountAssociation]
 }
 
 // newAWSAccountAssociations returns a AWSAccountAssociations
 func newAWSAccountAssociations(c *V1alpha1PublicClient) *aWSAccountAssociations {
 	return &aWSAccountAssociations{
-		gentype.NewClientWithList[*v1alpha1public.AWSAccountAssociation, *v1alpha1public.AWSAccountAssociationList](
+		gentype.NewClient[*v1alpha1public.AWSAccountAssociation](
 			"aws-account-access",
 			c.RESTClient(),
 			scheme.ParameterCodec,
 			"",
 			func() *v1alpha1public.AWSAccountAssociation { return &v1alpha1public.AWSAccountAssociation{} },
-			func() *v1alpha1public.AWSAccountAssociationList { return &v1alpha1public.AWSAccountAssociationList{} },
 		),
 	}
 }
