@@ -24,10 +24,14 @@ var SeaplaneFeatureGates = map[string]FeatureGateInfo{
 		Stage:       TechPreview,
 		Description: "Enables advanced kubelet configuration (serializeImagePulls, registryPullQPS, etc.)",
 	},
-	"SeaplaneMachineConfig": {
-		Stage:       TechPreview,
-		Description: "Allows customers to request approved kernel parameters via allowlist",
-	},
+	// SeaplaneMachineConfig remains documented by the field marker, but is not
+	// active until HyperShift exposes a supported machine-config representation.
+	// Enabling it would accept a field that is dropped when rendering the
+	// HyperShift HostedCluster object.
+	// "SeaplaneMachineConfig": {
+	// 	Stage:       TechPreview,
+	// 	Description: "Allows customers to request approved kernel parameters via allowlist",
+	// },
 }
 
 func IsGateEnabled(gate string, featureSet FeatureSet) bool {

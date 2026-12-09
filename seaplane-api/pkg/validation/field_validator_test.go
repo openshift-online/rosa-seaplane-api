@@ -32,7 +32,7 @@ func TestValidateCreate_RejectsServiceSetFields(t *testing.T) {
 		"name":      "my-cluster",
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation errors, got nil")
 	}
@@ -68,7 +68,7 @@ func TestValidateCreate_SkipsServiceSetFieldsAtZeroValue(t *testing.T) {
 		"pullSecret": map[string]any{"name": ""},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors for zero-value service-set fields, got %v", errs)
 	}
@@ -85,7 +85,7 @@ func TestValidateCreate_RejectsNonZeroServiceSetFields(t *testing.T) {
 		"fips":       true,
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation errors for non-zero service-set fields, got nil")
 	}
@@ -103,7 +103,7 @@ func TestValidateCreate_AllowsMutableFields(t *testing.T) {
 		"displayName": "test",
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors, got %v", errs)
 	}
@@ -129,7 +129,7 @@ func TestValidateCreate_AllowsMutableFieldsInsideServiceSetContainer(t *testing.
 		"proxy": map[string]any{
 			"httpProxy": "http://proxy.example.com:8080",
 		},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected mutable child field to be accepted, got %v", errs)
 	}
@@ -171,7 +171,7 @@ func TestValidateResourceTagsPassthroughIsServiceSet(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			validator := NewFieldValidator(test.resourceType)
-			createErrs := validator.ValidateCreate(passthroughSpec(test.parentField, "value"), featuregate.Default)
+			createErrs := validator.ValidateCreate(passthroughSpec(test.parentField, "value"), DefaultFeatureGateContext())
 			if !hasFieldError(createErrs, test.fieldPath) {
 				t.Fatalf("expected create error for %s, got %v", test.fieldPath, createErrs)
 			}
@@ -180,10 +180,10 @@ func TestValidateResourceTagsPassthroughIsServiceSet(t *testing.T) {
 			}
 
 			oldSpec := passthroughSpec(test.parentField, "old-value")
-			if errs := validator.ValidateUpdate(oldSpec, oldSpec, featuregate.Default); len(errs) != 0 {
+			if errs := validator.ValidateUpdate(oldSpec, oldSpec, DefaultFeatureGateContext()); len(errs) != 0 {
 				t.Fatalf("unchanged service-set field should be allowed during update, got %v", errs)
 			}
-			updateErrs := validator.ValidateUpdate(passthroughSpec(test.parentField, "new-value"), oldSpec, featuregate.Default)
+			updateErrs := validator.ValidateUpdate(passthroughSpec(test.parentField, "new-value"), oldSpec, DefaultFeatureGateContext())
 			if !hasFieldError(updateErrs, test.fieldPath) {
 				t.Fatalf("expected update error for %s, got %v", test.fieldPath, updateErrs)
 			}
@@ -228,7 +228,7 @@ func TestValidateCreate_AllowsEtcdBackupKMSKey(t *testing.T) {
 	v := NewFieldValidator("Cluster")
 
 	errs := v.ValidateCreate(etcdBackupSpec(
-		"arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"), featuregate.Default)
+		"arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"), DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected etcd backup KMS key to be accepted at create, got %v", errs)
 	}
@@ -297,7 +297,7 @@ func TestValidateUpdate_RejectsEtcdPlatformOwnedFields(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.field, func(t *testing.T) {
 			v := NewFieldValidator("Cluster")
-			errs := v.ValidateUpdate(etcdPlatformFieldSpec(tc.field, tc.value), map[string]any{}, featuregate.Default)
+			errs := v.ValidateUpdate(etcdPlatformFieldSpec(tc.field, tc.value), map[string]any{}, DefaultFeatureGateContext())
 			want := "spec.hostedCluster.etcd." + tc.field
 			if !hasFieldError(errs, want) {
 				t.Errorf("expected update error for %s, got %v", want, errs)
@@ -312,7 +312,7 @@ func TestValidateCreate_RejectsEtcdPlatformOwnedFields(t *testing.T) {
 	for _, field := range []string{"managementType", "unmanaged", "managed.storage", "managed.scheduling", "managed.shards", "managed.backup.azure"} {
 		t.Run(field, func(t *testing.T) {
 			v := NewFieldValidator("Cluster")
-			errs := v.ValidateCreate(etcdPlatformFieldSpec(field, "value"), featuregate.Default)
+		errs := v.ValidateCreate(etcdPlatformFieldSpec(field, "value"), DefaultFeatureGateContext())
 			want := "spec.hostedCluster.etcd." + field
 			if !hasFieldError(errs, want) {
 				t.Errorf("expected create error for %s, got %v", want, errs)
@@ -327,11 +327,11 @@ func TestValidateUpdate_RejectsEtcdBackupKMSKeyChange(t *testing.T) {
 
 	v := NewFieldValidator("Cluster")
 
-	if errs := v.ValidateUpdate(etcdBackupSpec(oldKey), etcdBackupSpec(oldKey), featuregate.Default); errs != nil {
+	if errs := v.ValidateUpdate(etcdBackupSpec(oldKey), etcdBackupSpec(oldKey), DefaultFeatureGateContext()); errs != nil {
 		t.Errorf("expected unchanged etcd backup KMS key to be allowed, got %v", errs)
 	}
 
-	errs := v.ValidateUpdate(etcdBackupSpec(newKey), etcdBackupSpec(oldKey), featuregate.Default)
+	errs := v.ValidateUpdate(etcdBackupSpec(newKey), etcdBackupSpec(oldKey), DefaultFeatureGateContext())
 	if !hasFieldError(errs, "spec.hostedCluster.etcd.managed.backup.aws.kmsKeyARN") {
 		t.Errorf("expected update error for changed kmsKeyARN, got %v", errs)
 	}
@@ -349,7 +349,7 @@ func TestValidateCreate_AllowsProxyConfiguration(t *testing.T) {
 				},
 			},
 		},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected proxy configuration to be accepted, got %v", errs)
 	}
@@ -362,14 +362,14 @@ func TestValidateCreate_FIPSZeroValueStillAllowed(t *testing.T) {
 
 	errs := v.ValidateCreate(rest.ClusterSpec{
 		HostedCluster: rest.HostedClusterSpecPassthrough{FIPS: false},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected FIPS zero value to be allowed, got %v", errs)
 	}
 
 	errs = v.ValidateCreate(rest.ClusterSpec{
 		HostedCluster: rest.HostedClusterSpecPassthrough{FIPS: true},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	found := false
 	for _, e := range errs {
 		if e.Field == "spec.hostedCluster.fips" {
@@ -385,7 +385,7 @@ func TestValidateCreate_ValidatesAdditionalTrustBundle(t *testing.T) {
 	v := NewFieldValidator("Cluster")
 	errs := v.ValidateCreate(map[string]any{
 		"additionalTrustBundle": "not a certificate",
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if len(errs) != 1 || errs[0].Field != "spec.additionalTrustBundle" {
 		t.Fatalf("expected additionalTrustBundle validation error, got %v", errs)
 	}
@@ -394,10 +394,10 @@ func TestValidateCreate_ValidatesAdditionalTrustBundle(t *testing.T) {
 func TestValidateUpdate_ValidatesAdditionalTrustBundleAndAllowsClear(t *testing.T) {
 	v := NewFieldValidator("Cluster")
 	existing := map[string]any{"additionalTrustBundle": "previous bundle"}
-	if errs := v.ValidateUpdate(map[string]any{"additionalTrustBundle": "not a certificate"}, existing, featuregate.Default); len(errs) != 1 || errs[0].Field != "spec.additionalTrustBundle" {
+	if errs := v.ValidateUpdate(map[string]any{"additionalTrustBundle": "not a certificate"}, existing, DefaultFeatureGateContext()); len(errs) != 1 || errs[0].Field != "spec.additionalTrustBundle" {
 		t.Fatalf("expected additionalTrustBundle validation error, got %v", errs)
 	}
-	if errs := v.ValidateUpdate(map[string]any{"additionalTrustBundle": ""}, existing, featuregate.Default); errs != nil {
+	if errs := v.ValidateUpdate(map[string]any{"additionalTrustBundle": ""}, existing, DefaultFeatureGateContext()); errs != nil {
 		t.Fatalf("expected empty string to clear the bundle, got %v", errs)
 	}
 }
@@ -413,7 +413,7 @@ func TestValidateCreate_FeatureGateIgnoresEmptyValue(t *testing.T) {
 
 	err := v.ValidateCreate(map[string]any{
 		"autoscaling": map[string]any{},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if err != nil {
 		t.Fatalf("expected empty feature-gated field to be treated as unset, got %v", err)
 	}
@@ -430,7 +430,7 @@ func TestValidateCreate_FeatureGateRejectsConfiguredValue(t *testing.T) {
 
 	err := v.ValidateCreate(map[string]any{
 		"autoscaling": map[string]any{"maxNodesTotal": 10},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if err == nil {
 		t.Fatal("expected configured feature-gated field to be rejected")
 	}
@@ -451,7 +451,7 @@ func TestValidateCreate_FeatureGateRejectsScalarZeroValues(t *testing.T) {
 				},
 			})
 
-			errs := v.ValidateCreate(map[string]any{"setting": value}, featuregate.Default)
+			errs := v.ValidateCreate(map[string]any{"setting": value}, DefaultFeatureGateContext())
 			if errs == nil {
 				t.Fatalf("expected feature-gated scalar zero value %#v to be rejected", value)
 			}
@@ -470,7 +470,7 @@ func TestValidateCreate_FeatureGateRejectsObjectContainingZeroValue(t *testing.T
 
 	errs := v.ValidateCreate(map[string]any{
 		"kubelet": map[string]any{"serializeImagePulls": false},
-	}, featuregate.Default)
+	}, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected feature-gated object containing an explicit zero value to be rejected")
 	}
@@ -485,7 +485,7 @@ func TestValidateCreate_AllowsImmutableFields(t *testing.T) {
 		"fips": true,
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors on create for immutable field, got %v", errs)
 	}
@@ -499,7 +499,7 @@ func TestValidateUpdate_RejectsImmutableFieldChange(t *testing.T) {
 	existing := map[string]any{"fips": true}
 	updated := map[string]any{"fips": false}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation error for immutable field change")
 	}
@@ -517,7 +517,7 @@ func TestClusterCapabilities_AreCreateOnly(t *testing.T) {
 			"capabilities": map[string]any{"enabled": []string{"Console"}},
 		},
 	}
-	if errs := v.ValidateCreate(initial, featuregate.Default); errs != nil {
+	if errs := v.ValidateCreate(initial, DefaultFeatureGateContext()); errs != nil {
 		t.Fatalf("expected capabilities to be allowed on create, got %v", errs)
 	}
 
@@ -526,7 +526,7 @@ func TestClusterCapabilities_AreCreateOnly(t *testing.T) {
 			"capabilities": map[string]any{"enabled": []string{"Console", "Ingress"}},
 		},
 	}
-	errs := v.ValidateUpdate(updated, initial, featuregate.Default)
+	errs := v.ValidateUpdate(updated, initial, DefaultFeatureGateContext())
 	if len(errs) != 1 || errs[0].Field != "spec.hostedCluster.capabilities.enabled" {
 		t.Fatalf("expected capability change to be rejected, got %v", errs)
 	}
@@ -539,7 +539,7 @@ func TestClusterCapabilities_AreCreateOnly(t *testing.T) {
 			},
 		},
 	}
-	errs = v.ValidateUpdate(updatedDisabled, initial, featuregate.Default)
+	errs = v.ValidateUpdate(updatedDisabled, initial, DefaultFeatureGateContext())
 	if len(errs) != 1 || errs[0].Field != "spec.hostedCluster.capabilities.disabled" {
 		t.Fatalf("expected newly-set disabled capability to be rejected, got %v", errs)
 	}
@@ -551,7 +551,7 @@ func TestClusterCapabilities_AreCreateOnly(t *testing.T) {
 			"capabilities": map[string]any{"enabled": []string{"Console"}},
 		},
 	}
-	if errs := v.ValidateUpdate(same, initial, featuregate.Default); len(errs) != 0 {
+	if errs := v.ValidateUpdate(same, initial, DefaultFeatureGateContext()); len(errs) != 0 {
 		t.Fatalf("expected identical capabilities to be accepted on update, got %v", errs)
 	}
 }
@@ -564,9 +564,30 @@ func TestValidateUpdate_AllowsImmutableFieldSameValue(t *testing.T) {
 	existing := map[string]any{"fips": true}
 	updated := map[string]any{"fips": true}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors when immutable field unchanged, got %v", errs)
+	}
+}
+
+func TestValidateUpdate_AllowsUnchangedDisabledFeatureGatedField(t *testing.T) {
+	v := newTestValidator(map[string]registry.FieldMeta{
+		"spec.setting": {
+			FieldPath:   "spec.setting",
+			WriteMode:   registry.Mutable,
+			FeatureGate: "DisabledGate",
+		},
+	})
+
+	existing := map[string]any{"setting": "configured"}
+	unchanged := map[string]any{"setting": "configured"}
+	if errs := v.ValidateUpdate(unchanged, existing, DefaultFeatureGateContext()); errs != nil {
+		t.Fatalf("unchanged gated value should be allowed during update, got %v", errs)
+	}
+
+	changed := map[string]any{"setting": "new-value"}
+	if errs := v.ValidateUpdate(changed, existing, DefaultFeatureGateContext()); len(errs) != 1 || errs[0].Field != "spec.setting" {
+		t.Fatalf("changed gated value should be rejected, got %v", errs)
 	}
 }
 
@@ -599,7 +620,7 @@ func TestValidateUpdateWithRawSpec_UsesExplicitImmutableFieldValues(t *testing.T
 				rawSpec["value"] = tt.rawValue
 			}
 
-			errs := v.ValidateUpdateWithRawSpec(testSpec{Value: tt.newValue}, rawSpec, testSpec{Value: "configured"}, featuregate.Default)
+			errs := v.ValidateUpdateWithRawSpec(testSpec{Value: tt.newValue}, rawSpec, testSpec{Value: "configured"}, DefaultFeatureGateContext())
 			if len(errs) != tt.wantErrors {
 				t.Fatalf("ValidateUpdateWithRawSpec() returned %v, want %d error(s)", errs, tt.wantErrors)
 			}
@@ -625,7 +646,7 @@ func TestValidateUpdateWithRawSpec_RequiresRawSpec(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errs := v.ValidateUpdateWithRawSpec(testSpec{}, tt.rawSpec, testSpec{}, featuregate.Default)
+			errs := v.ValidateUpdateWithRawSpec(testSpec{}, tt.rawSpec, testSpec{}, DefaultFeatureGateContext())
 			if len(errs) != 1 || errs[0].Field != "spec" {
 				t.Fatalf("ValidateUpdateWithRawSpec() returned %v, want one raw-spec error", errs)
 			}
@@ -656,7 +677,7 @@ func TestValidateUpdateWithRawSpec_RejectsNullParentOfImmutableField(t *testing.
 			existing := map[string]any{
 				"parent": map[string]any{"child": tt.oldValue},
 			}
-			errs := v.ValidateUpdateWithRawSpec(testSpec{}, map[string]any{"parent": nil}, existing, featuregate.Default)
+			errs := v.ValidateUpdateWithRawSpec(testSpec{}, map[string]any{"parent": nil}, existing, DefaultFeatureGateContext())
 			if len(errs) != tt.wantErrors {
 				t.Fatalf("ValidateUpdateWithRawSpec() returned %v, want %d error(s)", errs, tt.wantErrors)
 			}
@@ -675,7 +696,7 @@ func TestValidateUpdate_RawMapRejectsNullParentOfImmutableField(t *testing.T) {
 		"parent": map[string]any{"child": "configured"},
 	}
 
-	errs := v.ValidateUpdate(map[string]any{"parent": nil}, existing, featuregate.Default)
+	errs := v.ValidateUpdate(map[string]any{"parent": nil}, existing, DefaultFeatureGateContext())
 	if len(errs) != 1 || errs[0].Field != "spec.parent.child" {
 		t.Fatalf("ValidateUpdate() returned %v, want one error on spec.parent.child", errs)
 	}
@@ -691,7 +712,7 @@ func TestValidateUpdate_RejectsImmutableFieldChangeFromOmittedZeroValue(t *testi
 	existing := map[string]any{}
 	updated := map[string]any{"oidcConfigId": "new-oidc-config"}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation error when setting an immutable field that was previously omitted")
 	}
@@ -710,7 +731,7 @@ func TestValidateCreate_RejectsFeatureGatedField(t *testing.T) {
 		"tags": map[string]string{"env": "prod"},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation error for feature-gated field")
 	}
@@ -729,7 +750,7 @@ func TestValidateCreate_AllowsFeatureGatedFieldWhenEnabled(t *testing.T) {
 		"tags": map[string]string{"env": "prod"},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.TechPreviewNoUpgrade)
+	errs := v.ValidateCreate(spec, NewFeatureGateContext(featuregate.TechPreviewNoUpgrade, nil))
 	if errs != nil {
 		t.Errorf("expected no errors with gate enabled, got %v", errs)
 	}
@@ -737,7 +758,7 @@ func TestValidateCreate_AllowsFeatureGatedFieldWhenEnabled(t *testing.T) {
 
 func TestValidateCreate_NilSpecReturnsNil(t *testing.T) {
 	v := newTestValidator(map[string]registry.FieldMeta{})
-	errs := v.ValidateCreate(nil, featuregate.Default)
+	errs := v.ValidateCreate(nil, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected nil for nil spec, got %v", errs)
 	}
@@ -751,7 +772,7 @@ func TestValidateUpdate_RejectsServiceSetFields(t *testing.T) {
 	existing := map[string]any{"creatorARN": "old-arn"}
 	updated := map[string]any{"creatorARN": "new-arn"}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation error for service-set field on update")
 	}
@@ -765,7 +786,7 @@ func TestValidateUpdate_AllowsUnchangedServiceSetFields(t *testing.T) {
 	existing := map[string]any{"creatorARN": "same-arn"}
 	updated := map[string]any{"creatorARN": "same-arn"}
 
-	if errs := v.ValidateUpdate(updated, existing, featuregate.Default); errs != nil {
+	if errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext()); errs != nil {
 		t.Fatalf("expected unchanged service-set field to be allowed, got %v", errs)
 	}
 }
@@ -777,7 +798,7 @@ func TestValidateUpdate_AllowsUnchangedNestedServiceSetFields(t *testing.T) {
 
 	existing := map[string]any{"management": map[string]any{"autoRepair": true, "upgradeType": "Replace"}}
 	updated := map[string]any{"management": map[string]any{"autoRepair": true, "upgradeType": "Replace"}}
-	if errs := v.ValidateUpdate(updated, existing, featuregate.Default); errs != nil {
+	if errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext()); errs != nil {
 		t.Errorf("unchanged service-set fields should be allowed on round-trip update, got %v", errs)
 	}
 }
@@ -789,7 +810,7 @@ func TestValidateUpdate_RejectsServiceSetFieldsWithoutExistingSpec(t *testing.T)
 
 	updated := map[string]any{"creatorARN": "some-arn"}
 
-	if errs := v.ValidateUpdate(updated, nil, featuregate.Default); errs == nil {
+	if errs := v.ValidateUpdate(updated, nil, DefaultFeatureGateContext()); errs == nil {
 		t.Fatal("expected service-set field to be rejected without existing spec")
 	}
 }
@@ -802,7 +823,7 @@ func TestValidateUpdate_AllowsMatchingServiceSetFields(t *testing.T) {
 	errs := v.ValidateUpdate(
 		map[string]any{"accountId": "acct-1", "properties": map[string]any{"changed": "true"}},
 		map[string]any{"accountId": "acct-1"},
-		featuregate.Default,
+		DefaultFeatureGateContext(),
 	)
 	if errs != nil {
 		t.Fatalf("echo of server accountId should pass, got %v", errs)
@@ -815,7 +836,7 @@ func TestValidateUpdate_AllowsBothUnsetServiceSetFields(t *testing.T) {
 	})
 
 	// Client sends empty; server has no value. Treat as both unset.
-	errs := v.ValidateUpdate(map[string]any{"accountId": ""}, map[string]any{}, featuregate.Default)
+	errs := v.ValidateUpdate(map[string]any{"accountId": ""}, map[string]any{}, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Fatalf("both-unset service-set should pass, got %v", errs)
 	}
@@ -828,7 +849,7 @@ func TestValidateUpdate_RejectsClearingServiceSetFields(t *testing.T) {
 
 	existing := map[string]any{"creatorARN": "arn:aws:iam::123456789012:user/platform"}
 	updated := map[string]any{"creatorARN": ""}
-	if errs := v.ValidateUpdate(updated, existing, featuregate.Default); errs == nil {
+	if errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext()); errs == nil {
 		t.Fatal("expected validation error when clearing a non-zero service-set field")
 	}
 }
@@ -839,7 +860,7 @@ func TestValidateUpdate_RejectsServiceSetCaseVariant(t *testing.T) {
 	})
 
 	for _, key := range []string{"AccountId", "ACCOUNTID"} {
-		errs := v.ValidateUpdate(map[string]any{key: "999"}, map[string]any{"accountId": "acct-1"}, featuregate.Default)
+		errs := v.ValidateUpdate(map[string]any{key: "999"}, map[string]any{"accountId": "acct-1"}, DefaultFeatureGateContext())
 		if errs == nil {
 			t.Fatalf("key %q: expected rejection", key)
 		}
@@ -907,7 +928,7 @@ func TestValidateCreate_RejectsNonDefaultRootVolumeServiceSetFields(t *testing.T
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errs := v.ValidateCreate(newSpecWithRootVolume(tt.rv), featuregate.Default)
+			errs := v.ValidateCreate(newSpecWithRootVolume(tt.rv), DefaultFeatureGateContext())
 			if errs == nil {
 				t.Fatalf("expected validation error for non-default rootVolume.%s, got nil", tt.name)
 			}
@@ -940,7 +961,7 @@ func TestValidateCreate_AllowsRootVolumeWithOnlySizeSet(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors for rootVolume with only size set, got %v", errs)
 	}
@@ -968,7 +989,7 @@ func TestValidateUpdate_RejectsRootVolumeSizeChange(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected validation error for changing rootVolume.size on update")
 	}
@@ -999,7 +1020,7 @@ func TestValidateUpdate_AllowsRootVolumeUnchanged(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateUpdate(spec, spec, featuregate.Default)
+	errs := v.ValidateUpdate(spec, spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors when rootVolume is unchanged, got %v", errs)
 	}
@@ -1019,14 +1040,36 @@ func TestValidateCreate_FeatureGateAwareWriteMode(t *testing.T) {
 
 	spec := map[string]any{"maxPods": 110}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs == nil {
 		t.Fatal("expected error without feature gate")
 	}
 
-	errs = v.ValidateCreate(spec, featuregate.TechPreviewNoUpgrade)
+	errs = v.ValidateCreate(spec, NewFeatureGateContext(featuregate.TechPreviewNoUpgrade, nil))
 	if errs != nil {
 		t.Errorf("expected no errors with gate enabled, got %v", errs)
+	}
+}
+
+func TestEffectiveWriteModePrecedence(t *testing.T) {
+	meta := registry.FieldMeta{
+		WriteMode: registry.Immutable,
+		FeatureGateAwareWriteModes: []registry.FeatureGateWriteMode{
+			{FeatureGate: "SeaplaneKubeletAdvanced", WriteMode: registry.Mutable},
+			{FeatureGate: "", WriteMode: registry.ServiceSet},
+		},
+	}
+
+	if got := EffectiveWriteMode(meta, DefaultFeatureGateContext()); got != registry.ServiceSet {
+		t.Fatalf("default gate-aware write mode = %s, want ServiceSet", got)
+	}
+	if got := EffectiveWriteMode(meta, NewFeatureGateContext(featuregate.TechPreviewNoUpgrade, nil)); got != registry.Mutable {
+		t.Fatalf("specific gate-aware write mode = %s, want Mutable", got)
+	}
+
+	meta.FeatureGateAwareWriteModes = []registry.FeatureGateWriteMode{{FeatureGate: "UnknownGate", WriteMode: registry.Mutable}}
+	if got := EffectiveWriteMode(meta, NewFeatureGateContext(featuregate.TechPreviewNoUpgrade, nil)); got != registry.Immutable {
+		t.Fatalf("unknown gate write mode = %s, want base Immutable", got)
 	}
 }
 
@@ -1045,7 +1088,7 @@ func TestValidateCreate_AllowsWindowsImageType(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors selecting Windows on create, got %v", errs)
 	}
@@ -1083,7 +1126,7 @@ func TestValidateUpdate_RejectsImageTypeChange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errs := v.ValidateUpdate(tt.updated, tt.existing, featuregate.Default)
+			errs := v.ValidateUpdate(tt.updated, tt.existing, DefaultFeatureGateContext())
 			if errs == nil {
 				t.Fatal("expected validation error for changing imageType on update")
 			}
@@ -1116,7 +1159,7 @@ func TestValidateUpdate_AllowsImageTypeUnchanged(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateUpdate(spec, spec, featuregate.Default)
+	errs := v.ValidateUpdate(spec, spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors when imageType is unchanged, got %v", errs)
 	}
@@ -1129,10 +1172,10 @@ func TestValidateUpdate_RejectsHiddenServiceSetChange(t *testing.T) {
 
 	existing := map[string]any{"hostedCluster": map[string]any{"pullSecret": map[string]any{"name": "platform"}}}
 	updated := map[string]any{"hostedCluster": map[string]any{"pullSecret": map[string]any{"name": "attacker"}}}
-	if errs := v.ValidateUpdate(updated, existing, featuregate.Default); errs == nil {
+	if errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext()); errs == nil {
 		t.Fatal("expected rejection of hidden service-set field change")
 	}
-	if errs := v.ValidateUpdate(existing, existing, featuregate.Default); errs != nil {
+	if errs := v.ValidateUpdate(existing, existing, DefaultFeatureGateContext()); errs != nil {
 		t.Fatalf("echo of hidden service-set field should pass, got %v", errs)
 	}
 }
@@ -1149,7 +1192,7 @@ func TestValidateCreate_AllowsNodeVolumeDetachTimeout(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateCreate(spec, featuregate.Default)
+	errs := v.ValidateCreate(spec, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors setting nodeVolumeDetachTimeout on create, got %v", errs)
 	}
@@ -1169,7 +1212,7 @@ func TestValidateUpdate_AllowsNodeVolumeDetachTimeoutChange(t *testing.T) {
 		},
 	}
 
-	errs := v.ValidateUpdate(updated, existing, featuregate.Default)
+	errs := v.ValidateUpdate(updated, existing, DefaultFeatureGateContext())
 	if errs != nil {
 		t.Errorf("expected no errors retuning nodeVolumeDetachTimeout, got %v", errs)
 	}
