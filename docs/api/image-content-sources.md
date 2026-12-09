@@ -108,3 +108,92 @@ rollout.
 - No validation against cluster allowed/blocked registry policy; OpenShift
   enforces that at pull time.
 - No pull-secret or private-registry authentication handling.
+
+## Zero-egress clusters (ROSAENG-65148)
+
+A cluster is marked as running in a zero-egress VPC with the well-known
+`zero_egress` property on the cluster spec:
+
+```json
+{
+  "spec": {
+    "properties": {
+      "zero_egress": "true"
+    }
+  }
+}
+```
+
+This mirrors v1's `rosa create cluster --properties zero_egress:true`. The
+property is **create-only**: the platform rejects any effective change to it
+after creation, because toggling it would strand the cluster's image pulls.
+The value must parse as a boolean and is canonicalized to `true`/`false` on
+create. All other properties remain mutable.
+
+### Create-time gate (seaplane-api)
+
+When `zero_egress` is `true`, the region must have platform-configured image
+mirrors (`SERVICE_IMAGE_CONTENT_SOURCES` and/or `ECR_MIRROR_*`). If it does
+not, cluster creation is rejected with a validation error — the platform fails
+closed rather than create a cluster that can never pull its images.
+
+### Enforcement on writes
+
+- **Update**: any effective change to `zero_egress` (including a flipped value)
+  is rejected with `422` (`spec.properties.zero_egress`). Other properties
+  remain mutable.
+- **Customer mirror entries** (the Day 2 `image_mirrors` API) are validated as
+  canonical registry/repository references (wildcard hosts allowed as a leading
+  `*.` label; no tags, digests, URLs, uppercase, or whitespace), protected
+  namespaces rejected for source references (protected namespaces may be mirror
+  targets), collisions with platform-managed sources rejected, and mirrors
+  must differ from source. The customer passthrough
+  `spec.hostedCluster.imageContentSources` is service-set and not part of the
+  public API, so customers cannot write it directly.
+
+### Render-time gate (seaplane-operator)
+
+When the stored cluster sets `zero_egress=true` and no platform-owned image
+content sources are configured (`ECR_MIRROR_*` disabled and
+`SERVICE_IMAGE_CONTENT_SOURCES` empty), the operator fails rendering for that
+cluster with an explicit error instead of producing an unpullable
+`HostedCluster`. The deletion path ignores the zero-egress marker and platform
+mirror configuration so cleanup can never be blocked by this gate.
+
+### Deploying a zero-egress cluster
+
+The following command is the v1 CLI flow — it does not target the V2 API. The
+`--seaplane` selector that routes `rosa` to the V2 API is not wired yet (see
+`docs/api/v2-sdk-rosa-integration.md`), so create V2 zero-egress clusters
+through the V2 API with the `zero_egress` property shown earlier in this
+section:
+
+```bash
+rosa create cluster --cluster-name=<name> \
+  --sts --mode auto --oidc-config-id=<oidc-id> \
+  --hosted-cp --private \
+  --properties zero_egress:true ...
+```
+
+Prerequisites are infrastructure, not API surface: a VPC with private subnets
+and PrivateLink endpoints (no IGW/NAT), `AmazonEC2ContainerRegistryReadOnly`
+attached to the HCP worker role, and a regional operator configured with the
+zero-egress ECR mirror (`ECR_MIRROR_*` / `SERVICE_IMAGE_CONTENT_SOURCES`).
+The regional API needs the same mirror sources in its own chart values:
+`app.serviceImageContentSources`, or `app.ecrMirror` with `enabled: true` and
+its `ECR_MIRROR_*` fields. Without them, the API rejects zero-egress cluster
+creation.
+Regions without platform mirrors configured reject zero-egress cluster creation.
+
+Note: `provision_shard_id` (used in the v1 runbook) is an OCM provision-shard
+selector with no HyperFleet V2 equivalent — V2 routes clusters through the
+placement controller, and the zero-egress capability comes from the region's
+operator configuration. The key is accepted by the API as inert metadata.
+
+### Non-goals
+
+- No per-cluster opt-out of platform mirrors: platform mirrors remain a
+  regional configuration (SSM/ArgoCD), not a cluster spec field.
+- No new first-class `zeroEgress` spec field; the v1-compatible property is
+  reused deliberately.
+- No `provision_shard_id` handling; see above.

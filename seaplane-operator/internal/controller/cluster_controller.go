@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -637,11 +638,18 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 		return ctrl.Result{}, fmt.Errorf("resolve oidc signing key mode: %w", err)
 	}
 	// Delete desires carry only each resource's identity, so the HCP slot doesn't matter.
-	// Ignore image content sources and platform mirror configuration so a customer mirror
-	// that now collides with regional configuration cannot block HostedCluster cleanup.
+	// Image content sources and platform mirror configuration are ignored so a customer
+	// mirror that now collides with regional configuration cannot block HostedCluster cleanup.
 	deleteCluster := cluster.DeepCopy()
 	deleteCluster.Spec.ImageMirrors = nil
 	deleteCluster.Spec.HostedCluster.ImageContentSources = nil
+	// A zero-egress marker must not block cleanup when platform mirrors are
+	// not (or no longer) configured.
+	if properties := deleteCluster.Spec.Properties; properties != nil {
+		properties = maps.Clone(properties)
+		delete(properties, "zero_egress")
+		deleteCluster.Spec.Properties = properties
+	}
 	resources, err := render.ClusterResources(deleteCluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, render.ECRMirrorConfig{}, 0, nil)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
