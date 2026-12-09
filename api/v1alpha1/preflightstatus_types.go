@@ -18,27 +18,15 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// PreflightPhase summarizes a preflight run.
-// +kubebuilder:validation:Enum=Pending;Running;Succeeded;Failed;Retrying
-type PreflightPhase string
-
-const (
-	PreflightPhasePending   PreflightPhase = "Pending"
-	PreflightPhaseRunning   PreflightPhase = "Running"
-	PreflightPhaseSucceeded PreflightPhase = "Succeeded"
-	PreflightPhaseFailed    PreflightPhase = "Failed"
-	PreflightPhaseRetrying  PreflightPhase = "Retrying"
-)
-
-// PreflightCheckStatus is the latest result for one preflight check.
+// PreflightCheckStatus is the latest public result for one preflight check.
 type PreflightCheckStatus struct {
 	// Name identifies the preflight check.
 	Name string `json:"name"`
 
-	// Status is True when the check passed, False when it failed, or Unknown
+	// Result is True when the check passed, False when it failed, or Unknown
 	// when the check could not be completed.
 	// +kubebuilder:validation:Enum=True;False;Unknown
-	Status metav1.ConditionStatus `json:"status"`
+	Result metav1.ConditionStatus `json:"result"`
 
 	// Reason is a machine-readable explanation of the result.
 	Reason string `json:"reason"`
@@ -46,24 +34,21 @@ type PreflightCheckStatus struct {
 	// Message is a sanitized human-readable explanation of the result.
 	// +optional
 	Message string `json:"message,omitempty"`
-
-	// LastCheckTime is when this check was last evaluated.
-	LastCheckTime metav1.Time `json:"lastCheckTime"`
 }
 
-// PreflightStatus contains the customer-visible summary of the latest preflight
-// run. It is shared by Cluster.status and the operator's internal
-// PreflightResource status.
+// PreflightStatus contains the customer-visible aggregate condition and
+// per-check results. Run and check timestamps and execution phase are internal
+// to PreflightResource.
 type PreflightStatus struct {
-	// Phase summarizes the latest preflight run.
-	// +optional
-	Phase PreflightPhase `json:"phase,omitempty"`
+	// Condition summarizes the aggregate result of all applicable checks.
+	Condition metav1.Condition `json:"condition"`
 
-	// Checks contains the latest result for each configured preflight check.
+	// Checks contains the latest result for each applicable preflight check.
 	// +optional
 	Checks []PreflightCheckStatus `json:"checks,omitempty"`
 
-	// LastRunTime is when the operator last completed a preflight run.
+	// InitialAdmissionGranted records that this target passed its one-time
+	// initial ApplyDesire gate.
 	// +optional
-	LastRunTime *metav1.Time `json:"lastRunTime,omitempty"`
+	InitialAdmissionGranted bool `json:"initialAdmissionGranted,omitempty"`
 }

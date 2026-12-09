@@ -6,17 +6,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// PreflightStatus contains the customer-visible summary of the latest preflight
-// run. It is shared by Cluster.status and the operator's internal
-// PreflightResource status.
+// PreflightStatus contains the customer-visible aggregate condition and
+// per-check results. Run and check timestamps and execution phase are internal
+// to PreflightResource.
 type PreflightStatus struct {
-	// Phase summarizes the latest preflight run.
-	// +optional
-	Phase PreflightPhase `json:"phase,omitempty"`
-	// Checks contains the latest result for each configured preflight check.
+	// Condition summarizes the aggregate result of all applicable checks.
+	Condition metav1.Condition `json:"condition"`
+	// Checks contains the latest result for each applicable preflight check.
 	// +optional
 	Checks []PreflightCheckStatus `json:"checks,omitempty"`
-	// LastRunTime is when the operator last completed a preflight run.
+	// InitialAdmissionGranted records that this target passed its one-time
+	// initial ApplyDesire gate.
 	// +optional
-	LastRunTime *metav1.Time `json:"lastRunTime,omitempty"`
+	InitialAdmissionGranted bool `json:"initialAdmissionGranted,omitempty"`
 }

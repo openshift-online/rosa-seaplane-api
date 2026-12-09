@@ -236,6 +236,14 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 
 func TestAccountAccessSchemas(t *testing.T) {
 	output := generateConfigurationSchema(t)
+	assertAccountAccessResourceSchemas(t, output)
+	assertAWSAccountAssociationSchemas(t, output)
+	assertInstallerRoleConfigurationSchema(t, output)
+	assertAccountAccessDiscoverySchemas(t, output)
+}
+
+func assertAccountAccessResourceSchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
 	for _, name := range []string{"AWSAccountAssociation", "AWSAccountAssociationList", "SeaplaneConfig", "SeaplaneConfigList"} {
 		schema, ok := output.Definitions[name]
 		if !ok || schema.Type != "object" {
@@ -251,6 +259,10 @@ func TestAccountAccessSchemas(t *testing.T) {
 			t.Errorf("%s lacks kind", name)
 		}
 	}
+}
+
+func assertAWSAccountAssociationSchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
 	spec := output.Definitions["AWSAccountAssociationSpec"]
 	if spec.AdditionalProperties == nil || spec.AdditionalProperties.Allows {
 		t.Error("association spec must reject undocumented inputs")
@@ -271,6 +283,10 @@ func TestAccountAccessSchemas(t *testing.T) {
 	if _, ok := status.Properties["state"]; ok {
 		t.Error("association regained provisioning state")
 	}
+}
+
+func assertInstallerRoleConfigurationSchema(t *testing.T, output schemaOutput) {
+	t.Helper()
 	configuration := output.Definitions["InstallerRoleConfiguration"]
 	if configuration.Properties["accountId"].Type != "string" {
 		t.Error("configuration accountId was removed by resource filtering")
@@ -287,6 +303,10 @@ func TestAccountAccessSchemas(t *testing.T) {
 	if tags.Type != "object" || tags.AdditionalProperties == nil || tags.AdditionalProperties.Schema == nil || tags.AdditionalProperties.Schema.Type != "string" {
 		t.Error("requiredTags must remain a string map")
 	}
+}
+
+func assertAccountAccessDiscoverySchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
 	for _, name := range []string{"RegisterAWSAccountAccessRequest", "AWSAccountAccessResponse", "InstallerRoleConfigResponse"} {
 		if _, ok := output.Definitions[name]; ok {
 			t.Errorf("obsolete DTO %s still generated", name)

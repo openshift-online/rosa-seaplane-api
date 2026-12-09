@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
 type Config struct {

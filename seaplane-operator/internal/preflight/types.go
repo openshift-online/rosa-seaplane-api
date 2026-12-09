@@ -1,10 +1,8 @@
 package preflight
 
 import (
-	"strings"
-
 	"github.com/google/uuid"
-	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,14 +26,15 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 	return nil
 }
 
-type Phase = seaplanev1alpha1.PreflightPhase
+// Phase summarizes internal execution state for a PreflightResource.
+type Phase string
 
 const (
-	PhasePending   = seaplanev1alpha1.PreflightPhasePending
-	PhaseRunning   = seaplanev1alpha1.PreflightPhaseRunning
-	PhaseSucceeded = seaplanev1alpha1.PreflightPhaseSucceeded
-	PhaseFailed    = seaplanev1alpha1.PreflightPhaseFailed
-	PhaseRetrying  = seaplanev1alpha1.PreflightPhaseRetrying
+	PhasePending   Phase = "Pending"
+	PhaseRunning   Phase = "Running"
+	PhaseSucceeded Phase = "Succeeded"
+	PhaseFailed    Phase = "Failed"
+	PhaseRetrying  Phase = "Retrying"
 )
 
 const (
@@ -52,30 +51,46 @@ type TargetReference struct {
 	UID        types.UID `json:"uid"`
 }
 
-func ResourceNameForClusterUID(uid types.UID) string {
-	return "preflight-" + strings.ReplaceAll(string(uid), "-", "")
+// AssociationSnapshot is the account-access input resolved by the target owner.
+// The preflight worker consumes this snapshot and does not reread DynamoDB.
+type AssociationSnapshot struct {
+	ReadStatus  metav1.ConditionStatus     `json:"readStatus"`
+	ReadReason  string                     `json:"readReason,omitempty"`
+	ReadMessage string                     `json:"readMessage,omitempty"`
+	Association seaplanecommon.Association `json:"association,omitempty"`
 }
 
 // PreflightResourceSpec is operator-owned desired input for validating its Cluster target.
 type PreflightResourceSpec struct {
-	Target                   TargetReference `json:"target"`
-	TargetGeneration         int64           `json:"targetGeneration"`
-	AccountID                string          `json:"accountId"`
-	ConfigurationFingerprint string          `json:"configurationFingerprint,omitempty"`
-	Policy                   Policy          `json:"policy"`
+	Target                   TargetReference     `json:"target"`
+	TargetGeneration         int64               `json:"targetGeneration"`
+	AccountID                string              `json:"accountId"`
+	Association              AssociationSnapshot `json:"association"`
+	ConfigurationFingerprint string              `json:"configurationFingerprint,omitempty"`
+	Policy                   Policy              `json:"policy"`
 }
 
-// CheckStatus aliases the shared preflight check result used by Cluster.status.
-type CheckStatus = seaplanev1alpha1.PreflightCheckStatus
+// CheckStatus is the internal result for a preflight check, including the
+// timestamp used by the level-triggered scheduler.
+type CheckStatus struct {
+	Name             string                 `json:"name"`
+	Status           metav1.ConditionStatus `json:"status"`
+	Reason           string                 `json:"reason"`
+	Message          string                 `json:"message,omitempty"`
+	LastCheckTime    metav1.Time            `json:"lastCheckTime"`
+	InputFingerprint string                 `json:"inputFingerprint,omitempty"`
+}
 
 type PreflightResourceStatus struct {
-	seaplanev1alpha1.PreflightStatus `json:",inline"`
-	InputFingerprint                 string `json:"inputFingerprint,omitempty"`
-	RunID                            string `json:"runId,omitempty"`
-	AttemptID                        string `json:"attemptId,omitempty"`
-	ObservedGeneration               int64  `json:"observedGeneration,omitempty"`
-	ObservedTargetGeneration         int64  `json:"observedTargetGeneration,omitempty"`
-	ObservedConfigurationFingerprint string `json:"observedConfigurationFingerprint,omitempty"`
+	Phase                            Phase         `json:"phase,omitempty"`
+	Checks                           []CheckStatus `json:"checks,omitempty"`
+	LastRunTime                      *metav1.Time  `json:"lastRunTime,omitempty"`
+	InputFingerprint                 string        `json:"inputFingerprint,omitempty"`
+	RunID                            string        `json:"runId,omitempty"`
+	AttemptID                        string        `json:"attemptId,omitempty"`
+	ObservedGeneration               int64         `json:"observedGeneration,omitempty"`
+	ObservedTargetGeneration         int64         `json:"observedTargetGeneration,omitempty"`
+	ObservedConfigurationFingerprint string        `json:"observedConfigurationFingerprint,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -98,6 +113,9 @@ func (in *PreflightResource) DeepCopyInto(out *PreflightResource) {
 	}
 	if in.Status.Checks != nil {
 		out.Status.Checks = append([]CheckStatus(nil), in.Status.Checks...)
+		for i := range in.Status.Checks {
+			in.Status.Checks[i].LastCheckTime.DeepCopyInto(&out.Status.Checks[i].LastCheckTime)
+		}
 	}
 	if in.Status.LastRunTime != nil {
 		out.Status.LastRunTime = in.Status.LastRunTime.DeepCopy()

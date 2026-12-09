@@ -131,6 +131,21 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	customer := &customerAWSFake{}
 	cfg := pocConfig(t)
 	srv, store := pocServer(t, dynamo, cfg, customer)
+
+	approved, initialConfigBody := verifyInstallerRoleConfigWorkflow(t, srv, store, cfg)
+	record, body := registerAccountAccessWorkflow(t, srv, store, customer, cfg, approved, initialConfigBody)
+	verifyAccountAccessEnvironmentWorkflow(t, srv, dynamo, customer, cfg, record)
+	verifyRemovedAccountAccessEndpoints(t, srv, body)
+}
+
+func verifyInstallerRoleConfigWorkflow(
+	t *testing.T,
+	srv *Server,
+	store accountaccess.Store,
+	cfg config.InstallerRoleConfig,
+) (public.InstallerRoleConfiguration, []byte) {
+	t.Helper()
+
 	// Configuration is available before any association exists and creates nothing.
 	response := pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
 	var approvedResource public.SeaplaneConfig
@@ -148,6 +163,19 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 		t.Fatalf("GET allocated an association: %v", err)
 	}
 	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
+	return approved, append([]byte(nil), response.Body.Bytes()...)
+}
+
+func registerAccountAccessWorkflow(
+	t *testing.T,
+	srv *Server,
+	store accountaccess.Store,
+	customer *customerAWSFake,
+	cfg config.InstallerRoleConfig,
+	approved public.InstallerRoleConfiguration,
+	initialConfigBody []byte,
+) (accountaccess.AWSAccountAccess, string) {
+	t.Helper()
 
 	// ROSA performs IAM setup before POST. Registration itself must not call AWS.
 	body := registrationBody(t, cfg, "Example", "/custom/")
@@ -191,17 +219,29 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	}
 	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/unknown", pocAccount, "", 404)
 	canonical := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer-role-config", pocAccount, "", 200)
-	if !bytes.Equal(response.Body.Bytes(), canonical.Body.Bytes()) {
+	if !bytes.Equal(initialConfigBody, canonical.Body.Bytes()) {
 		t.Fatal("canonical and compatibility config paths differ")
 	}
-	after := pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
-	if !bytes.Equal(response.Body.Bytes(), after.Body.Bytes()) {
+	configResponse := pocRequest(t, srv, "GET", installerConfigPath, pocAccount, "", 200)
+	if !bytes.Equal(initialConfigBody, configResponse.Body.Bytes()) {
 		t.Fatal("configuration depends on the association")
 	}
 	vpcs := pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
 	if !strings.Contains(vpcs.Body.String(), "vpc-known") || customer.listCalls != 1 {
 		t.Fatal("known VPC missing")
 	}
+	return record, body
+}
+
+func verifyAccountAccessEnvironmentWorkflow(
+	t *testing.T,
+	srv *Server,
+	dynamo *dynamodb.Client,
+	customer *customerAWSFake,
+	cfg config.InstallerRoleConfig,
+	record accountaccess.AWSAccountAccess,
+) {
+	t.Helper()
 
 	restarted, _ := pocServer(t, dynamo, cfg, customer)
 	pocRequest(t, restarted, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
@@ -218,7 +258,10 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", "444444444444", "", 409)
 	// The PoC still grants no access to existing cluster routes.
 	pocRequest(t, srv, "GET", "/api/v0/clusters", pocAccount, "", 403)
+}
 
+func verifyRemovedAccountAccessEndpoints(t *testing.T, srv *Server, body string) {
+	t.Helper()
 	// Removed endpoints must not accept requests or touch AWS.
 	for _, route := range []struct{ method, path string }{{"PUT", "/api/v0/aws-account-access"}, {"GET", "/api/v0/installer-role-config"}} {
 		req := httptest.NewRequest(route.method, route.path, strings.NewReader(body))
