@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 )
 
 const (
@@ -112,6 +113,9 @@ func newClusterDNSUnitReconciler(t *testing.T, objects ...client.Object) *Cluste
 	scheme := runtime.NewScheme()
 	if err := seaplanev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("register API types: %v", err)
+	}
+	if err := preflight.AddToScheme(scheme); err != nil {
+		t.Fatalf("register PreflightResource: %v", err)
 	}
 	uidIndex := func(obj client.Object) []string {
 		if uid := string(obj.GetUID()); uid != "" {

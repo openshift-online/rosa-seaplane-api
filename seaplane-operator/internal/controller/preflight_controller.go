@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,7 +24,7 @@ import (
 )
 
 type PreflightRunner interface {
-	Run(context.Context, string) []preflight.CheckStatus
+	Run(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus
 }
 
 type activePreflightRun struct {
@@ -77,6 +76,9 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if r.Runner == nil {
 		return ctrl.Result{}, fmt.Errorf("preflight runner is required")
 	}
+	if err := validatePreflightTargetSnapshot(resource.Spec); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	fingerprint, err := inputFingerprint(resource.Spec, configFingerprint)
 	if err != nil {
@@ -85,16 +87,8 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	runID := preflight.CurrentRunID()
 	if resource.Status.Phase == preflight.PhaseSucceeded &&
 		resource.Status.InputFingerprint == fingerprint &&
-		resource.Status.RunID == runID &&
 		resource.Status.ObservedGeneration == resource.Generation &&
 		resource.Status.ObservedTargetGeneration == resource.Spec.TargetGeneration {
-		return ctrl.Result{}, nil
-	}
-	current, err := r.targetIsCurrent(ctx, resource.Spec)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if !current {
 		return ctrl.Result{}, nil
 	}
 
@@ -138,7 +132,7 @@ func (r *PreflightResourceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 func (r *PreflightResourceReconciler) run(ctx context.Context, key types.NamespacedName, uid types.UID, spec preflight.PreflightResourceSpec, attempt preflightAttempt) {
 	defer r.finishRun(key, attempt.fingerprint)
-	checks := spec.Policy.Apply(r.Runner.Run(ctx, spec.AccountID))
+	checks := spec.Policy.Apply(r.Runner.Run(ctx, spec.AccountID, spec.Association))
 	phase := phaseFor(checks)
 	if err := r.workerContext().Err(); err != nil {
 		return
@@ -184,20 +178,15 @@ func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types
 				latest.Spec.ConfigurationFingerprint != r.Config.Fingerprint() {
 			return nil
 		}
-		current, err := r.targetIsCurrent(ctx, latest.Spec)
-		if err != nil {
-			return err
-		}
-		if !current {
-			return nil
-		}
 		now := metav1.NewTime(time.Now().UTC())
 		latest.Status.Phase = phase
 		latest.Status.InputFingerprint = attempt.fingerprint
 		latest.Status.RunID = attempt.runID
 		latest.Status.AttemptID = attempt.id
 		latest.Status.Checks = append([]preflight.CheckStatus(nil), checks...)
-		latest.Status.LastRunTime = &now
+		if phase != preflight.PhaseRunning {
+			latest.Status.LastRunTime = &now
+		}
 		latest.Status.ObservedGeneration = latest.Generation
 		latest.Status.ObservedTargetGeneration = latest.Spec.TargetGeneration
 		latest.Status.ObservedConfigurationFingerprint = r.Config.Fingerprint()
@@ -210,34 +199,16 @@ func (r *PreflightResourceReconciler) writeStatus(ctx context.Context, key types
 	return updated, err
 }
 
-func (r *PreflightResourceReconciler) targetIsCurrent(ctx context.Context, spec preflight.PreflightResourceSpec) (bool, error) {
-	if spec.Target.Kind != "Cluster" || spec.Target.APIVersion != seaplanev1alpha1.SchemeGroupVersion.String() ||
+func validatePreflightTargetSnapshot(spec preflight.PreflightResourceSpec) error {
+	if spec.Target.Kind != "Cluster" ||
+		spec.Target.APIVersion != seaplanev1alpha1.SchemeGroupVersion.String() ||
 		spec.Target.Namespace == "" || spec.Target.Name == "" || spec.Target.UID == "" {
-		return false, fmt.Errorf("preflight target reference is invalid")
+		return fmt.Errorf("preflight target reference is invalid")
 	}
-	reader := r.APIReader
-	if reader == nil {
-		reader = r.Client
+	if spec.AccountID == "" || spec.Target.Namespace != accountNSPrefix+spec.AccountID {
+		return fmt.Errorf("preflight target namespace does not match its account ID")
 	}
-	var cluster seaplanev1alpha1.Cluster
-	err := reader.Get(ctx, types.NamespacedName{Namespace: spec.Target.Namespace, Name: spec.Target.Name}, &cluster)
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	accountID := cluster.Spec.AccountID
-	labelAccountID := cluster.Labels[accountIDLabel]
-	if accountID == "" {
-		accountID = labelAccountID
-	}
-	return cluster.UID == spec.Target.UID &&
-		cluster.Generation == spec.TargetGeneration &&
-		accountID == spec.AccountID &&
-		(labelAccountID == "" || labelAccountID == accountID) &&
-		cluster.Namespace == accountNSPrefix+accountID &&
-		cluster.DeletionTimestamp.IsZero(), nil
+	return nil
 }
 
 func (r *PreflightResourceReconciler) workerContext() context.Context {

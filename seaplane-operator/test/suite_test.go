@@ -66,10 +66,10 @@ var (
 	eventRouter   *controller.EventRouter
 )
 
-type preflightRunnerFunc func(context.Context, string) []preflight.CheckStatus
+type preflightRunnerFunc func(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus
 
-func (f preflightRunnerFunc) Run(ctx context.Context, accountID string) []preflight.CheckStatus {
-	return f(ctx, accountID)
+func (f preflightRunnerFunc) Run(ctx context.Context, accountID string, association preflight.AssociationSnapshot) []preflight.CheckStatus {
+	return f(ctx, accountID, association)
 }
 
 func TestIntegration(t *testing.T) {
@@ -241,7 +241,7 @@ var _ = BeforeSuite(func() {
 			Timeout:       preflight.DefaultTimeout,
 			RetryInterval: preflight.DefaultRetryInterval,
 		},
-		Runner: preflightRunnerFunc(func(context.Context, string) []preflight.CheckStatus {
+		Runner: preflightRunnerFunc(func(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus {
 			now := metav1.Now()
 			return []preflight.CheckStatus{
 				{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: now},

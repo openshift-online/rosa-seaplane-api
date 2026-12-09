@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,9 +22,8 @@ import (
 
 const preflightTestAccountID = "123456789012"
 
-func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *preflight.Runner, *mocks.MockAssociationReader, *mocks.MockRoleAssumer, client.Client) {
-	t.Helper()
-	roleConfig := seaplanecommon.InstallerRoleConfig{
+func preflightTestRoleConfig() seaplanecommon.InstallerRoleConfig {
+	return seaplanecommon.InstallerRoleConfig{
 		FormatVersion: 1, EnvironmentID: "ephemeral-test",
 		JumpRoleARN:               "arn:aws:iam::123456789012:role/installer-jump",
 		InstallerManagedPolicyARN: seaplanecommon.InstallerManagedPolicyARN,
@@ -32,6 +33,11 @@ func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *prefl
 			TableRegion: "us-east-1",
 		},
 	}
+}
+
+func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *preflight.Runner, *mocks.MockAssociationReader, *mocks.MockRoleAssumer, client.Client) {
+	t.Helper()
+	roleConfig := preflightTestRoleConfig()
 	_, roleARN, err := seaplanecommon.DeriveRole(preflightTestAccountID, "Example", "/custom/")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +51,7 @@ func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *prefl
 	ctrl := gomock.NewController(t)
 	store := mocks.NewMockAssociationReader(ctrl)
 	assumer := mocks.NewMockRoleAssumer(ctrl)
-	runner, err := preflight.NewRunner(roleConfig, store, assumer)
+	runner, err := preflight.NewRunner(roleConfig, assumer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +73,9 @@ func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *prefl
 	}
 	resource := &preflight.PreflightResource{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: preflight.ResourceNameForClusterUID(cluster.UID),
+			Namespace: cluster.Namespace, Name: cluster.Name,
 			UID: types.UID("preflight-uid"), Generation: 1,
+			Labels: map[string]string{clusterUIDLabel: string(cluster.UID)},
 		},
 		Spec: preflight.PreflightResourceSpec{
 			Target: preflight.TargetReference{
@@ -76,6 +83,10 @@ func newPreflightTestObjects(t *testing.T) (*preflight.PreflightResource, *prefl
 				Namespace: cluster.Namespace, Name: cluster.Name, UID: cluster.UID,
 			},
 			TargetGeneration: cluster.Generation, AccountID: preflightTestAccountID,
+			Association: preflight.AssociationSnapshot{
+				ReadStatus:  metav1.ConditionTrue,
+				Association: association,
+			},
 			ConfigurationFingerprint: seaplanecommon.ConfigurationRevision(roleConfig),
 			Policy:                   preflight.DefaultPolicy(),
 		},
@@ -95,24 +106,29 @@ func TestClusterStatusProjectsCurrentPreflightResults(t *testing.T) {
 	}, &cluster); err != nil {
 		t.Fatal(err)
 	}
+	cluster.Status.Preflight = &seaplanev1alpha1.PreflightStatus{
+		InitialAdmissionGranted: true,
+	}
 
 	checkedAt := metav1.NewTime(time.Date(2026, time.December, 8, 15, 23, 53, 0, time.UTC))
+	fingerprint, err := inputFingerprint(resource.Spec, resource.Spec.ConfigurationFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
 	resource.Status = preflight.PreflightResourceStatus{
-		PreflightStatus: seaplanev1alpha1.PreflightStatus{
-			Phase:       preflight.PhaseFailed,
-			LastRunTime: &checkedAt,
-			Checks: []preflight.CheckStatus{
-				{
-					Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue,
-					Reason: "AssociationValid", Message: "Association is current", LastCheckTime: checkedAt,
-				},
-				{
-					Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionFalse,
-					Reason: "AssumeRoleDenied", Message: "Role assumption was denied", LastCheckTime: checkedAt,
-				},
+		Phase: preflight.PhaseFailed,
+		Checks: []preflight.CheckStatus{
+			{
+				Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue,
+				Reason: "AssociationValid", Message: "Association is current", LastCheckTime: checkedAt,
+			},
+			{
+				Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionFalse,
+				Reason: "AssumeRoleDenied", Message: "Role assumption was denied", LastCheckTime: checkedAt,
 			},
 		},
-		InputFingerprint:                 "current-input",
+		LastRunTime:                      &checkedAt,
+		InputFingerprint:                 fingerprint,
 		RunID:                            preflight.CurrentRunID(),
 		ObservedGeneration:               resource.Generation,
 		ObservedTargetGeneration:         cluster.Generation,
@@ -136,18 +152,228 @@ func TestClusterStatusProjectsCurrentPreflightResults(t *testing.T) {
 	if got.Status.Preflight == nil {
 		t.Fatal("Cluster status.preflight was not populated")
 	}
-	if got.Status.Preflight.Phase != seaplanev1alpha1.PreflightPhaseFailed ||
+	if got.Status.Preflight.Condition.Type != "Preflight" ||
+		got.Status.Preflight.Condition.Status != metav1.ConditionFalse ||
+		got.Status.Preflight.Condition.Reason != "ChecksFailed" ||
+		!got.Status.Preflight.InitialAdmissionGranted ||
 		len(got.Status.Preflight.Checks) != 2 ||
 		got.Status.Preflight.Checks[1].Reason != "AssumeRoleDenied" ||
-		!got.Status.Preflight.Checks[1].LastCheckTime.Equal(&checkedAt) ||
-		got.Status.Preflight.LastRunTime == nil ||
-		!got.Status.Preflight.LastRunTime.Equal(&checkedAt) {
+		got.Status.Preflight.Checks[1].Result != metav1.ConditionFalse {
 		t.Fatalf("unexpected Cluster preflight status: %+v", got.Status.Preflight)
+	}
+	projected, err := json.Marshal(got.Status.Preflight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, internalField := range []string{"lastRunTime", "lastCheckTime", "phase"} {
+		if strings.Contains(string(projected), internalField) {
+			t.Fatalf("internal field %q leaked into Cluster preflight status: %s", internalField, projected)
+		}
+	}
+}
+
+func TestClusterHasSubmittedApplyDesires(t *testing.T) {
+	for _, phase := range []seaplanev1alpha1.ClusterPhase{
+		seaplanev1alpha1.ClusterPhaseProvisioning,
+		seaplanev1alpha1.ClusterPhaseReady,
+	} {
+		cluster := &seaplanev1alpha1.Cluster{Status: seaplanev1alpha1.ClusterStatus{Phase: phase}}
+		if !clusterHasSubmittedApplyDesires(cluster) {
+			t.Errorf("phase %s should indicate prior ApplyDesire submission", phase)
+		}
+	}
+
+	waiting := &seaplanev1alpha1.Cluster{
+		Status: seaplanev1alpha1.ClusterStatus{Phase: seaplanev1alpha1.ClusterPhaseWaitingForPlacement},
+	}
+	if clusterHasSubmittedApplyDesires(waiting) {
+		t.Fatal("WaitingForPlacement should not indicate prior ApplyDesire submission")
+	}
+
+	synced := &seaplanev1alpha1.Cluster{
+		Status: seaplanev1alpha1.ClusterStatus{Conditions: []metav1.Condition{{
+			Type: "Synced", Status: metav1.ConditionFalse, Reason: "AwaitingSync",
+		}}},
+	}
+	if !clusterHasSubmittedApplyDesires(synced) {
+		t.Fatal("an existing Synced condition should indicate prior ApplyDesire submission")
+	}
+}
+
+func TestRequiresInitialPreflightGateOnlyBeforeAdmission(t *testing.T) {
+	tests := []struct {
+		name    string
+		cluster *seaplanev1alpha1.Cluster
+		want    bool
+	}{
+		{
+			name: "not yet admitted",
+			cluster: &seaplanev1alpha1.Cluster{
+				Status: seaplanev1alpha1.ClusterStatus{Phase: seaplanev1alpha1.ClusterPhaseWaitingForPlacement},
+			},
+			want: true,
+		},
+		{
+			name: "marker set",
+			cluster: &seaplanev1alpha1.Cluster{
+				Status: seaplanev1alpha1.ClusterStatus{
+					Phase: seaplanev1alpha1.ClusterPhaseWaitingForPlacement,
+					Preflight: &seaplanev1alpha1.PreflightStatus{
+						InitialAdmissionGranted: true,
+					},
+				},
+			},
+			want: false,
+		},
+		{
+			name: "legacy Cluster already provisioning",
+			cluster: &seaplanev1alpha1.Cluster{
+				Status: seaplanev1alpha1.ClusterStatus{Phase: seaplanev1alpha1.ClusterPhaseProvisioning},
+			},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := requiresInitialPreflightGate(tt.cluster); got != tt.want {
+				t.Fatalf("requiresInitialPreflightGate() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMarkInitialPreflightAdmissionGrantedPersists(t *testing.T) {
+	resource, _, _, _, c := newPreflightTestObjects(t)
+	var cluster seaplanev1alpha1.Cluster
+	if err := c.Get(context.Background(), types.NamespacedName{
+		Namespace: resource.Spec.Target.Namespace,
+		Name:      resource.Spec.Target.Name,
+	}, &cluster); err != nil {
+		t.Fatal(err)
+	}
+	cluster.Status.Preflight = &seaplanev1alpha1.PreflightStatus{
+		Condition: metav1.Condition{Type: "Preflight", Status: metav1.ConditionTrue, Reason: "ChecksPassed"},
+	}
+
+	reconciler := &ClusterReconciler{Client: c}
+	if err := reconciler.markInitialPreflightAdmissionGranted(context.Background(), &cluster); err != nil {
+		t.Fatalf("markInitialPreflightAdmissionGranted(): %v", err)
+	}
+
+	var got seaplanev1alpha1.Cluster
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(&cluster), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Preflight == nil || !got.Status.Preflight.InitialAdmissionGranted {
+		t.Fatal("initial-admission marker was not persisted")
+	}
+}
+
+func TestEnsurePreflightResourceUsesClusterName(t *testing.T) {
+	resource, _, store, _, c := newPreflightTestObjects(t)
+	var cluster seaplanev1alpha1.Cluster
+	if err := c.Get(context.Background(), types.NamespacedName{
+		Namespace: resource.Spec.Target.Namespace,
+		Name:      resource.Spec.Target.Name,
+	}, &cluster); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &ClusterReconciler{
+		Client:                     c,
+		PreflightPolicy:            preflight.DefaultPolicy(),
+		PreflightConfigFingerprint: resource.Spec.ConfigurationFingerprint,
+		PreflightAssociationStore:  store,
+	}
+	if err := reconciler.ensurePreflightResource(context.Background(), &cluster); err != nil {
+		t.Fatalf("ensurePreflightResource(): %v", err)
+	}
+
+	var got preflight.PreflightResource
+	if err := c.Get(context.Background(), types.NamespacedName{
+		Namespace: cluster.Namespace,
+		Name:      cluster.Name,
+	}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Target.UID != cluster.UID {
+		t.Fatalf("target UID = %q, want %q", got.Spec.Target.UID, cluster.UID)
+	}
+	if got.Spec.Association.ReadStatus != metav1.ConditionTrue ||
+		got.Spec.Association.Association.AssignmentID == "" {
+		t.Fatalf("resolved association snapshot missing from child spec: %+v", got.Spec.Association)
+	}
+	if got.Labels[clusterUIDLabel] != string(cluster.UID) {
+		t.Fatalf("cluster UID label = %q, want %q", got.Labels[clusterUIDLabel], cluster.UID)
+	}
+}
+
+func TestClusterFinalizerDeletesPreflightResourcesByClusterUID(t *testing.T) {
+	resource, _, _, _, c := newPreflightTestObjects(t)
+	clusterUID := string(resource.Spec.Target.UID)
+	legacyChild := &preflight.PreflightResource{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: resource.Namespace,
+			Name:      "preflight-legacy-name",
+			Labels:    map[string]string{clusterUIDLabel: clusterUID},
+		},
+	}
+	if err := c.Create(context.Background(), legacyChild); err != nil {
+		t.Fatalf("create legacy PreflightResource: %v", err)
+	}
+
+	var cluster seaplanev1alpha1.Cluster
+	if err := c.Get(context.Background(), types.NamespacedName{
+		Namespace: resource.Namespace,
+		Name:      resource.Spec.Target.Name,
+	}, &cluster); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &ClusterReconciler{Client: c}
+	result, err := reconciler.cleanupAndRemoveFinalizer(context.Background(), &cluster)
+	if err != nil {
+		t.Fatalf("cleanupAndRemoveFinalizer(): %v", err)
+	}
+	if result.RequeueAfter != 5*time.Second {
+		t.Fatalf("RequeueAfter = %s, want 5s while child deletion settles", result.RequeueAfter)
+	}
+
+	var remaining preflight.PreflightResourceList
+	if err := c.List(context.Background(), &remaining, client.MatchingLabels{clusterUIDLabel: clusterUID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining.Items) != 0 {
+		t.Fatalf("found %d PreflightResources after cleanup, want none", len(remaining.Items))
+	}
+}
+
+func TestPreflightCheckResultsEqualIgnoresInternalTimestamps(t *testing.T) {
+	checkedAt := metav1.NewTime(time.Date(2026, time.December, 8, 15, 23, 53, 0, time.UTC))
+	oldChecks := []preflight.CheckStatus{{
+		Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue,
+		Reason: "RoleAssumable", Message: "The installer role can be assumed",
+		LastCheckTime: checkedAt,
+	}}
+	newChecks := append([]preflight.CheckStatus(nil), oldChecks...)
+	newChecks[0].LastCheckTime = metav1.NewTime(checkedAt.Add(time.Minute))
+	if !preflightCheckResultsEqual(oldChecks, newChecks) {
+		t.Fatal("timestamp-only change should not enqueue the Cluster owner")
+	}
+
+	newChecks[0].Reason = "AssumeRoleDenied"
+	if preflightCheckResultsEqual(oldChecks, newChecks) {
+		t.Fatal("a changed check result should enqueue the Cluster owner")
 	}
 }
 
 func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {
 	resource, _, _, _, client := newPreflightTestObjects(t)
+	for i := range resource.Spec.Policy.Checks {
+		resource.Spec.Policy.Checks[i].GateMode = preflight.GateModeBlock
+	}
+	if err := client.Update(context.Background(), resource); err != nil {
+		t.Fatalf("configure blocking policy: %v", err)
+	}
 	cluster := &seaplanev1alpha1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace:  resource.Spec.Target.Namespace,
@@ -158,7 +384,11 @@ func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {
 	}
 	reconciler := &ClusterReconciler{Client: client}
 
-	resource.Status.InputFingerprint = "current-input"
+	fingerprint, err := inputFingerprint(resource.Spec, resource.Spec.ConfigurationFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource.Status.InputFingerprint = fingerprint
 	resource.Status.RunID = preflight.CurrentRunID()
 	resource.Status.ObservedGeneration = resource.Generation
 	resource.Status.ObservedTargetGeneration = cluster.Generation
@@ -199,23 +429,11 @@ func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if passed {
-		t.Fatal("Cluster must wait for the current operator process to validate it")
-	}
-	if got := clusterPreflightStatus(resource, cluster); got.Phase != preflight.PhasePending {
-		t.Fatalf("status from a prior process must project as Pending, got %s", got.Phase)
-	}
-
-	resource.Status.RunID = preflight.CurrentRunID()
-	if err := client.Status().Update(context.Background(), resource); err != nil {
-		t.Fatal(err)
-	}
-	passed, err = reconciler.blockingPreflightChecksPassed(context.Background(), cluster)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if !passed {
-		t.Fatal("Cluster should proceed after all blocking checks pass")
+		t.Fatal("a current successful result should remain valid after operator restart")
+	}
+	if got := clusterPreflightStatus(resource, cluster); got.Condition.Status != metav1.ConditionTrue {
+		t.Fatalf("status from a prior process should project True, got %s", got.Condition.Status)
 	}
 }
 
@@ -254,6 +472,13 @@ func TestPreflightReconcilerRunsAsynchronouslyAndPersistsEachCheck(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("preflight did not start asynchronously")
 	}
+	var running preflight.PreflightResource
+	if err := client.Get(context.Background(), request, &running); err != nil {
+		t.Fatal(err)
+	}
+	if running.Status.LastRunTime != nil {
+		t.Fatalf("LastRunTime set before completion: %v", running.Status.LastRunTime)
+	}
 
 	// Reconciliation returns while the AWS work is still in progress. Re-entry
 	// for the same resource must not start a duplicate run.
@@ -278,9 +503,99 @@ func TestPreflightReconcilerRunsAsynchronouslyAndPersistsEachCheck(t *testing.T)
 		t.Fatalf("observed configuration fingerprint = %q, want %q",
 			got.Status.ObservedConfigurationFingerprint, resource.Spec.ConfigurationFingerprint)
 	}
+	if got.Status.LastRunTime == nil {
+		t.Fatal("LastRunTime was not set on completion")
+	}
 	if got.Status.RunID != preflight.CurrentRunID() {
 		t.Fatalf("persisted run ID = %q, want %q", got.Status.RunID, preflight.CurrentRunID())
 	}
+}
+
+func TestPreflightReconcilerReusesSuccessfulSnapshotAfterRestart(t *testing.T) {
+	resource, runner, _, _, c := newPreflightTestObjects(t)
+	cfg := preflight.Config{
+		InstallerRole: testRoleConfig(t),
+		Timeout:       5 * time.Second,
+		RetryInterval: time.Minute,
+	}
+	fingerprint, err := inputFingerprint(resource.Spec, cfg.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkedAt := metav1.Now()
+	resource.Status = preflight.PreflightResourceStatus{
+		Phase: preflight.PhaseSucceeded,
+		Checks: resource.Spec.Policy.Apply([]preflight.CheckStatus{
+			{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: checkedAt},
+			{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue, Reason: "RoleAssumable", LastCheckTime: checkedAt},
+		}),
+		LastRunTime:                      &checkedAt,
+		InputFingerprint:                 fingerprint,
+		RunID:                            "previous-process",
+		AttemptID:                        "completed-attempt",
+		ObservedGeneration:               resource.Generation,
+		ObservedTargetGeneration:         resource.Spec.TargetGeneration,
+		ObservedConfigurationFingerprint: resource.Spec.ConfigurationFingerprint,
+	}
+	if err := c.Status().Update(context.Background(), resource); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(context.Background(), &seaplanev1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: resource.Spec.Target.Namespace,
+			Name:      resource.Spec.Target.Name,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciler := &PreflightResourceReconciler{
+		Client: c, APIReader: c, Config: cfg, Runner: runner,
+	}
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: client.ObjectKeyFromObject(resource),
+	})
+	if err != nil {
+		t.Fatalf("Reconcile() after restart: %v", err)
+	}
+	if result != (ctrl.Result{}) {
+		t.Fatalf("successful current snapshot should not rerun after restart: %+v", result)
+	}
+
+	var got preflight.PreflightResource
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(resource), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.RunID != "previous-process" || got.Status.AttemptID != "completed-attempt" {
+		t.Fatalf("successful result was rerun after restart: %+v", got.Status)
+	}
+}
+
+func TestPreflightReconcilerUsesChildSnapshotWithoutTargetRead(t *testing.T) {
+	resource, runner, _, assumer, c := newPreflightTestObjects(t)
+	target := &seaplanev1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: resource.Spec.Target.Namespace,
+			Name:      resource.Spec.Target.Name,
+		},
+	}
+	if err := c.Delete(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	assumer.EXPECT().AssumeInstallerRole(gomock.Any(), gomock.Any(), preflightTestAccountID).Return(nil)
+
+	r := &PreflightResourceReconciler{
+		Client: c, APIReader: c, Runner: runner,
+		Config: preflight.Config{
+			InstallerRole: testRoleConfig(t), Timeout: 5 * time.Second, RetryInterval: time.Minute,
+		},
+		WorkerContext: context.Background(),
+	}
+	request := types.NamespacedName{Namespace: resource.Namespace, Name: resource.Name}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: request}); err != nil {
+		t.Fatalf("Reconcile() without target object: %v", err)
+	}
+	waitForPreflightPhase(t, c, request, preflight.PhaseSucceeded)
 }
 
 func TestPreflightCompletionCannotOverwriteSuccessor(t *testing.T) {
@@ -322,20 +637,11 @@ func TestPreflightCompletionCannotOverwriteSuccessor(t *testing.T) {
 
 func testRoleConfig(t *testing.T) *seaplanecommon.InstallerRoleConfig {
 	t.Helper()
-	cfg := &seaplanecommon.InstallerRoleConfig{
-		FormatVersion: 1, EnvironmentID: "ephemeral-test",
-		JumpRoleARN:               "arn:aws:iam::123456789012:role/installer-jump",
-		InstallerManagedPolicyARN: seaplanecommon.InstallerManagedPolicyARN,
-		TrustTemplateVersion:      seaplanecommon.TrustTemplateVersion,
-		AccountAccess: seaplanecommon.AccountAccessConfig{
-			TableARN:    "arn:aws:dynamodb:us-east-1:123456789012:table/test-account-access",
-			TableRegion: "us-east-1",
-		},
-	}
+	cfg := preflightTestRoleConfig()
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	return cfg
+	return &cfg
 }
 
 func waitForPreflightPhase(t *testing.T, c clientReader, key types.NamespacedName, want preflight.Phase) {

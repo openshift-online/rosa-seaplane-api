@@ -48,11 +48,12 @@ func TestRunnerChecksAssociationThenAssumption(t *testing.T) {
 	assumer := mocks.NewMockRoleAssumer(ctrl)
 	assumer.EXPECT().AssumeInstallerRole(gomock.Any(), association, testAccountID).Return(nil)
 
-	runner, err := NewRunner(cfg, store, assumer)
+	runner, err := NewRunner(cfg, assumer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks := runner.Run(t.Context(), testAccountID)
+	snapshot := ResolveAssociationSnapshot(t.Context(), store, testAccountID)
+	checks := runner.Run(t.Context(), testAccountID, snapshot)
 	if len(checks) != 2 || checks[0].Name != CheckInstallerRoleAssociation ||
 		checks[0].Status != metav1.ConditionTrue ||
 		checks[1].Name != CheckAssumeInstallerRole || checks[1].Status != metav1.ConditionTrue {
@@ -85,11 +86,12 @@ func TestRunnerDoesNotAssumeWhenAssociationIsMissingOrStale(t *testing.T) {
 			store.EXPECT().Get(gomock.Any(), testAccountID).Return(tc.record, tc.readErr)
 			assumer := mocks.NewMockRoleAssumer(ctrl)
 
-			runner, err := NewRunner(cfg, store, assumer)
+			runner, err := NewRunner(cfg, assumer)
 			if err != nil {
 				t.Fatal(err)
 			}
-			checks := runner.Run(t.Context(), testAccountID)
+			snapshot := ResolveAssociationSnapshot(t.Context(), store, testAccountID)
+			checks := runner.Run(t.Context(), testAccountID, snapshot)
 			if checks[0].Reason != tc.wantReason || checks[0].Status != metav1.ConditionFalse ||
 				checks[1].Status != metav1.ConditionUnknown || checks[1].Reason != "AssociationUnavailable" {
 				t.Fatalf("unexpected validation results: %+v", checks)
@@ -122,11 +124,12 @@ func TestRunnerClassifiesRoleAssumptionErrors(t *testing.T) {
 			assumer := mocks.NewMockRoleAssumer(ctrl)
 			assumer.EXPECT().AssumeInstallerRole(gomock.Any(), association, testAccountID).Return(tc.err)
 
-			runner, err := NewRunner(cfg, store, assumer)
+			runner, err := NewRunner(cfg, assumer)
 			if err != nil {
 				t.Fatal(err)
 			}
-			checks := runner.Run(t.Context(), testAccountID)
+			snapshot := ResolveAssociationSnapshot(t.Context(), store, testAccountID)
+			checks := runner.Run(t.Context(), testAccountID, snapshot)
 			if checks[0].Status != metav1.ConditionTrue ||
 				checks[1].Status != tc.wantStatus || checks[1].Reason != tc.wantReason {
 				t.Fatalf("unexpected validation results: %+v", checks)

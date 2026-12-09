@@ -20,32 +20,65 @@ type InstallerRoleAssumer interface {
 
 type Runner struct {
 	config  seaplanecommon.InstallerRoleConfig
-	store   AssociationStore
 	assumer InstallerRoleAssumer
 }
 
-func NewRunner(cfg seaplanecommon.InstallerRoleConfig, store AssociationStore, assumer InstallerRoleAssumer) (*Runner, error) {
+func NewRunner(cfg seaplanecommon.InstallerRoleConfig, assumer InstallerRoleAssumer) (*Runner, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if store == nil || assumer == nil {
-		return nil, errors.New("installer-role association store and assumer are required")
+	if assumer == nil {
+		return nil, errors.New("installer-role assumer is required")
 	}
-	return &Runner{config: cfg, store: store, assumer: assumer}, nil
+	return &Runner{config: cfg, assumer: assumer}, nil
 }
 
-// Run reports the association and STS validations independently. A failed
-// association is never passed to the role assumer.
-func (r *Runner) Run(ctx context.Context, accountID string) []CheckStatus {
-	checkedAt := metav1.NewTime(time.Now().UTC())
-	association, err := r.store.Get(ctx, accountID)
+// ResolveAssociationSnapshot loads and sanitizes the account-access input for
+// the owning controller to persist on PreflightResource.spec.
+func ResolveAssociationSnapshot(ctx context.Context, store AssociationStore, accountID string) AssociationSnapshot {
+	if store == nil {
+		return AssociationSnapshot{
+			ReadStatus:  metav1.ConditionUnknown,
+			ReadReason:  "AssociationReadFailed",
+			ReadMessage: "The installer-role association could not be read; preflight will retry",
+		}
+	}
+	association, err := store.Get(ctx, accountID)
 	if err != nil {
 		status, reason, message := associationFailure(err)
+		return AssociationSnapshot{
+			ReadStatus: status, ReadReason: reason, ReadMessage: message,
+		}
+	}
+	return AssociationSnapshot{
+		ReadStatus:  metav1.ConditionTrue,
+		Association: association,
+	}
+}
+
+// Run reports association and STS validation results from the owner-resolved
+// snapshot. It performs no account-access reads of its own.
+func (r *Runner) Run(ctx context.Context, accountID string, snapshot AssociationSnapshot) []CheckStatus {
+	checkedAt := metav1.NewTime(time.Now().UTC())
+	if snapshot.ReadStatus != metav1.ConditionTrue {
+		status := snapshot.ReadStatus
+		if status == "" {
+			status = metav1.ConditionUnknown
+		}
+		reason := snapshot.ReadReason
+		if reason == "" {
+			reason = "AssociationReadFailed"
+		}
+		message := snapshot.ReadMessage
+		if message == "" {
+			message = "The installer-role association could not be read; preflight will retry"
+		}
 		return []CheckStatus{
 			{Name: CheckInstallerRoleAssociation, Status: status, Reason: reason, Message: message, LastCheckTime: checkedAt},
 			{Name: CheckAssumeInstallerRole, Status: metav1.ConditionUnknown, Reason: "AssociationUnavailable", Message: "Role assumption was not attempted because the installer-role association is unavailable", LastCheckTime: checkedAt},
 		}
 	}
+	association := snapshot.Association
 	if err := association.Validate(r.config.EnvironmentID, accountID); err != nil ||
 		association.ConfigurationRevision != seaplanecommon.ConfigurationRevision(r.config) {
 		return []CheckStatus{
@@ -59,7 +92,7 @@ func (r *Runner) Run(ctx context.Context, accountID string) []CheckStatus {
 		Reason: "AssociationValid", Message: "A current installer-role association is registered for this account",
 		LastCheckTime: checkedAt,
 	}
-	err = r.assumer.AssumeInstallerRole(ctx, association, accountID)
+	err := r.assumer.AssumeInstallerRole(ctx, association, accountID)
 	if err == nil {
 		return []CheckStatus{
 			associationStatus,

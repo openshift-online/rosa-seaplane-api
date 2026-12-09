@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
@@ -131,32 +132,9 @@ func main() {
 		setupLog.Error(err, "Failed to load AWS config")
 		os.Exit(1)
 	}
-	preflightConfig, err := preflight.ConfigFromEnv()
+	preflightRuntime, err := setupPreflightRuntime(awsCfg)
 	if err != nil {
-		setupLog.Error(err, "Failed to load installer-role preflight configuration")
-		os.Exit(1)
-	}
-	tableAWSConfig := awsCfg.Copy()
-	tableAWSConfig.Region = preflightConfig.InstallerRole.AccountAccess.TableRegion
-	associationDB := dynamodb.NewFromConfig(tableAWSConfig)
-	associationReader, err := seaplanecommon.NewDynamoDBAssociationReader(associationDB, *preflightConfig.InstallerRole)
-	if err != nil {
-		setupLog.Error(err, "Failed to configure installer-role association reader")
-		os.Exit(1)
-	}
-	roleAssumer, err := seaplanecommon.NewAssumerWithLogger(
-		awsCfg,
-		*preflightConfig.InstallerRole,
-		nil,
-		ctrl.Log.WithName("installer-role-assumption"),
-	)
-	if err != nil {
-		setupLog.Error(err, "Failed to configure installer-role assumption")
-		os.Exit(1)
-	}
-	preflightRunner, err := preflight.NewRunner(*preflightConfig.InstallerRole, associationReader, roleAssumer)
-	if err != nil {
-		setupLog.Error(err, "Failed to configure preflight runner")
+		setupLog.Error(err, "Failed to configure installer-role preflight")
 		os.Exit(1)
 	}
 	preflightPolicy := preflight.DefaultPolicy()
@@ -240,7 +218,8 @@ func main() {
 		StatusEvents:               clusterStatusEvents,
 		EventRouter:                eventRouter,
 		PreflightPolicy:            preflightPolicy,
-		PreflightConfigFingerprint: preflightConfig.Fingerprint(),
+		PreflightConfigFingerprint: preflightRuntime.config.Fingerprint(),
+		PreflightAssociationStore:  preflightRuntime.associationStore,
 		MaxConcurrentReconciles:    maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "cluster")
@@ -250,8 +229,8 @@ func main() {
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
-		Config:                  preflightConfig,
-		Runner:                  preflightRunner,
+		Config:                  preflightRuntime.config,
+		Runner:                  preflightRuntime.runner,
 		WorkerContext:           signalCtx,
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
@@ -384,6 +363,47 @@ func startMetricsServer(ctx context.Context, addr string) error {
 		_ = srv.Close()
 	}()
 	return nil
+}
+
+type preflightDependencies struct {
+	config           preflight.Config
+	associationStore preflight.AssociationStore
+	runner           *preflight.Runner
+}
+
+func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
+	cfg, err := preflight.ConfigFromEnv()
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("load installer-role preflight configuration: %w", err)
+	}
+
+	tableAWSConfig := awsCfg.Copy()
+	tableAWSConfig.Region = cfg.InstallerRole.AccountAccess.TableRegion
+	associationDB := dynamodb.NewFromConfig(tableAWSConfig)
+	associationReader, err := seaplanecommon.NewDynamoDBAssociationReader(associationDB, *cfg.InstallerRole)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure installer-role association reader: %w", err)
+	}
+
+	roleAssumer, err := seaplanecommon.NewAssumerWithLogger(
+		awsCfg,
+		*cfg.InstallerRole,
+		nil,
+		ctrl.Log.WithName("installer-role-assumption"),
+	)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure installer-role assumption: %w", err)
+	}
+	runner, err := preflight.NewRunner(*cfg.InstallerRole, roleAssumer)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure preflight runner: %w", err)
+	}
+
+	return preflightDependencies{
+		config:           cfg,
+		associationStore: associationReader,
+		runner:           runner,
+	}, nil
 }
 
 // buildProtectedRepositoryPrefixes parses PROTECTED_REPOSITORY_PREFIXES, a

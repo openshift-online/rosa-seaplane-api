@@ -4,19 +4,20 @@ import (
 	"encoding/json"
 	"testing"
 
-	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestPreflightResourceStatusEmbedsSharedPreflightStatus(t *testing.T) {
+func TestPreflightResourceStatusKeepsExecutionStateInternal(t *testing.T) {
+	checkedAt := metav1.Now()
 	status := PreflightResourceStatus{
-		PreflightStatus: seaplanev1alpha1.PreflightStatus{
-			Phase: seaplanev1alpha1.PreflightPhaseFailed,
-			Checks: []CheckStatus{{
-				Name:   CheckAssumeInstallerRole,
-				Status: "False",
-				Reason: "AssumeRoleDenied",
-			}},
-		},
+		Phase: PhaseFailed,
+		Checks: []CheckStatus{{
+			Name:          CheckAssumeInstallerRole,
+			Status:        "False",
+			Reason:        "AssumeRoleDenied",
+			LastCheckTime: checkedAt,
+		}},
+		LastRunTime:      &checkedAt,
 		InputFingerprint: "internal-only-fingerprint",
 	}
 	data, err := json.Marshal(status)
@@ -28,11 +29,18 @@ func TestPreflightResourceStatusEmbedsSharedPreflightStatus(t *testing.T) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := record["PreflightStatus"]; ok {
-		t.Fatalf("shared status was nested instead of flattened: %s", data)
-	}
 	if string(record["phase"]) != `"Failed"` || len(record["checks"]) == 0 {
-		t.Fatalf("shared preflight fields missing from internal status JSON: %s", data)
+		t.Fatalf("internal execution fields missing from status JSON: %s", data)
+	}
+	if _, ok := record["lastRunTime"]; !ok {
+		t.Fatalf("internal LastRunTime missing from status JSON: %s", data)
+	}
+	var checks []map[string]json.RawMessage
+	if err := json.Unmarshal(record["checks"], &checks); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := checks[0]["lastCheckTime"]; !ok {
+		t.Fatalf("internal LastCheckTime missing from check status JSON: %s", data)
 	}
 	if string(record["inputFingerprint"]) != `"internal-only-fingerprint"` {
 		t.Fatalf("internal status field missing from JSON: %s", data)

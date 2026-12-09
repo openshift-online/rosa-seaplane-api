@@ -6,19 +6,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// PreflightCheckStatus is the latest result for one preflight check.
+// PreflightCheckStatus is the latest public result for one preflight check.
 type PreflightCheckStatus struct {
 	// Name identifies the preflight check.
 	Name string `json:"name"`
-	// Status is True when the check passed, False when it failed, or Unknown
+	// Result is True when the check passed, False when it failed, or Unknown
 	// when the check could not be completed.
 	// +kubebuilder:validation:Enum=True;False;Unknown
-	Status metav1.ConditionStatus `json:"status"`
+	Result metav1.ConditionStatus `json:"result"`
 	// Reason is a machine-readable explanation of the result.
 	Reason string `json:"reason"`
 	// Message is a sanitized human-readable explanation of the result.
 	// +optional
 	Message string `json:"message,omitempty"`
-	// LastCheckTime is when this check was last evaluated.
-	LastCheckTime metav1.Time `json:"lastCheckTime"`
 }

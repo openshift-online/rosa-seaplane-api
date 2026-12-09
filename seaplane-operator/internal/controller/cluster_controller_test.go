@@ -66,7 +66,7 @@ var _ = Describe("Cluster Controller", func() {
 				clusterUID = string(resource.UID)
 				preflightResource := &preflight.PreflightResource{ObjectMeta: metav1.ObjectMeta{
 					Namespace: testNS,
-					Name:      preflight.ResourceNameForClusterUID(resource.UID),
+					Name:      resource.Name,
 				}}
 				_ = k8sClient.Delete(ctx, preflightResource)
 				controllerutil.RemoveFinalizer(resource, clusterFinalizer)
@@ -138,8 +138,9 @@ var _ = Describe("Cluster Controller", func() {
 			var got preflight.PreflightResource
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Namespace: testNS,
-				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+				Name:      cluster.Name,
 			}, &got)).To(Succeed())
+			Expect(got.Name).To(Equal(cluster.Name))
 			Expect(got.Spec.AccountID).To(Equal("123456789012"))
 			Expect(got.Spec.Target).To(Equal(preflight.TargetReference{
 				APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
@@ -441,7 +442,8 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: clusterName}, &updated)).To(Succeed())
 			Expect(updated.Spec.DNSReservationID).NotTo(BeEmpty())
 			Expect(updated.Status.Preflight).NotTo(BeNil())
-			Expect(updated.Status.Preflight.Phase).To(Equal(seaplanev1alpha1.PreflightPhasePending))
+			Expect(updated.Status.Preflight.Condition.Type).To(Equal("Preflight"))
+			Expect(updated.Status.Preflight.Condition.Status).To(Equal(metav1.ConditionUnknown))
 
 			var reservation seaplanev1alpha1.DNSReservation
 			reservationKey := types.NamespacedName{
@@ -509,6 +511,7 @@ var _ = Describe("Cluster Controller", func() {
 				Dynamo:                     fd,
 				RegionalConfig:             render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1"},
 				PreflightConfigFingerprint: "test-config-fingerprint",
+				PreflightPolicy:            blockingTestPreflightPolicy(),
 			}
 			request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName}}
 			_, err := reconciler.Reconcile(ctx, request)
@@ -522,18 +525,19 @@ var _ = Describe("Cluster Controller", func() {
 			var preflightResource preflight.PreflightResource
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Namespace: testNS,
-				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
+				Name:      cluster.Name,
 			}, &preflightResource)).To(Succeed())
 			checkedAt := metav1.Now()
+			inputFP, fpErr := inputFingerprint(preflightResource.Spec, preflightResource.Spec.ConfigurationFingerprint)
+			Expect(fpErr).NotTo(HaveOccurred())
 			preflightResource.Status = preflight.PreflightResourceStatus{
-				PreflightStatus: seaplanev1alpha1.PreflightStatus{
-					Phase: preflight.PhaseSucceeded,
-					Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
-						{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: checkedAt},
-						{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue, Reason: "RoleAssumable", LastCheckTime: checkedAt},
-					}),
-				},
-				InputFingerprint:                 "current-input",
+				Phase: preflight.PhaseSucceeded,
+				Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
+					{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: checkedAt},
+					{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue, Reason: "RoleAssumable", LastCheckTime: checkedAt},
+				}),
+				LastRunTime:                      &checkedAt,
+				InputFingerprint:                 inputFP,
 				RunID:                            preflight.CurrentRunID(),
 				ObservedGeneration:               preflightResource.Generation,
 				ObservedTargetGeneration:         preflightResource.Spec.TargetGeneration,
@@ -1014,7 +1018,15 @@ func mustParseCIDR(s string) ipnet.IPNet {
 func nonBlockingTestPreflightPolicy() preflight.Policy {
 	policy := preflight.DefaultPolicy()
 	for i := range policy.Checks {
-		policy.Checks[i].Blocking = false
+		policy.Checks[i].GateMode = preflight.GateModeObserve
+	}
+	return policy
+}
+
+func blockingTestPreflightPolicy() preflight.Policy {
+	policy := preflight.DefaultPolicy()
+	for i := range policy.Checks {
+		policy.Checks[i].GateMode = preflight.GateModeBlock
 	}
 	return policy
 }

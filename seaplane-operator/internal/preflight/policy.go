@@ -7,12 +7,21 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// CheckPolicy determines whether a check must pass before Cluster resources
-// can be rendered. Non-blocking checks remain visible in status but do not
-// hold provisioning.
+// GateMode determines whether a check blocks initial Cluster admission.
+type GateMode string
+
+const (
+	GateModeObserve GateMode = "Observe"
+	GateModeBlock   GateMode = "Block"
+)
+
+// CheckPolicy determines how a check participates in Cluster admission.
 type CheckPolicy struct {
-	Name     string `json:"name"`
-	Blocking bool   `json:"blocking"`
+	Name string `json:"name"`
+	// GateMode is Observe to report the result without gating, or Block to
+	// require a passing result for initial admission.
+	// +kubebuilder:validation:Enum=Observe;Block
+	GateMode GateMode `json:"gateMode"`
 }
 
 // Policy is the configured gating behavior for a PreflightResource.
@@ -20,12 +29,16 @@ type Policy struct {
 	Checks []CheckPolicy `json:"checks"`
 }
 
-// DefaultPolicy requires both installer-role checks to pass before Cluster
-// provisioning proceeds.
+// DefaultPolicy is the current code-defined preflight check set. Its checks
+// default to Observe and publish results without gating Cluster admission.
+//
+// TODO: Externalize the check catalog and per-check GateMode settings to
+// operator configuration so future checks can independently choose Observe or
+// Block.
 func DefaultPolicy() Policy {
 	return Policy{Checks: []CheckPolicy{
-		{Name: CheckInstallerRoleAssociation, Blocking: true},
-		{Name: CheckAssumeInstallerRole, Blocking: true},
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeObserve},
+		{Name: CheckAssumeInstallerRole, GateMode: GateModeObserve},
 	}}
 }
 
@@ -33,7 +46,15 @@ func (p Policy) effective() Policy {
 	if len(p.Checks) == 0 {
 		return DefaultPolicy()
 	}
-	return p
+	result := p
+	result.Checks = append([]CheckPolicy(nil), p.Checks...)
+	for i := range result.Checks {
+		if result.Checks[i].GateMode == "" {
+			// A missing mode in a previously persisted POC policy is Observe.
+			result.Checks[i].GateMode = GateModeObserve
+		}
+	}
+	return result
 }
 
 // Validate ensures policy entries have unique, non-empty check names.
@@ -42,6 +63,9 @@ func (p Policy) Validate() error {
 	for _, check := range p.Checks {
 		if check.Name == "" {
 			return fmt.Errorf("preflight policy check name is required")
+		}
+		if check.GateMode != "" && check.GateMode != GateModeObserve && check.GateMode != GateModeBlock {
+			return fmt.Errorf("unsupported preflight gate mode %q for check %q", check.GateMode, check.Name)
 		}
 		if _, exists := seen[check.Name]; exists {
 			return fmt.Errorf("duplicate preflight policy for check %q", check.Name)
@@ -81,7 +105,7 @@ func (p Policy) Apply(checks []CheckStatus) []CheckStatus {
 		}
 		check.Status = metav1.ConditionUnknown
 		check.Reason = "MissingCheckPolicy"
-		check.Message = "No blocking policy is configured for this preflight check"
+		check.Message = "No gate mode is configured for this preflight check"
 		if check.LastCheckTime.IsZero() {
 			check.LastCheckTime = metav1.NewTime(time.Now().UTC())
 		}
@@ -108,7 +132,7 @@ func (p Policy) PendingChecks() []CheckStatus {
 
 func (p Policy) HasBlockingChecks() bool {
 	for _, policy := range p.effective().Checks {
-		if policy.Blocking {
+		if policy.GateMode == GateModeBlock {
 			return true
 		}
 	}
@@ -132,13 +156,13 @@ func (p Policy) BlockingChecksPassed(checks []CheckStatus) bool {
 			return false
 		}
 		statusByName[check.Name] = check.Status
-		if policy.Blocking && check.Status != metav1.ConditionTrue {
+		if policy.GateMode == GateModeBlock && check.Status != metav1.ConditionTrue {
 			return false
 		}
 	}
 
 	for _, policy := range p.Checks {
-		if !policy.Blocking {
+		if policy.GateMode != GateModeBlock {
 			continue
 		}
 		status, exists := statusByName[policy.Name]

@@ -1,33 +1,33 @@
 package preflight
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestDefaultPolicyBlocksOnBothInstallerRoleChecks(t *testing.T) {
+func TestDefaultPolicyObservesBothInstallerRoleChecks(t *testing.T) {
 	policy := DefaultPolicy()
+	if policy.HasBlockingChecks() {
+		t.Fatal("default installer-role checks must be informative only")
+	}
 	checks := policy.PendingChecks()
-	if policy.BlockingChecksPassed(checks) {
-		t.Fatal("pending blocking checks must hold provisioning")
+	if !policy.BlockingChecksPassed(checks) {
+		t.Fatal("pending Observe checks must not hold provisioning")
 	}
 
-	checks[0].Status = metav1.ConditionTrue
-	if policy.BlockingChecksPassed(checks) {
-		t.Fatal("provisioning must wait for every blocking check")
-	}
-	checks[1].Status = metav1.ConditionTrue
+	checks[0].Status = metav1.ConditionFalse
 	if !policy.BlockingChecksPassed(checks) {
-		t.Fatal("provisioning should proceed after both blocking checks pass")
+		t.Fatal("failed Observe checks must not hold provisioning")
 	}
 }
 
 func TestPolicyAllowsFailedNonBlockingChecks(t *testing.T) {
 	policy := Policy{Checks: []CheckPolicy{
-		{Name: CheckInstallerRoleAssociation, Blocking: true},
-		{Name: CheckAssumeInstallerRole, Blocking: false},
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeBlock},
+		{Name: CheckAssumeInstallerRole, GateMode: GateModeObserve},
 	}}
 	checks := []CheckStatus{
 		{Name: CheckInstallerRoleAssociation, Status: metav1.ConditionTrue},
@@ -39,7 +39,10 @@ func TestPolicyAllowsFailedNonBlockingChecks(t *testing.T) {
 }
 
 func TestPolicyFailsClosedForMissingOrUnconfiguredChecks(t *testing.T) {
-	policy := DefaultPolicy()
+	policy := Policy{Checks: []CheckPolicy{
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeBlock},
+		{Name: CheckAssumeInstallerRole, GateMode: GateModeBlock},
+	}}
 	if policy.BlockingChecksPassed(nil) {
 		t.Fatal("missing blocking checks must hold provisioning")
 	}
@@ -65,10 +68,42 @@ func TestPolicyFailsClosedForMissingOrUnconfiguredChecks(t *testing.T) {
 
 func TestPolicyValidateRejectsDuplicateCheckNames(t *testing.T) {
 	policy := Policy{Checks: []CheckPolicy{
-		{Name: CheckInstallerRoleAssociation, Blocking: true},
-		{Name: CheckInstallerRoleAssociation, Blocking: false},
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeBlock},
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeObserve},
 	}}
 	if err := policy.Validate(); err == nil {
 		t.Fatal("expected duplicate check policy to be rejected")
+	}
+}
+
+func TestPolicyDefaultsMissingGateModeToObserve(t *testing.T) {
+	policy := Policy{Checks: []CheckPolicy{{Name: CheckInstallerRoleAssociation}}}
+	if err := policy.Validate(); err != nil {
+		t.Fatalf("Validate(): %v", err)
+	}
+	if policy.HasBlockingChecks() {
+		t.Fatal("missing gate mode must default to Observe")
+	}
+}
+
+func TestPolicyReadsLegacyBlockingFieldAsObserve(t *testing.T) {
+	var policy Policy
+	if err := json.Unmarshal([]byte(`{"checks":[{"name":"InstallerRoleAssociation","blocking":true}]}`), &policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Validate(); err != nil {
+		t.Fatalf("legacy policy should remain readable: %v", err)
+	}
+	if policy.HasBlockingChecks() {
+		t.Fatal("legacy boolean policy should default to Observe during migration")
+	}
+}
+
+func TestPolicyValidateRejectsUnknownGateMode(t *testing.T) {
+	policy := Policy{Checks: []CheckPolicy{{
+		Name: CheckInstallerRoleAssociation, GateMode: "ReportOnlyMaybe",
+	}}}
+	if err := policy.Validate(); err == nil {
+		t.Fatal("expected unknown gate mode to be rejected")
 	}
 }

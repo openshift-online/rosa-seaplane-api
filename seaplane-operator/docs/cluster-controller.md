@@ -27,18 +27,20 @@ sequenceDiagram
     API->>PG: Create Cluster CR
     CC->>PG: Watch detects new Cluster
     CC->>PG: Add finalizer (seaplane.io/cluster), requeue
-    CC->>PG: Create owned PreflightResource for Cluster UID/generation
+    CC->>PG: Create owned PreflightResource named after Cluster
     PG-->>PF: Watch detects new PreflightResource
     par preflight validation and placement
-        PF->>DDB: Read account association and verify account/environment/revision
-        PF->>STS: Assume jump role, then installer role with account ExternalId
+        CC->>DDB: Resolve account-association snapshot into child spec
+        PF->>STS: Assume jump role, then installer role from snapshot
         PF->>PG: Write per-check results to PreflightResource.status
+        CC->>PG: Owns watch receives result changes
     and placement allocation
         PC->>PG: Watch detects Cluster without Placement
         PC->>PG: Create Placement CR (mc=mc01, phase=Bound)
         CC->>PG: Detect Bound Placement
     end
-    CC->>PG: Wait until all blocking preflight checks pass
+    CC->>PG: If not admitted, wait for Block checks on render snapshot
+    CC->>PG: Persist initialAdmissionGranted before first ApplyDesire
     CC->>CC: Generate resource manifests (6 base + conditional)
     CC->>DDB: Write ApplyDesires (specs table)
     CC->>DDB: Write 1 ReadDesire for HostedCluster status
@@ -54,34 +56,33 @@ sequenceDiagram
 ### Reconcile Steps
 
 1. **Finalizer**: Adds `seaplane.io/cluster` finalizer on first reconcile, requeues
-2. **Preflight resource**: Creates one operator-owned `PreflightResource` for the Cluster UID and generation. Its separate reconciler runs checks asynchronously and persists each result in `PreflightResource.status`.
+2. **Preflight resource**: Creates one operator-owned `PreflightResource` named after the Cluster. Its spec contains the target and owner-resolved account-association snapshot; its separate reconciler runs checks asynchronously and persists results and internal timestamps in child status.
 3. **Placement lookup**: Waits for a Bound Placement (created by Placement controller)
-4. **Blocking preflight gate**: Waits until each check marked blocking in `PreflightResource.spec.policy` has passed. Failed or indeterminate blocking checks are retried and hold rendering.
+4. **Initial preflight gate**: Before the Cluster's first ApplyDesire only, waits for each `Block` check to pass for the same Cluster/dependency snapshot used for rendering. Persists `status.preflight.initialAdmissionGranted` before submitting ApplyDesires.
 5. **Manifest generation**: Generates base and conditional Kubernetes manifests (see below)
 6. **ApplyDesires**: Writes one ApplyDesire per manifest to `{mc}-specs-applydesires`
 7. **ReadDesire**: Creates a ReadDesire for the HostedCluster to get status feedback
 8. **Status propagation**: Reads status from DynamoDB, propagates conditions/endpoint/version to Cluster CR
-9. **Requeue**: Requeues every 5 minutes as a fallback; GSI two-speed polling via EventRouter provides the primary notification path (~15s latency)
+9. **Requeue**: Requeues every 5 minutes as a fallback; GSI two-speed polling via EventRouter provides the primary DynamoDB status path (~15s latency). The owned PreflightResource watch wakes the Cluster on check-result changes.
 
 The current preflight validates the account/environment association in the shared
 DynamoDB table and confirms the operator can assume the associated installer
 role through the configured jump role using the account ID as ExternalId. The
-association and role-assumption results are separate checks; both block
-HyperShift resource rendering by default. The policy is stored in the internal
-resource's spec, while check outcomes are stored in its status. The operator
-projects the current phase, check results, and last run time to
-`Cluster.status.preflight`; the internal resource remains the source of truth
-for the provisioning gate. It is stored in SeaplaneDB and excluded from customer
-REST routes, public OpenAPI, and generated client SDKs.
+association and role-assumption results are separate checks; both are
+`Observe` by default so account-role association is not yet required for Cluster
+creation. The public `Cluster.status.preflight` block contains one aggregate
+condition and a per-check list (`name`, `result`, `reason`, `message`); run/check
+timestamps and execution phase remain on the internal resource. The
+PreflightResource is stored in SeaplaneDB and excluded from customer REST
+routes, public OpenAPI, and generated client SDKs.
 
-The gate intentionally applies to existing placed Clusters as well as new ones.
-While any blocking check is missing, stale, failed, or indeterminate, the operator
-continues to report preflight status but pauses both publishing desired state and
-refreshing management-cluster status from DynamoDB. Existing management-cluster
-resources are not removed by the gate. Reconciliation resumes when all blocking
-checks pass for the current Cluster generation and operator process. Register
-and verify installer-role associations for existing accounts before deploying
-the gate so they can pass the rollout recheck without waiting for account setup.
+The gate applies only before initial admission. Once
+`initialAdmissionGranted` is set, later Cluster edits, upgrades, parent/access
+changes, and failed periodic checks continue to publish status but do not hold
+ApplyDesires. During rollout, Clusters already in `Provisioning` or `Ready`, or
+with `Synced=True`, are initialized as admitted rather than retroactively gated.
+Unadmitted Clusters still need a valid installer-role association to pass their
+initial gate. The marker does not remove existing management-cluster resources.
 
 See the [Preflight Controller documentation](preflight-controller.md) for its
 status, retry, configuration, and concurrency behavior.
