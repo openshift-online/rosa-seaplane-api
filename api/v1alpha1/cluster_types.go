@@ -86,6 +86,14 @@ type ClusterSpec struct {
 	// +optional
 	Tags map[string]string `json:"tags,omitempty"`
 
+	// ImageMirrors are customer-configured Day 2 image mirrors (IDMS entries).
+	// They are managed through the image-mirrors API and merged into the
+	// rendered HostedCluster by the operator.
+	// +k8s:openapi-gen=false
+	// +seaplane:write-mode=service-set
+	// +optional
+	ImageMirrors []ImageMirror `json:"imageMirrors,omitempty"`
+
 	// AccountID is the AWS account that owns this cluster.
 	// +k8s:openapi-gen=false
 	// +seaplane:write-mode=service-set
@@ -329,4 +337,41 @@ type AWSPlatformSpec struct {
 	// +kubebuilder:validation:Pattern=`^https://sqs(-fips)?\.([a-z0-9-]+)\.amazonaws\.com/[0-9]{12}/[a-zA-Z0-9_-]+(\.fifo)?$`
 	// +optional
 	TerminationHandlerQueueURL string `json:"terminationHandlerQueueURL,omitempty"`
+}
+
+// ImageMirrorTypeDigest is the only supported image mirror type.
+const ImageMirrorTypeDigest = "digest"
+
+// ImageMirror is a customer-configured Day 2 image mirror entry. It is stored
+// as service-set state on the Cluster and merged into the rendered
+// HostedCluster.spec.imageContentSources by the operator.
+type ImageMirror struct {
+	// ID is the customer-provided unique identifier for this mirror.
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	ID string `json:"id"`
+
+	// Type specifies the mirror type; only "digest" is supported.
+	// +kubebuilder:validation:Enum=digest
+	// +kubebuilder:default="digest"
+	// +optional
+	Type string `json:"type,omitempty"`
+
+	// Source is the registry repository that is mirrored.
+	// +kubebuilder:validation:MaxLength=255
+	// +required
+	Source string `json:"source"`
+
+	// Mirrors are the registry repositories that serve the source.
+	// +kubebuilder:validation:MaxItems=255
+	// +required
+	Mirrors []string `json:"mirrors"`
+
+	// CreationTimestamp is when the mirror entry was created.
+	// +optional
+	CreationTimestamp *metav1.Time `json:"creationTimestamp,omitempty"`
+
+	// LastUpdateTimestamp is when the mirror entry was last updated.
+	// +optional
+	LastUpdateTimestamp *metav1.Time `json:"lastUpdateTimestamp,omitempty"`
 }

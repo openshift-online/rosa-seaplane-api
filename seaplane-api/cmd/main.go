@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/server"
 )
 
@@ -114,6 +116,30 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	cfg.Regional.OIDCIssuerBaseURL = oidcIssuerBaseURL
 	cfg.Regional.DefaultClusterExpiration = defaultClusterExpiration
+	if raw := os.Getenv("SERVICE_IMAGE_CONTENT_SOURCES"); raw != "" {
+		sources, err := imagecontent.ParseJSON([]byte(raw))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid SERVICE_IMAGE_CONTENT_SOURCES: %v\n", err)
+			os.Exit(1)
+		}
+		cfg.Regional.ServiceImageContentSources = sources
+	}
+	loadProtectedRepositoryPrefixes(cfg)
+	if os.Getenv("ECR_MIRROR_ENABLED") == "true" {
+		cfg.Regional.ECRMirrorRegistryAccount = os.Getenv("ECR_MIRROR_REGISTRY_ACCOUNT")
+		cfg.Regional.ECRMirrorRegistryRegion = os.Getenv("ECR_MIRROR_REGISTRY_REGION")
+		cfg.Regional.ECRMirrorRepository = os.Getenv("ECR_MIRROR_REPOSITORY")
+		for _, source := range strings.Split(os.Getenv("ECR_MIRROR_SOURCES"), ",") {
+			if source = strings.TrimSpace(source); source != "" {
+				cfg.Regional.ECRMirrorSources = append(cfg.Regional.ECRMirrorSources, source)
+			}
+		}
+		if cfg.Regional.ECRMirrorRegistryAccount == "" || cfg.Regional.ECRMirrorRegistryRegion == "" ||
+			cfg.Regional.ECRMirrorRepository == "" || len(cfg.Regional.ECRMirrorSources) == 0 {
+			fmt.Fprintln(os.Stderr, "ECR_MIRROR_ENABLED requires ECR_MIRROR_REGISTRY_ACCOUNT, ECR_MIRROR_REGISTRY_REGION, ECR_MIRROR_REPOSITORY and ECR_MIRROR_SOURCES")
+			os.Exit(1)
+		}
+	}
 	cfg.Server.APIPort = apiPort
 	cfg.Server.HealthPort = healthPort
 	cfg.Server.MetricsPort = metricsPort
@@ -200,6 +226,22 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// loadProtectedRepositoryPrefixes applies PROTECTED_REPOSITORY_PREFIXES to cfg,
+// exiting with an error message when the value is invalid. Unset keeps the
+// built-in protected registry namespaces.
+func loadProtectedRepositoryPrefixes(cfg *config.Config) {
+	raw := os.Getenv("PROTECTED_REPOSITORY_PREFIXES")
+	if raw == "" {
+		return
+	}
+	prefixes, err := imagecontent.ParseProtectedRepositoryPrefixes(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid PROTECTED_REPOSITORY_PREFIXES: %v\n", err)
+		os.Exit(1)
+	}
+	cfg.Regional.ProtectedRepositoryPrefixes = prefixes
 }
 
 func createLogger(level, format string) *slog.Logger {

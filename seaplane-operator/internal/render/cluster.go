@@ -16,6 +16,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
 )
 
@@ -24,7 +25,9 @@ import (
 // (e.g. "f7a3.0.openshiftapps.com"). hcpSlot is the Placement's HCP slot the
 // control plane runs on.
 func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal bool,
-	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32) ([]Resource, error) {
+	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32,
+	serviceImageContentSources []hypershiftv1beta1.ImageContentSource, protectedPrefixes ...[]string) ([]Resource, error) {
+	prefixes := protectedPrefixesFrom(protectedPrefixes)
 	clusterID, ns, err := managementClusterIdentity(cluster)
 	if err != nil {
 		return nil, err
@@ -35,7 +38,7 @@ func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal 
 		return nil, fmt.Errorf("cluster %s/%s has no valid HostedCluster name", cluster.Namespace, cluster.Name)
 	}
 
-	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, oidcSigningKeyExternal, baseDomain, controlPlaneOperatorImage, ecrMirror, hcpSlot)
+	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, oidcSigningKeyExternal, baseDomain, controlPlaneOperatorImage, ecrMirror, hcpSlot, serviceImageContentSources, prefixes)
 	if err != nil {
 		return nil, err
 	}
@@ -294,8 +297,20 @@ func ingressServingCert(clusterID, hostedClusterName, baseDomain, ns string) Res
 	}
 }
 
+// protectedPrefixesFrom normalizes the variadic protected-prefix override;
+// empty or missing falls back to the built-in default list.
+func protectedPrefixesFrom(overrides [][]string) []string {
+	for _, override := range overrides {
+		if len(override) > 0 {
+			return override
+		}
+	}
+	return nil
+}
+
 func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClusterName string, oidcSigningKeyExternal bool,
-	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32) (Resource, error) {
+	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32,
+	serviceImageContentSources []hypershiftv1beta1.ImageContentSource, protectedPrefixes []string) (Resource, error) {
 	clusterName := cluster.Name // customer-facing identity
 	apiHost := fmt.Sprintf("api.%s.%s", hostedClusterName, baseDomain)
 
@@ -429,9 +444,29 @@ func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClust
 		hcSpec.ServiceAccountSigningKey = nil
 	}
 
-	// ECR mirror: platform-managed imageContentSources for zero-egress environments.
-	if ics := ecrImageContentSources(ecrMirror); len(ics) > 0 {
+	// imageContentSources is service-owned: the optional ECR mirror for
+	// zero-egress environments plus any configured service entries. Widen the
+	// effective list only when service entries exist; otherwise keep whatever
+	// the service-set field already carries untouched.
+	customerEntries, err := customerImageContentSources(cluster.Spec.ImageMirrors)
+	if err != nil {
+		return Resource{}, fmt.Errorf("converting image mirrors for cluster %s/%s: %w", ns, clusterName, err)
+	}
+	serviceEntries, err := PlatformImageContentSources(ecrMirror, serviceImageContentSources)
+	if err != nil {
+		return Resource{}, fmt.Errorf("resolving platform image content sources for cluster %s/%s: %w", ns, clusterName, err)
+	}
+	if len(serviceEntries) > 0 || len(customerEntries) > 0 {
+		combinedService := append(cloneImageContentSources(hcSpec.ImageContentSources), serviceEntries...)
+		ics, mergeErr := mergeImageContentSources(combinedService, customerEntries, protectedPrefixes)
+		if mergeErr != nil {
+			return Resource{}, fmt.Errorf("merging image content sources for cluster %s/%s: %w", ns, clusterName, mergeErr)
+		}
 		hcSpec.ImageContentSources = ics
+	} else if sizeErr := imagecontent.ValidateSerializedSize(hcSpec.ImageContentSources); sizeErr != nil {
+		// Pass-through entries from the service-set field still land in the
+		// DynamoDB HostedCluster item; keep the same size budget.
+		return Resource{}, fmt.Errorf("validating image content sources for cluster %s/%s: %w", ns, clusterName, sizeErr)
 	}
 
 	annotations := map[string]string{

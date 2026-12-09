@@ -452,7 +452,7 @@ func (r *ClusterReconciler) reconcilePlacedCluster(ctx context.Context, req ctrl
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve oidc signing key mode: %w", err)
 	}
-	resources, err := render.ClusterResources(cluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, r.RegionalConfig.ECRMirror, placement.Spec.HCPSlot)
+	resources, err := render.ClusterResources(cluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, r.RegionalConfig.ECRMirror, placement.Spec.HCPSlot, r.RegionalConfig.ServiceImageContentSources, r.RegionalConfig.ProtectedRepositoryPrefixes)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
 	}
@@ -637,7 +637,12 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 		return ctrl.Result{}, fmt.Errorf("resolve oidc signing key mode: %w", err)
 	}
 	// Delete desires carry only each resource's identity, so the HCP slot doesn't matter.
-	resources, err := render.ClusterResources(cluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, r.RegionalConfig.ECRMirror, 0)
+	// Ignore image content sources and platform mirror configuration so a customer mirror
+	// that now collides with regional configuration cannot block HostedCluster cleanup.
+	deleteCluster := cluster.DeepCopy()
+	deleteCluster.Spec.ImageMirrors = nil
+	deleteCluster.Spec.HostedCluster.ImageContentSources = nil
+	resources, err := render.ClusterResources(deleteCluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, render.ECRMirrorConfig{}, 0, nil)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
 	}

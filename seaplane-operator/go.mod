@@ -4,6 +4,9 @@ go 1.26.3
 
 replace (
 	github.com/openshift-online/rosa-seaplane-api/api => ../api
+	github.com/openshift-online/rosa-seaplane-api/featuregate => ../featuregate
+	github.com/openshift-online/rosa-seaplane-api/hack/api-codegen => ../hack/api-codegen
+	github.com/openshift-online/rosa-seaplane-api/seaplane-api => ../seaplane-api
 	github.com/openshift-online/rosa-seaplane-api/seaplane-db => ../seaplane-db
 )
 
@@ -21,6 +24,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.32.1
 	github.com/onsi/gomega v1.43.0
 	github.com/openshift-online/rosa-seaplane-api/api v0.0.0
+	github.com/openshift-online/rosa-seaplane-api/seaplane-api v0.0.0
 	github.com/openshift-online/rosa-seaplane-api/seaplane-db v0.0.0
 	github.com/openshift-online/rosa-seaplane-kube-applier v1.0.3
 	github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo v1.0.3

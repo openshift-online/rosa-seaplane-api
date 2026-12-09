@@ -28,6 +28,7 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
 	seaplanedb "github.com/openshift-online/rosa-seaplane-api/seaplane-db"
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -159,14 +160,33 @@ func main() {
 	dynamoClient := dynamo.NewClient(dynamoDBClient)
 
 	ecrMirror := buildECRMirrorConfig()
+	serviceImageContentSources, err := buildServiceImageContentSources()
+	if err != nil {
+		setupLog.Error(err, "invalid SERVICE_IMAGE_CONTENT_SOURCES")
+		os.Exit(1)
+	}
+	protectedPrefixes, err := buildProtectedRepositoryPrefixes()
+	if err != nil {
+		setupLog.Error(err, "invalid PROTECTED_REPOSITORY_PREFIXES")
+		os.Exit(1)
+	}
+	if _, err := render.PlatformImageContentSources(ecrMirror, serviceImageContentSources); err != nil {
+		setupLog.Error(err, "invalid platform image content source configuration")
+		os.Exit(1)
+	}
+	if len(serviceImageContentSources) > 0 {
+		setupLog.Info("loaded service-owned image content sources", "count", len(serviceImageContentSources))
+	}
 
 	rcfg := render.RegionalConfig{
 		BaseDomainSuffix: baseDomain,
 		AWSRegion:        awsRegion,
 		// Development override: when set, every HostedCluster is pinned to this
 		// control-plane-operator image (empty disables the override).
-		ControlPlaneOperatorImage: os.Getenv("CONTROL_PLANE_OPERATOR_IMAGE"),
-		ECRMirror:                 ecrMirror,
+		ControlPlaneOperatorImage:   os.Getenv("CONTROL_PLANE_OPERATOR_IMAGE"),
+		ECRMirror:                   ecrMirror,
+		ServiceImageContentSources:  serviceImageContentSources,
+		ProtectedRepositoryPrefixes: protectedPrefixes,
 	}
 
 	eventRouter := controller.NewEventRouter()
@@ -277,6 +297,24 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// buildProtectedRepositoryPrefixes parses PROTECTED_REPOSITORY_PREFIXES, a
+// comma-separated list of registry namespaces customer mirrors must not
+// reference. Empty means the built-in default list.
+func buildProtectedRepositoryPrefixes() ([]string, error) {
+	return imagecontent.ParseProtectedRepositoryPrefixes(os.Getenv("PROTECTED_REPOSITORY_PREFIXES"))
+}
+
+// buildServiceImageContentSources parses SERVICE_IMAGE_CONTENT_SOURCES, a JSON
+// list of service-owned image content sources merged into every HostedCluster.
+// Empty means no service-owned entries.
+func buildServiceImageContentSources() ([]hypershiftv1beta1.ImageContentSource, error) {
+	raw := os.Getenv("SERVICE_IMAGE_CONTENT_SOURCES")
+	if raw == "" {
+		return nil, nil
+	}
+	return imagecontent.ParseJSON([]byte(raw))
 }
 
 // buildECRMirrorConfig reads ECR mirror configuration from environment variables.

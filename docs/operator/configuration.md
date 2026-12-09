@@ -30,6 +30,7 @@ variables are set in the Deployment env section.
 | `CONTROL_PLANE_OPERATOR_IMAGE` | — | Development override: when set, every HostedCluster is pinned to this CPO image via the `hypershift.openshift.io/control-plane-operator-image` annotation. Empty disables the override. |
 | `ALERTMANAGER_URL` | — | Alertmanager v2 API base URL (e.g. `https://alertmanager.example.com`). When set, the cluster silence reconciler is registered. When unset, lifecycle silencing is disabled. |
 | `REPLICA_COUNT` | `1` | Number of operator replicas for sharded reconciliation. Each pod uses its StatefulSet ordinal to claim a shard. |
+| `PROTECTED_REPOSITORY_PREFIXES` | built-in list | Comma-separated registry namespaces that customer image mirrors must not reference. Every entry must be a canonical registry/repository reference; an invalid entry causes the operator to exit at startup. Empty keeps the built-in defaults (`quay.io/openshift-release-dev/ocp-v4.0-art-dev`, `quay.io/openshift-release-dev/ocp-release`, `quay.io/app-sre`, `registry.redhat.io`, `registry.access.redhat.com`). The API server reads the same variable; keep both in sync. |
 
 ### ECR image mirror
 

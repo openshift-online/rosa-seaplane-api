@@ -67,6 +67,10 @@ spec:
             - name: ECR_MIRROR_BASE_SECRET_NAME
               value: {{ .Values.ecrMirror.baseSecretName | quote }}
             {{- end }}
+            {{- with .Values.serviceImageContentSources }}
+            - name: SERVICE_IMAGE_CONTENT_SOURCES
+              value: {{ toJson . | quote }}
+            {{- end }}
           ports:
             - name: health
               containerPort: 8081
