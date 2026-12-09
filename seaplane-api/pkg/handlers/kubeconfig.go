@@ -5,6 +5,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -60,7 +61,7 @@ func (h *ClusterHandler) Kubeconfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	namespace := "cluster-" + string(cr.UID)
-	secret := cr.Name + "-admin-kubeconfig"
+	secret := adminKubeconfigSecretName(cr)
 	file, err := h.kubeconfigIssuer.Issue(ctx, cr.Status.PlacementRef.ManagementCluster, namespace, secret)
 	if err != nil {
 		h.logger.Info("kubeconfig mint failed", "account_id", accountID, "caller_arn", callerARN, "cluster", clusterName, "management_cluster", cr.Status.PlacementRef.ManagementCluster)
@@ -75,4 +76,14 @@ func (h *ClusterHandler) Kubeconfig(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write([]byte(file)); err != nil {
 		h.logger.Error("failed to write kubeconfig response", "error", err, "account_id", accountID, "cluster", clusterName)
 	}
+}
+
+// adminKubeconfigSecretName matches the secret HyperShift creates from the
+// HostedCluster name. Legacy clusters with no internal name use the customer name.
+func adminKubeconfigSecretName(cr *seaplanev1alpha1.Cluster) string {
+	name := cr.Name
+	if hosted := cr.Spec.HostedClusterName; hosted != "" && hosted != seaplanev1alpha1.HostedClusterNamePending {
+		name = hosted
+	}
+	return name + "-admin-kubeconfig"
 }

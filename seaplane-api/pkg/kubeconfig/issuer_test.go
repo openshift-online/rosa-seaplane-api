@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -61,6 +62,38 @@ func TestSigV4Issuer_WhenMinterSucceeds_ItShouldReturnTheKubeconfig(t *testing.T
 	}
 	if gotBody.Namespace != "cluster-abc" || gotBody.Secret != "demo-admin-kubeconfig" {
 		t.Fatalf("request %#v", gotBody)
+	}
+}
+
+func TestSigV4Issuer_WhenMinterStalls_ItShouldHonorTheDeadline(t *testing.T) {
+	orig := mintTimeout
+	mintTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { mintTimeout = orig })
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+		case <-timer.C:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	issuer, err := NewSigV4Issuer(aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("AKID", "SECRET", "TOKEN"),
+	}, map[string]string{"mc01": srv.URL}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err = issuer.Issue(context.Background(), "mc01", "cluster-abc", "demo-admin-kubeconfig")
+	if err == nil {
+		t.Fatal("stalled minter returned a kubeconfig")
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("mint waited %s", time.Since(started))
 	}
 }
 

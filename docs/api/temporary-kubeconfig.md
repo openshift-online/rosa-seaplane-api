@@ -6,7 +6,7 @@ This path is temporary. Remove it when a cluster creator can authenticate to the
 
 The file contains the hosted API address, its CA, and a one-hour token for the `cluster-creator` service account in `openshift-cluster-creator`. That account is bound to `cluster-admin`. The token is not stored by the platform. Deleting the service account is the emergency brake; an already issued token cannot be revoked on its own, and `kubectl` will not refresh a token embedded in the file.
 
-HyperShift's admin kubeconfig stays in the management-cluster secret `{clusterName}-admin-kubeconfig` in namespace `cluster-{uid}`. The platform uses that client certificate only to ask the hosted API to sign the one-hour token. The certificate is not returned and is not written to logs.
+HyperShift's admin kubeconfig stays in the management-cluster secret `{hostedClusterName}-admin-kubeconfig` in namespace `cluster-{uid}`. Clusters with no internal HostedCluster name use the customer-facing name. The platform uses that client certificate only to ask the hosted API to sign the one-hour token. The certificate is not returned and is not written to logs.
 
 Minting runs on the management cluster that hosts the control plane:
 

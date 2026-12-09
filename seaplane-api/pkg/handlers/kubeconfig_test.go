@@ -55,6 +55,36 @@ func TestKubeconfig_WhenCallerMayGetIt_ItShouldReturnTheFileAndNotLogTheToken(t 
 	}
 }
 
+func TestKubeconfig_WhenHostedClusterNameIsSet_ItShouldRequestThatSecret(t *testing.T) {
+	cluster := placedCluster("cluster-uid", "demo", testAccountID, "mc01")
+	cluster.Spec.HostedClusterName = "hc-authoritative"
+	issuer := &stubKubeconfigIssuer{result: "token: ok"}
+	handler := kubeconfigHandler(t, nil, issuer, kubeconfigPermit, cluster)
+
+	w := kubeconfigRequest(handler, "demo", testAccountID)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", w.Code, w.Body.String())
+	}
+	if issuer.secret != "hc-authoritative-admin-kubeconfig" || issuer.namespace != "cluster-cluster-uid" {
+		t.Fatalf("issuer %#v", issuer)
+	}
+}
+
+func TestKubeconfig_WhenHostedClusterNameIsPending_ItShouldUseTheCustomerName(t *testing.T) {
+	cluster := placedCluster("cluster-uid", "demo", testAccountID, "mc01")
+	cluster.Spec.HostedClusterName = seaplanev1alpha1.HostedClusterNamePending
+	issuer := &stubKubeconfigIssuer{result: "token: ok"}
+	handler := kubeconfigHandler(t, nil, issuer, kubeconfigPermit, cluster)
+
+	w := kubeconfigRequest(handler, "demo", testAccountID)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", w.Code, w.Body.String())
+	}
+	if issuer.secret != "demo-admin-kubeconfig" {
+		t.Fatalf("issuer %#v", issuer)
+	}
+}
+
 func TestKubeconfig_WhenCallerIsReadOnly_ItShouldDenyBeforeMinting(t *testing.T) {
 	cluster := placedCluster("cluster-uid", "demo", testAccountID, "mc01")
 	issuer := &stubKubeconfigIssuer{result: "token: secret"}

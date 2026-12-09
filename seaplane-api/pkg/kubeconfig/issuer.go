@@ -21,6 +21,10 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
 
+// mintTimeout bounds the signed call to the management cluster. It stays inside
+// the platform API's default 30s write timeout so a stalled minter returns an error.
+var mintTimeout = 25 * time.Second
+
 // Issuer asks one management cluster to mint a kubeconfig.
 type Issuer interface {
 	Issue(ctx context.Context, managementCluster, namespace, secretName string) (string, error)
@@ -99,6 +103,8 @@ func (s *sigV4Issuer) Issue(ctx context.Context, managementCluster, namespace, s
 	if !ok {
 		return "", fmt.Errorf("no kubeconfig minter configured for management cluster %s", managementCluster)
 	}
+	ctx, cancel := context.WithTimeout(ctx, mintTimeout)
+	defer cancel()
 	payload, err := json.Marshal(mintRequest{Namespace: namespace, Secret: secretName})
 	if err != nil {
 		return "", err
