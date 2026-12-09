@@ -24,6 +24,7 @@ import (
 	requestfeaturegate "github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
 const (
@@ -43,14 +44,21 @@ type ClusterHandler struct {
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
 	gateResolver             *requestfeaturegate.Resolver
+	// serviceImageContentSources are platform-owned sources customer mirrors
+	// must not collide with; the set is used for O(1) collision checks.
+	serviceImageContentSources []hypershiftv1beta1.ImageContentSource
+	serviceImageSourceSet      map[string]struct{}
+	// protectedRepositoryPrefixes overrides the built-in protected registry
+	// namespaces; nil falls back to imagecontent.DefaultProtectedRepositoryPrefixes.
+	protectedRepositoryPrefixes []string
 }
 
 // NewClusterHandler creates a new cluster handler
-func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultClusterExpiration time.Duration, authorizer authz.Resolver, logger *slog.Logger) *ClusterHandler {
+func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultClusterExpiration time.Duration, authorizer authz.Resolver, logger *slog.Logger, opts ...ClusterHandlerOption) *ClusterHandler {
 	if authorizer == nil {
 		panic("cluster authorizer is required")
 	}
-	return &ClusterHandler{
+	h := &ClusterHandler{
 		db:                       db,
 		oidcIssuerBaseURL:        oidcIssuerBaseURL,
 		defaultClusterExpiration: defaultClusterExpiration,
@@ -58,6 +66,41 @@ func NewClusterHandler(db *seaplanedb.Client, oidcIssuerBaseURL string, defaultC
 		logger:                   logger,
 		authorizer:               authorizer,
 		gateResolver:             requestfeaturegate.NewResolver(db),
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
+}
+
+// ClusterHandlerOption customizes ClusterHandler behavior.
+type ClusterHandlerOption func(*ClusterHandler)
+
+// WithServiceImageContentSources configures platform-owned image content
+// sources that customer-configured mirrors must not collide with.
+// WithProtectedRepositoryPrefixes overrides the protected registry namespaces
+// that customer image mirrors must not reference. A nil or empty list keeps the
+// built-in defaults.
+func WithProtectedRepositoryPrefixes(prefixes []string) ClusterHandlerOption {
+	return func(h *ClusterHandler) {
+		if len(prefixes) == 0 {
+			return
+		}
+		h.protectedRepositoryPrefixes = append([]string(nil), prefixes...)
+	}
+}
+
+func WithServiceImageContentSources(sources []hypershiftv1beta1.ImageContentSource) ClusterHandlerOption {
+	return func(h *ClusterHandler) {
+		if len(sources) == 0 {
+			return
+		}
+		h.serviceImageContentSources = append([]hypershiftv1beta1.ImageContentSource(nil), sources...)
+		set := make(map[string]struct{}, len(sources))
+		for _, source := range sources {
+			set[source.Source] = struct{}{}
+		}
+		h.serviceImageSourceSet = set
 	}
 }
 

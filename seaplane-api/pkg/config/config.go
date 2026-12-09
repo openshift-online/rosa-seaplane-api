@@ -1,6 +1,10 @@
 package config
 
-import "time"
+import (
+	"time"
+
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+)
 
 type Config struct {
 	Server    ServerConfig
@@ -31,6 +35,22 @@ type RegionalConfig struct {
 	AWSRegion string
 	// AccountID is the platform's own AWS account, the only caller of the account allowlist.
 	AccountID string
+	// ServiceImageContentSources are platform-owned image content sources that
+	// customer-configured mirrors must not collide with.
+	ServiceImageContentSources []hypershiftv1beta1.ImageContentSource
+	// ECRMirrorSources are the source registries redirected to the platform ECR
+	// mirror. They are reserved in admission so customer mirrors cannot exceed
+	// the render-time entry limit.
+	ECRMirrorSources []string
+	// ECRMirrorRegistryAccount, ECRMirrorRegistryRegion and ECRMirrorRepository
+	// identify the platform ECR mirror target used to build admission entries.
+	ECRMirrorRegistryAccount string
+	ECRMirrorRegistryRegion  string
+	ECRMirrorRepository      string
+	// ProtectedRepositoryPrefixes overrides the built-in protected registry
+	// namespaces (PROTECTED_REPOSITORY_PREFIXES, comma-separated). Nil keeps
+	// imagecontent.DefaultProtectedRepositoryPrefixes.
+	ProtectedRepositoryPrefixes []string
 }
 
 type ServerConfig struct {

@@ -67,6 +67,22 @@ spec:
             # "id:account" pairs platform-api registers on startup.
             - name: MANAGEMENT_CLUSTERS
               value: {{ .Values.global.management_clusters | default "" | quote }}
+            {{- with .Values.app.serviceImageContentSources }}
+            - name: SERVICE_IMAGE_CONTENT_SOURCES
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- if .Values.app.ecrMirror.enabled }}
+            - name: ECR_MIRROR_ENABLED
+              value: "true"
+            - name: ECR_MIRROR_REGISTRY_ACCOUNT
+              value: {{ .Values.app.ecrMirror.registryAccount | quote }}
+            - name: ECR_MIRROR_REGISTRY_REGION
+              value: {{ .Values.app.ecrMirror.registryRegion | quote }}
+            - name: ECR_MIRROR_REPOSITORY
+              value: {{ .Values.app.ecrMirror.repository | quote }}
+            - name: ECR_MIRROR_SOURCES
+              value: {{ .Values.app.ecrMirror.sources | quote }}
+            {{- end }}
             - name: POSTGRES_DSN
               valueFrom:
                 secretKeyRef:

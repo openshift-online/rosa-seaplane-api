@@ -38,6 +38,19 @@ app:
     healthPort: 8081
     metricsPort: 9090
 
+  # Platform-owned image content sources that customer image mirrors must not
+  # collide with. Each entry uses the HyperShift imageContentSources shape.
+  serviceImageContentSources: []
+
+  # ECR mirror entries applied by the operator. Their sources are reserved in
+  # admission so customer mirrors cannot exceed the render-time entry limit.
+  ecrMirror:
+    enabled: false
+    registryAccount: ""
+    registryRegion: ""
+    repository: ""
+    sources: ""
+
   # Resources for the main app container
   resources:
     requests:
