@@ -57,12 +57,16 @@ if [[ -z "${CLUSTER_NAME:-}" ]]; then
 fi
 # Hardcoded, not overridable: this suite is specifically the basic profile.
 export TEST_PROFILE="rosa-seaplane-basic"
-# Leave ROSA_LABEL_FILTER unset by default: rosa's `make e2e_test` only takes
-# the profile-driven, phased Seaplane lifecycle (day1/day1-readiness/tests/
-# destroy/destroy-post) when LabelFilter is unset or "seaplane-validated" —
-# any other value forces the legacy single-ginkgo OCM path and TEST_PROFILE
-# is ignored. Callers can still set ROSA_LABEL_FILTER explicitly for an
-# ad-hoc OCM-style run.
+# Leave ROSA_LABEL_FILTER unset by default: the Makefile's test-e2e-rosa-cli
+# target only delegates to the phased, TEST_PROFILE-driven `make e2e_test`
+# lifecycle (day1/day1-readiness/tests/destroy/destroy-post) when BOTH
+# ROSA_LABEL_FILTER and ROSA_SKIP are empty. Any non-empty ROSA_LABEL_FILTER
+# — including the literal value "seaplane-validated" — instead runs a direct
+# ginkgo invocation against ./tests/e2e/ with that value as --label-filter,
+# bypassing `make e2e_test` (and TEST_PROFILE) entirely; the "unset or
+# seaplane-validated" rule only governs rosa's own e2e_test target, which
+# this wrapper never reaches with a filter set. Callers can still set
+# ROSA_LABEL_FILTER explicitly for that ad-hoc ginkgo path.
 export ROSA_LABEL_FILTER="${ROSA_LABEL_FILTER:-}"
 export OPERATOR_ROLES_PREFIX="${OPERATOR_ROLES_PREFIX:-${CLUSTER_NAME}}"
 
@@ -101,13 +105,14 @@ fi
 # A non-empty ROSA_LABEL_FILTER is always nonempty here (never "()"), since
 # an empty ROSA_LABEL_FILTER would otherwise produce the invalid ginkgo
 # expression "() && !cleanup". That also means E2E_SKIP_CLEANUP cannot be
-# combined with the phased Seaplane default: `make e2e_test` only takes the
-# phased lifecycle when LabelFilter is unset or exactly "seaplane-validated",
-# so setting E2E_SKIP_CLEANUP forces the legacy single-ginkgo OCM path.
+# combined with the phased Seaplane default: once ROSA_LABEL_FILTER is
+# non-empty, test-e2e-rosa-cli takes the direct ginkgo path instead of
+# `make e2e_test` entirely (see above), so E2E_SKIP_CLEANUP forces that path
+# rather than the phased lifecycle.
 if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
   echo "E2E_SKIP_CLEANUP is set — cleanup-labeled specs will be skipped;"
   echo "NOTE: DeferCleanup callbacks still run (upstream rosa limitation)"
-  echo "NOTE: a non-empty label filter forces make e2e_test onto its legacy OCM path, not the phased Seaplane lifecycle"
+  echo "NOTE: a non-empty label filter runs a direct ginkgo invocation instead of make e2e_test, not the phased Seaplane lifecycle"
   if [[ -n "${ROSA_LABEL_FILTER}" ]]; then
     export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
   else
