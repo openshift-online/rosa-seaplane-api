@@ -113,6 +113,7 @@ func TestClusterStatusProjectsCurrentPreflightResults(t *testing.T) {
 			},
 		},
 		InputFingerprint:                 "current-input",
+		RunID:                            preflight.CurrentRunID(),
 		ObservedGeneration:               resource.Generation,
 		ObservedTargetGeneration:         cluster.Generation,
 		ObservedConfigurationFingerprint: resource.Spec.ConfigurationFingerprint,
@@ -158,6 +159,7 @@ func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {
 	reconciler := &ClusterReconciler{Client: client}
 
 	resource.Status.InputFingerprint = "current-input"
+	resource.Status.RunID = preflight.CurrentRunID()
 	resource.Status.ObservedGeneration = resource.Generation
 	resource.Status.ObservedTargetGeneration = cluster.Generation
 	resource.Status.ObservedConfigurationFingerprint = "stale-config"
@@ -189,6 +191,22 @@ func TestClusterGateRequiresEveryBlockingPreflightCheck(t *testing.T) {
 	}
 
 	resource.Status.Checks[1].Status = metav1.ConditionTrue
+	resource.Status.RunID = "prior-operator-process"
+	if err := client.Status().Update(context.Background(), resource); err != nil {
+		t.Fatal(err)
+	}
+	passed, err = reconciler.blockingPreflightChecksPassed(context.Background(), cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passed {
+		t.Fatal("Cluster must wait for the current operator process to validate it")
+	}
+	if got := clusterPreflightStatus(resource, cluster); got.Phase != preflight.PhasePending {
+		t.Fatalf("status from a prior process must project as Pending, got %s", got.Phase)
+	}
+
+	resource.Status.RunID = preflight.CurrentRunID()
 	if err := client.Status().Update(context.Background(), resource); err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +277,46 @@ func TestPreflightReconcilerRunsAsynchronouslyAndPersistsEachCheck(t *testing.T)
 	if got.Status.ObservedConfigurationFingerprint != resource.Spec.ConfigurationFingerprint {
 		t.Fatalf("observed configuration fingerprint = %q, want %q",
 			got.Status.ObservedConfigurationFingerprint, resource.Spec.ConfigurationFingerprint)
+	}
+	if got.Status.RunID != preflight.CurrentRunID() {
+		t.Fatalf("persisted run ID = %q, want %q", got.Status.RunID, preflight.CurrentRunID())
+	}
+}
+
+func TestPreflightCompletionCannotOverwriteSuccessor(t *testing.T) {
+	resource, _, _, _, c := newPreflightTestObjects(t)
+	cfg := preflight.Config{InstallerRole: testRoleConfig(t)}
+	oldWorker := &PreflightResourceReconciler{Client: c, Config: cfg}
+	newWorker := &PreflightResourceReconciler{Client: c, Config: cfg}
+	fingerprint, err := inputFingerprint(resource.Spec, cfg.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := preflightAttempt{fingerprint: fingerprint, runID: "old-process", id: "old-attempt"}
+	next := preflightAttempt{fingerprint: fingerprint, runID: "new-process", id: "new-attempt"}
+	key := client.ObjectKeyFromObject(resource)
+	write := func(worker *PreflightResourceReconciler, attempt preflightAttempt, phase preflight.Phase, want bool) {
+		t.Helper()
+		updated, err := worker.writeStatus(t.Context(), key, resource.UID, attempt, phase, nil)
+		if err != nil || updated != want {
+			t.Fatalf("write %s for %s: updated=%v, err=%v, want updated=%v", phase, attempt.id, updated, err, want)
+		}
+	}
+
+	write(oldWorker, old, preflight.PhaseRunning, true)
+	write(newWorker, next, preflight.PhaseRunning, true)
+	write(oldWorker, old, preflight.PhaseFailed, false)
+	// Even an attempt with the current process ID must own the Running record.
+	write(newWorker, preflightAttempt{fingerprint: fingerprint, runID: next.runID, id: "other-attempt"}, preflight.PhaseFailed, false)
+	write(newWorker, next, preflight.PhaseSucceeded, true)
+	write(oldWorker, old, preflight.PhaseFailed, false)
+
+	var got preflight.PreflightResource
+	if err := c.Get(t.Context(), key, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != preflight.PhaseSucceeded || got.Status.RunID != next.runID || got.Status.AttemptID != next.id {
+		t.Fatalf("unexpected final status: %+v", got.Status)
 	}
 }
 

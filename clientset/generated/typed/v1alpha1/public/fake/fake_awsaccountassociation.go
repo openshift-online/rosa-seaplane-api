@@ -26,26 +26,18 @@ import (
 
 // fakeAWSAccountAssociations implements AWSAccountAssociationInterface
 type fakeAWSAccountAssociations struct {
-	*gentype.FakeClientWithList[*public.AWSAccountAssociation, *public.AWSAccountAssociationList]
+	*gentype.FakeClient[*public.AWSAccountAssociation]
 	Fake *FakeV1alpha1Public
 }
 
 func newFakeAWSAccountAssociations(fake *FakeV1alpha1Public) v1alpha1public.AWSAccountAssociationInterface {
 	return &fakeAWSAccountAssociations{
-		gentype.NewFakeClientWithList[*public.AWSAccountAssociation, *public.AWSAccountAssociationList](
+		gentype.NewFakeClient[*public.AWSAccountAssociation](
 			fake.Fake,
 			"",
 			public.SchemeGroupVersion.WithResource("aws-account-access"),
 			public.SchemeGroupVersion.WithKind("AWSAccountAssociation"),
 			func() *public.AWSAccountAssociation { return &public.AWSAccountAssociation{} },
-			func() *public.AWSAccountAssociationList { return &public.AWSAccountAssociationList{} },
-			func(dst, src *public.AWSAccountAssociationList) { dst.ListMeta = src.ListMeta },
-			func(list *public.AWSAccountAssociationList) []*public.AWSAccountAssociation {
-				return gentype.ToPointerSlice(list.Items)
-			},
-			func(list *public.AWSAccountAssociationList, items []*public.AWSAccountAssociation) {
-				list.Items = gentype.FromPointerSlice(items)
-			},
 		),
 		fake,
 	}

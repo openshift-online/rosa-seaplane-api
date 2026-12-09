@@ -9,10 +9,10 @@ metadata:
 data:
   config.yaml: |
     formatVersion: {{ $config.formatVersion }}
-    environmentId: {{ $config.environmentId | quote }}
-    jumpRoleArn: {{ $config.jumpRoleArn | quote }}
+    environmentId: {{ required "installerRole.environmentId is required" $config.environmentId | quote }}
+    jumpRoleArn: {{ required "installerRole.jumpRoleArn is required" $config.jumpRoleArn | quote }}
     installerManagedPolicyArn: {{ $config.installerManagedPolicyArn | quote }}
     trustTemplateVersion: {{ $config.trustTemplateVersion | quote }}
     accountAccess:
-      tableArn: {{ $config.accountAccess.tableArn | quote }}
-      tableRegion: {{ $config.accountAccess.tableRegion | quote }}
+      tableArn: {{ required "installerRole.accountAccess.tableArn is required" $config.accountAccess.tableArn | quote }}
+      tableRegion: {{ required "installerRole.accountAccess.tableRegion is required" $config.accountAccess.tableRegion | quote }}

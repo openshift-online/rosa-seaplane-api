@@ -51,9 +51,9 @@ make verify-clientset     # fail if generated output differs from committed file
 
 `generate-clientset` runs `client-gen` for typed clients and `bridge-gen` for the
 platform wrappers. The wrappers are generated from `+bridge:wait`,
-`+bridge:watch=disabled`, `+genclient:nonNamespaced`, and optional parent markers.
-The shared templates expose CRUD methods; the server determines which operations
-are available. Installer-role setup supports association Create/Get and configuration
+`+bridge:watch=disabled`, `+genclient:nonNamespaced`, `+genclient:onlyVerbs`, and
+optional parent markers. Both generators honor `+genclient:onlyVerbs` when present.
+Installer-role setup supports association Create and configuration
 Get, without watches, wait helpers, or a validation Update operation.
 
 ```go
@@ -67,8 +67,7 @@ association, err := api.AWSAccountAssociations().Create(ctx, &public.AWSAccountA
         ConfigurationRevision: config.Spec.InstallerRole.ConfigurationRevision,
     },
 }, platform.CreateOptions{})
-// Handle err. Read the same account's association by name or metadata.uid.
-association, err = api.AWSAccountAssociations().Get(ctx, string(association.UID), platform.GetOptions{})
+// Handle err. The Create response contains the registered association.
 ```
 
 Here `public` is `api/v1alpha1/public` and `metav1` is

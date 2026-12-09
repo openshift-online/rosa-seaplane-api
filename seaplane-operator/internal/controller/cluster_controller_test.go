@@ -440,6 +440,8 @@ var _ = Describe("Cluster Controller", func() {
 			var updated seaplanev1alpha1.Cluster
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: clusterName}, &updated)).To(Succeed())
 			Expect(updated.Spec.DNSReservationID).NotTo(BeEmpty())
+			Expect(updated.Status.Preflight).NotTo(BeNil())
+			Expect(updated.Status.Preflight.Phase).To(Equal(seaplanev1alpha1.PreflightPhasePending))
 
 			var reservation seaplanev1alpha1.DNSReservation
 			reservationKey := types.NamespacedName{
@@ -522,15 +524,17 @@ var _ = Describe("Cluster Controller", func() {
 				Namespace: testNS,
 				Name:      preflight.ResourceNameForClusterUID(cluster.UID),
 			}, &preflightResource)).To(Succeed())
+			checkedAt := metav1.Now()
 			preflightResource.Status = preflight.PreflightResourceStatus{
 				PreflightStatus: seaplanev1alpha1.PreflightStatus{
 					Phase: preflight.PhaseSucceeded,
 					Checks: preflightResource.Spec.Policy.Apply([]preflight.CheckStatus{
-						{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue},
-						{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue},
+						{Name: preflight.CheckInstallerRoleAssociation, Status: metav1.ConditionTrue, Reason: "AssociationValid", LastCheckTime: checkedAt},
+						{Name: preflight.CheckAssumeInstallerRole, Status: metav1.ConditionTrue, Reason: "RoleAssumable", LastCheckTime: checkedAt},
 					}),
 				},
 				InputFingerprint:                 "current-input",
+				RunID:                            preflight.CurrentRunID(),
 				ObservedGeneration:               preflightResource.Generation,
 				ObservedTargetGeneration:         preflightResource.Spec.TargetGeneration,
 				ObservedConfigurationFingerprint: preflightResource.Spec.ConfigurationFingerprint,

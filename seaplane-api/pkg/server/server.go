@@ -182,7 +182,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		h := apphandlers.NewAccountAccessHandler(dependencies.accountAccess.Config, dependencies.accountAccess.Store, dependencies.customerAWS,
 			durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second)*9/10, logger)
 		pocRouter.HandleFunc("/api/v0/aws-account-access", h.Register).Methods(http.MethodPost)
-		pocRouter.HandleFunc("/api/v0/aws-account-access/{id}", h.Get).Methods(http.MethodGet)
 		pocRouter.HandleFunc("/api/v0/seaplane_config/{name}", h.Configuration).Methods(http.MethodGet)
 		pocRouter.HandleFunc("/api/v0/cloud_discovery/vpcs", h.ListVPCs).Methods(http.MethodGet)
 	}

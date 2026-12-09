@@ -846,10 +846,7 @@ func (r *ClusterReconciler) blockingPreflightChecksPassed(ctx context.Context, c
 		return false, fmt.Errorf("validate preflight policy: %w", err)
 	}
 	if policy.HasBlockingChecks() &&
-		(resource.Status.InputFingerprint == "" ||
-			resource.Status.ObservedGeneration != resource.Generation ||
-			resource.Status.ObservedTargetGeneration != cluster.Generation ||
-			resource.Status.ObservedConfigurationFingerprint != resource.Spec.ConfigurationFingerprint) {
+		!preflightStatusIsCurrent(&resource, cluster.Generation) {
 		return false, nil
 	}
 	return policy.BlockingChecksPassed(resource.Status.Checks), nil
@@ -873,21 +870,14 @@ func (r *ClusterReconciler) syncPreflightStatus(ctx context.Context, cluster *se
 		current = &resource
 	}
 
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var latest seaplanev1alpha1.Cluster
-		if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), &latest); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if latest.UID != cluster.UID || latest.DeletionTimestamp != nil && !latest.DeletionTimestamp.IsZero() {
-			return nil
-		}
-		desired := clusterPreflightStatus(current, &latest)
-		if reflect.DeepEqual(latest.Status.Preflight, desired) {
-			return nil
-		}
-		latest.Status.Preflight = desired
-		return r.Status().Update(ctx, &latest)
-	})
+	desired := clusterPreflightStatus(current, cluster)
+	if reflect.DeepEqual(cluster.Status.Preflight, desired) {
+		return nil
+	}
+	cluster.Status.Preflight = desired
+	// Update the reconcile snapshot so subsequent writes use the version returned
+	// by the status update. On conflict, retry the whole reconcile with fresh inputs.
+	return r.Status().Update(ctx, cluster)
 }
 
 func clusterPreflightStatus(
@@ -907,16 +897,13 @@ func clusterPreflightStatus(
 		Name:       cluster.Name,
 		UID:        cluster.UID,
 	}
-	status := resource.Status
 	if resource.Spec.Target != target ||
 		resource.Spec.TargetGeneration != cluster.Generation ||
-		status.InputFingerprint == "" ||
-		status.ObservedGeneration != resource.Generation ||
-		status.ObservedTargetGeneration != cluster.Generation ||
-		status.ObservedConfigurationFingerprint != resource.Spec.ConfigurationFingerprint {
+		!preflightStatusIsCurrent(resource, cluster.Generation) {
 		return pending
 	}
 
+	status := resource.Status
 	result := &seaplanev1alpha1.PreflightStatus{
 		Phase:       status.Phase,
 		LastRunTime: status.LastRunTime.DeepCopy(),
@@ -937,6 +924,15 @@ func clusterPreflightStatus(
 		}
 	}
 	return result
+}
+
+func preflightStatusIsCurrent(resource *preflight.PreflightResource, targetGeneration int64) bool {
+	status := resource.Status
+	return status.RunID == preflight.CurrentRunID() &&
+		status.InputFingerprint != "" &&
+		status.ObservedGeneration == resource.Generation &&
+		status.ObservedTargetGeneration == targetGeneration &&
+		status.ObservedConfigurationFingerprint == resource.Spec.ConfigurationFingerprint
 }
 
 func (r *ClusterReconciler) deletePreflightResource(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {

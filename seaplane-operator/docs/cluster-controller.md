@@ -73,6 +73,16 @@ projects the current phase, check results, and last run time to
 `Cluster.status.preflight`; the internal resource remains the source of truth
 for the provisioning gate. It is stored in SeaplaneDB and excluded from customer
 REST routes, public OpenAPI, and generated client SDKs.
+
+The gate intentionally applies to existing placed Clusters as well as new ones.
+While any blocking check is missing, stale, failed, or indeterminate, the operator
+continues to report preflight status but pauses both publishing desired state and
+refreshing management-cluster status from DynamoDB. Existing management-cluster
+resources are not removed by the gate. Reconciliation resumes when all blocking
+checks pass for the current Cluster generation and operator process. Register
+and verify installer-role associations for existing accounts before deploying
+the gate so they can pass the rollout recheck without waiting for account setup.
+
 See the [Preflight Controller documentation](preflight-controller.md) for its
 status, retry, configuration, and concurrency behavior.
 

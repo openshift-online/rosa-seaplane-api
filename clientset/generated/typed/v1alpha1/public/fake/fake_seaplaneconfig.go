@@ -26,26 +26,18 @@ import (
 
 // fakeSeaplaneConfigs implements SeaplaneConfigInterface
 type fakeSeaplaneConfigs struct {
-	*gentype.FakeClientWithList[*public.SeaplaneConfig, *public.SeaplaneConfigList]
+	*gentype.FakeClient[*public.SeaplaneConfig]
 	Fake *FakeV1alpha1Public
 }
 
 func newFakeSeaplaneConfigs(fake *FakeV1alpha1Public) v1alpha1public.SeaplaneConfigInterface {
 	return &fakeSeaplaneConfigs{
-		gentype.NewFakeClientWithList[*public.SeaplaneConfig, *public.SeaplaneConfigList](
+		gentype.NewFakeClient[*public.SeaplaneConfig](
 			fake.Fake,
 			"",
 			public.SchemeGroupVersion.WithResource("seaplane_config"),
 			public.SchemeGroupVersion.WithKind("SeaplaneConfig"),
 			func() *public.SeaplaneConfig { return &public.SeaplaneConfig{} },
-			func() *public.SeaplaneConfigList { return &public.SeaplaneConfigList{} },
-			func(dst, src *public.SeaplaneConfigList) { dst.ListMeta = src.ListMeta },
-			func(list *public.SeaplaneConfigList) []*public.SeaplaneConfig {
-				return gentype.ToPointerSlice(list.Items)
-			},
-			func(list *public.SeaplaneConfigList, items []*public.SeaplaneConfig) {
-				list.Items = gentype.FromPointerSlice(items)
-			},
 		),
 		fake,
 	}

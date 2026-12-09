@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
+	typed "github.com/openshift-online/rosa-seaplane-api/clientset/generated/typed/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/clientset/pathbind"
 	"github.com/openshift-online/rosa-seaplane-api/clientset/platform"
 	hfrest "github.com/openshift-online/rosa-seaplane-api/clientset/rest"
@@ -59,8 +61,6 @@ func TestGeneratedInstallerRoleClients(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(association)
-		case "GET /api/v0/aws-account-access/installer", "GET /api/v0/aws-account-access/11111111-1111-4111-8111-111111111111":
-			_ = json.NewEncoder(w).Encode(association)
 		default:
 			t.Errorf("unexpected generated route: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -81,17 +81,32 @@ func TestGeneratedInstallerRoleClients(t *testing.T) {
 	}
 	request := &public.AWSAccountAssociation{ObjectMeta: metav1.ObjectMeta{Name: "installer"}, Spec: association.Spec}
 	created, err := api.AWSAccountAssociations().Create(t.Context(), request, platform.CreateOptions{})
-	if err != nil || created.UID != association.UID || created.Status != association.Status {
+	if err != nil || created.UID != association.UID || created.ResourceVersion != association.ResourceVersion || created.Status != association.Status || created.Spec != association.Spec {
 		t.Fatalf("association Create: %+v %v", created, err)
 	}
-	for _, id := range []string{"installer", string(created.UID)} {
-		got, err := api.AWSAccountAssociations().Get(t.Context(), id, platform.GetOptions{})
-		if err != nil || got.UID != association.UID || got.ResourceVersion != association.ResourceVersion || got.Spec != association.Spec {
-			t.Fatalf("association Get: %+v %v", got, err)
-		}
-	}
-	if len(calls) != 5 {
+	if len(calls) != 3 {
 		t.Fatalf("unexpected requests: %v", calls)
+	}
+}
+
+func TestInstallerRoleClientVerbs(t *testing.T) {
+	for _, tc := range []struct {
+		api   reflect.Type
+		verbs []string
+	}{
+		{reflect.TypeFor[platform.AWSAccountAssociationInterface](), []string{"Create"}},
+		{reflect.TypeFor[typed.AWSAccountAssociationInterface](), []string{"Create"}},
+		{reflect.TypeFor[platform.SeaplaneConfigInterface](), []string{"Get"}},
+		{reflect.TypeFor[typed.SeaplaneConfigInterface](), []string{"Get"}},
+	} {
+		if tc.api.NumMethod() != len(tc.verbs) {
+			t.Errorf("%s has %d methods, want %v", tc.api, tc.api.NumMethod(), tc.verbs)
+		}
+		for _, verb := range tc.verbs {
+			if _, ok := tc.api.MethodByName(verb); !ok {
+				t.Errorf("%s is missing %s", tc.api, verb)
+			}
+		}
 	}
 }
 

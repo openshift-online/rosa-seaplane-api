@@ -147,7 +147,6 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 	if _, err := store.GetAWSAccountAccess(t.Context(), pocAccount); !errors.Is(err, accountaccess.ErrSetupRequired) {
 		t.Fatalf("GET allocated an association: %v", err)
 	}
-	pocRequest(t, srv, "GET", "/api/v0/aws-account-access/installer", pocAccount, "", 404)
 	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
 
 	// ROSA performs IAM setup before POST. Registration itself must not call AWS.
@@ -188,13 +187,8 @@ func TestAccountAccessHTTPWorkflow(t *testing.T) {
 		t.Fatalf("incorrect association resource: %+v", resource)
 	}
 	for _, id := range []string{"installer", record.AssignmentID} {
-		got := pocRequest(t, srv, "GET", "/api/v0/aws-account-access/"+id, pocAccount, "", 200)
-		if !bytes.Equal(first.Body.Bytes(), got.Body.Bytes()) {
-			t.Fatal("GET did not return the stored resource")
-		}
+		pocRequest(t, srv, "GET", "/api/v0/aws-account-access/"+id, pocAccount, "", 404)
 	}
-	pocRequest(t, srv, "GET", "/api/v0/aws-account-access/unknown", pocAccount, "", 404)
-	pocRequest(t, srv, "GET", "/api/v0/aws-account-access/"+record.AssignmentID, "444444444444", "", 404)
 	pocRequest(t, srv, "GET", "/api/v0/seaplane_config/unknown", pocAccount, "", 404)
 	canonical := pocRequest(t, srv, "GET", "/api/v0/seaplane_config/installer-role-config", pocAccount, "", 200)
 	if !bytes.Equal(response.Body.Bytes(), canonical.Body.Bytes()) {
@@ -252,7 +246,7 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 	cfg := pocConfig(t)
 	srv, _ := pocServer(t, dynamo, cfg, customer)
 	valid := registrationBody(t, cfg, "Example", "/")
-	for _, path := range []string{"/api/v0/aws-account-access", "/api/v0/aws-account-access/installer", installerConfigPath, "/api/v0/cloud_discovery/vpcs"} {
+	for _, path := range []string{"/api/v0/aws-account-access", installerConfigPath, "/api/v0/cloud_discovery/vpcs"} {
 		method, body := "GET", ""
 		if strings.HasSuffix(path, "aws-account-access") {
 			method, body = "POST", valid

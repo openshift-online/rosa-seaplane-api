@@ -13,6 +13,7 @@ import (
 // +kubebuilder:subresource:status
 // +genclient
 // +genclient:nonNamespaced
+// +genclient:onlyVerbs=get
 // +resourceName=seaplane_config
 // +bridge:watch=disabled
 type SeaplaneConfig struct {

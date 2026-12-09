@@ -57,6 +57,7 @@ type AWSAccountAssociationStatus struct {
 
 // +genclient
 // +genclient:nonNamespaced
+// +genclient:onlyVerbs=create
 // +resourceName=aws-account-access
 // +bridge:watch=disabled
 // +kubebuilder:object:root=true

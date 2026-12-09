@@ -138,33 +138,6 @@ func (h *AccountAccessHandler) Configuration(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// Get returns the caller's association by its singleton name or stored UID.
-func (h *AccountAccessHandler) Get(w http.ResponseWriter, r *http.Request) {
-	r, cancel, ok := h.prepare(w, r, true)
-	defer cancel()
-	if !ok {
-		return
-	}
-	account := middleware.GetAccountID(r.Context())
-	record, err := h.store.GetAWSAccountAccess(r.Context(), account)
-	if errors.Is(err, accountaccess.ErrSetupRequired) {
-		err = accountaccess.ErrNotFound
-	}
-	if err == nil {
-		err = record.Validate(h.config.EnvironmentID, account)
-	}
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	id := mux.Vars(r)["id"]
-	if id != seaplanev1alpha1.AWSAccountAssociationName && id != record.AssignmentID {
-		h.fail(w, r, accountaccess.ErrNotFound)
-		return
-	}
-	h.respond(w, r, http.StatusOK, record.Resource())
-}
-
 func (h *AccountAccessHandler) ListVPCs(w http.ResponseWriter, r *http.Request) {
 	r, cancel, ok := h.prepare(w, r, true)
 	defer cancel()

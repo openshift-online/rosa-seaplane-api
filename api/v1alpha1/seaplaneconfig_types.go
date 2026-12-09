@@ -58,6 +58,7 @@ type SeaplaneConfigStatus struct{}
 
 // +genclient
 // +genclient:nonNamespaced
+// +genclient:onlyVerbs=get
 // +resourceName=seaplane_config
 // +bridge:watch=disabled
 // +kubebuilder:object:root=true

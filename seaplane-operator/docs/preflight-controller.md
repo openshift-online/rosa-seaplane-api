@@ -39,8 +39,9 @@ resource, public OpenAPI type, or generated SDK resource.
 The reconciler persists `Running` status and starts the runner in a separate
 goroutine. The goroutine uses the manager lifetime context and a bounded run
 timeout. Completion writes status only if the PreflightResource and its target
-Cluster still have the same UID, generation, and input fingerprint; stale
-in-flight results are discarded.
+Cluster still match the run's inputs and the stored `Running` status still names
+that attempt. During shard handoff, two pods can start checks for the same
+resource, but a superseded worker cannot overwrite its successor's result.
 
 Status-only updates are filtered from the preflight controller's watch, avoiding
 an immediate rerun from its own status write. A retry is scheduled after the
@@ -48,9 +49,9 @@ configured retry interval for failed or indeterminate results. While waiting,
 Cluster reconciliation rechecks the owned resource every five seconds and does
 not render HyperShift resources until every blocking check passes for the
 current resource and target generations. A successful result is reused for the
-same target, policy, and configuration fingerprint. A new operator process
-rechecks existing resources rather than treating prior successes as restart
-checkpoints.
+same target, policy, and configuration fingerprint within one operator process.
+After a restart, previous results are shown as `Pending` and cannot satisfy
+the gate until the current process rechecks the resource.
 
 There is no concurrency throttle in this initial implementation. Different
 Clusters can start preflight goroutines concurrently; `max-concurrent-reconciles`
@@ -84,8 +85,10 @@ uses the per-check policy and outcomes, not the overall phase.
 
 ## Shared configuration and AWS access
 
-The operator mounts the same installer-role YAML configuration shape used by the
-platform API through `INSTALLER_ROLE_CONFIG_FILE`. Both components consume the
+The operator chart requires `installerRole.environmentId`, `installerRole.jumpRoleArn`,
+`installerRole.accountAccess.tableArn`, and `installerRole.accountAccess.tableRegion`
+at render time. The operator mounts the same installer-role YAML configuration shape
+used by the platform API through `INSTALLER_ROLE_CONFIG_FILE`. Both components consume the
 `seaplane-common` module for strict configuration validation, association
 validation/revision calculation, DynamoDB association reads, and the two-hop
 STS role-assumption flow. The operator does not depend on the platform API

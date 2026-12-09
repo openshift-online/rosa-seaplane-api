@@ -91,7 +91,6 @@ prior account enrollment, Cedar permissions, Red Hat login, or organization mapp
 | --- | --- | --- |
 | GET | `/api/v0/seaplane_config/installer-role-config` | Read a `SeaplaneConfig` with approved setup configuration in `spec.installerRole` before any association exists; no database or customer AWS calls. The existing `installer_role_config` spelling remains an alias. |
 | POST | `/api/v0/aws-account-access` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
-| GET | `/api/v0/aws-account-access/{id}` | Read the authenticated account's association by the name `installer` or its UID; 404 when it does not exist or the ID does not match. |
 | GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
 
 ROSA first fetches configuration, appends its fixed installer-role suffix to the selected prefix,

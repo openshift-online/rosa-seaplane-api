@@ -51,25 +51,6 @@ paths:
                 $ref: "#/components/schemas/AWSAccountAssociation"
         default:
           $ref: "#/components/responses/AccountAccessError"
-  /aws-account-access/{id}:
-    get:
-      operationId: getAWSAccountAssociation
-      description: Read the caller account/environment association by name installer or its metadata.uid.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Registered installer-role association
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AWSAccountAssociation"
-        default:
-          $ref: "#/components/responses/AccountAccessError"
   /seaplane_config/{name}:
     get:
       operationId: getInstallerRoleConfig
