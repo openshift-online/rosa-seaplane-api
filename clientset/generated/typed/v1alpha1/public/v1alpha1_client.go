@@ -33,6 +33,7 @@ type V1alpha1PublicInterface interface {
 	DNSReservationsGetter
 	NodePoolsGetter
 	OidcConfigsGetter
+	OperatorRoleDiscoveriesGetter
 }
 
 // V1alpha1PublicClient is used to interact with features provided by the v1alpha1 group.
@@ -58,6 +59,10 @@ func (c *V1alpha1PublicClient) NodePools() NodePoolInterface {
 
 func (c *V1alpha1PublicClient) OidcConfigs() OidcConfigInterface {
 	return newOidcConfigs(c)
+}
+
+func (c *V1alpha1PublicClient) OperatorRoleDiscoveries() OperatorRoleDiscoveryInterface {
+	return newOperatorRoleDiscoveries(c)
 }
 
 // NewForConfig creates a new V1alpha1PublicClient for the given config.

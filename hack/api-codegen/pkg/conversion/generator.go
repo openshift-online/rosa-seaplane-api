@@ -1068,6 +1068,9 @@ func (g *Generator) renderRESTType(ti *typeInfo, restTypeSet map[string]bool, is
 		for _, m := range ti.Markers {
 			docComment += "\n// " + m
 		}
+		if ti.Name == "OperatorRoleDiscovery" {
+			docComment = strings.Replace(docComment, "+kubebuilder:resource:scope=Namespaced", "+kubebuilder:resource:scope=Cluster", 1)
+		}
 	}
 
 	if isRoot {

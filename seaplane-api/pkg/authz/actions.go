@@ -17,6 +17,8 @@ func actionResourceKind(action Action) ResourceKind {
 		return OIDCConfig
 	case ListDNSReservations, DescribeDNSReservation, CreateDNSReservation, DeleteDNSReservation:
 		return DNSReservation
+	case DescribeOperatorRoleDiscovery:
+		return OperatorRoleDiscovery
 	case ManageAccountFeatureGate:
 		return AccountFeatureGate
 	default:
@@ -52,6 +54,8 @@ func collectionName(kind ResourceKind) string {
 		return "oidc_configs"
 	case DNSReservation:
 		return "dns_reservations"
+	case OperatorRoleDiscovery:
+		return "operator_role_discovery"
 	case AccountFeatureGate:
 		return "account_feature_gates"
 	default:

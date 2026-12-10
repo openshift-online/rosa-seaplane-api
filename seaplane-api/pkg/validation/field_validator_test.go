@@ -312,7 +312,7 @@ func TestValidateCreate_RejectsEtcdPlatformOwnedFields(t *testing.T) {
 	for _, field := range []string{"managementType", "unmanaged", "managed.storage", "managed.scheduling", "managed.shards", "managed.backup.azure"} {
 		t.Run(field, func(t *testing.T) {
 			v := NewFieldValidator("Cluster")
-		errs := v.ValidateCreate(etcdPlatformFieldSpec(field, "value"), DefaultFeatureGateContext())
+			errs := v.ValidateCreate(etcdPlatformFieldSpec(field, "value"), DefaultFeatureGateContext())
 			want := "spec.hostedCluster.etcd." + field
 			if !hasFieldError(errs, want) {
 				t.Errorf("expected create error for %s, got %v", want, errs)

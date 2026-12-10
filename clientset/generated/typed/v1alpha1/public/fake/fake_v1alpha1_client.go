@@ -48,6 +48,10 @@ func (c *FakeV1alpha1Public) OidcConfigs() public.OidcConfigInterface {
 	return newFakeOidcConfigs(c)
 }
 
+func (c *FakeV1alpha1Public) OperatorRoleDiscoveries() public.OperatorRoleDiscoveryInterface {
+	return newFakeOperatorRoleDiscoveries(c)
+}
+
 // RESTClient returns a RESTClient that is used to communicate
 // with API server by this client implementation.
 func (c *FakeV1alpha1Public) RESTClient() rest.Interface {

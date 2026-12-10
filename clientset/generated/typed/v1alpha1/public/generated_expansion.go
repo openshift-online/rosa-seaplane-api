@@ -27,3 +27,5 @@ type DNSReservationExpansion interface{}
 type NodePoolExpansion interface{}
 
 type OidcConfigExpansion interface{}
+
+type OperatorRoleDiscoveryExpansion interface{}
