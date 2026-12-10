@@ -41,6 +41,7 @@ import (
 // Labels:
 //   - seaplane.io/account-id: AWS account that owns this reservation (always set).
 //   - seaplane.io/claimed-by-cluster-uid: set when a Cluster claims the reservation.
+// +seaplane:storage:cel={"rule":"!has(oldSelf.status) || !has(oldSelf.status.internalHostedClusterName) || oldSelf.status.internalHostedClusterName == '' || (has(self.status) && has(self.status.internalHostedClusterName) && self.status.internalHostedClusterName == oldSelf.status.internalHostedClusterName)","message":"internalHostedClusterName is immutable once allocated"}
 type DNSReservation struct {
 	metav1.TypeMeta `json:",inline"`
 
@@ -75,6 +76,7 @@ type DNSReservationSpec struct {
 	// operator-created automatic reservations use Delete.
 	// +k8s:openapi-gen=false
 	// +seaplane:write-mode=service-set
+	// +seaplane:storage:schema={"enum":["","Retain","Delete"]}
 	// +optional
 	ClusterDeletionPolicy DNSReservationClusterDeletionPolicy `json:"clusterDeletionPolicy,omitempty"`
 }
@@ -102,6 +104,7 @@ type DNSReservationStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
 	// Phase summarizes allocation state. BaseDomain is empty unless Phase is Ready.
+	// +seaplane:storage:schema={"enum":["","Pending","Ready"]}
 	// +optional
 	Phase DNSReservationPhase `json:"phase,omitempty"`
 
