@@ -58,10 +58,19 @@ func IssuerURLIndexName(normalizedIssuerURL string) string {
 // +kubebuilder:validation:XValidation:rule="has(self.secretArn) == has(oldSelf.secretArn) && (!has(self.secretArn) || self.secretArn == oldSelf.secretArn)",message="spec.secretArn is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.installerRoleArn) == has(oldSelf.installerRoleArn) && (!has(self.installerRoleArn) || self.installerRoleArn == oldSelf.installerRoleArn)",message="spec.installerRoleArn is immutable"
 // +kubebuilder:validation:XValidation:rule="self.issuerUrl == oldSelf.issuerUrl",message="spec.issuerUrl is immutable"
+// +seaplane:storage:schema={"required":["type","issuerUrl"]}
+// +seaplane:storage:cel={"rule":"self.type != 'managed' || ((!has(self.secretArn) || size(self.secretArn) == 0) && (!has(self.installerRoleArn) || size(self.installerRoleArn) == 0))","message":"managed type must not set secretArn or installerRoleArn"}
+// +seaplane:storage:cel={"rule":"self.type != 'unmanaged' || (has(self.secretArn) && size(self.secretArn) > 0 && has(self.installerRoleArn) && size(self.installerRoleArn) > 0)","message":"unmanaged type requires secretArn and installerRoleArn"}
+// +seaplane:storage:cel={"rule":"self.type == oldSelf.type","message":"spec.type is immutable"}
+// +seaplane:storage:cel={"rule":"(has(self.secretArn) ? self.secretArn : '') == (has(oldSelf.secretArn) ? oldSelf.secretArn : '')","message":"spec.secretArn is immutable"}
+// +seaplane:storage:cel={"rule":"(has(self.installerRoleArn) ? self.installerRoleArn : '') == (has(oldSelf.installerRoleArn) ? oldSelf.installerRoleArn : '')","message":"spec.installerRoleArn is immutable"}
+// +seaplane:storage:cel={"rule":"self.issuerUrl == oldSelf.issuerUrl","message":"spec.issuerUrl is immutable"}
+// +seaplane:storage:cel={"rule":"!has(oldSelf.accountId) || oldSelf.accountId == '' || (has(self.accountId) && self.accountId == oldSelf.accountId)","message":"accountId is immutable once set"}
 type OidcConfigSpec struct {
 	// Type is the OIDC configuration mode.
 	// +kubebuilder:validation:Enum=managed;unmanaged
 	// +seaplane:write-mode=immutable
+	// +seaplane:storage:schema={"enum":["managed","unmanaged"]}
 	Type string `json:"type"`
 
 	// IssuerUrl is the OIDC issuer URL.
@@ -70,6 +79,7 @@ type OidcConfigSpec struct {
 	// +seaplane:write-mode=immutable
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
+	// +seaplane:storage:schema={"minLength":1}
 	IssuerUrl string `json:"issuerUrl"`
 
 	// SecretArn is the ARN of the customer's Secrets Manager secret containing the RSA private key.
@@ -77,6 +87,7 @@ type OidcConfigSpec struct {
 	// +seaplane:write-mode=immutable
 	// +optional
 	// +kubebuilder:validation:Pattern=`^(arn:aws:secretsmanager:.*)?$`
+	// +seaplane:storage:schema={"pattern":"^(arn:aws:secretsmanager:.*)?$"}
 	SecretArn string `json:"secretArn"`
 
 	// InstallerRoleArn is the ARN of the cross-account IAM role used to read the customer's secret.
@@ -84,6 +95,7 @@ type OidcConfigSpec struct {
 	// +seaplane:write-mode=immutable
 	// +optional
 	// +kubebuilder:validation:Pattern=`^(arn:aws:iam::.*)?$`
+	// +seaplane:storage:schema={"pattern":"^(arn:aws:iam::.*)?$"}
 	InstallerRoleArn string `json:"installerRoleArn"`
 
 	// AccountID is the AWS account that owns this OIDC config.
@@ -137,6 +149,7 @@ type OidcConfigStatus struct {
 // metadata.Name is the client-chosen config name; metadata.Namespace is account-<accountID>.
 // Not exposed to REST clients — the platform API is flat (/oidc_configs) and
 // derives the account from the caller's identity, not a URL parameter.
+// +seaplane:storage:schema={"required":["spec"]}
 type OidcConfig struct {
 	metav1.TypeMeta `json:",inline"`
 
