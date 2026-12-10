@@ -41,6 +41,12 @@ ecrMirror:
   sources: ""
   baseSecretName: ""
 
+# Requires the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: true
+  port: metrics
+  interval: 60s
+
 postgres:
   secretName: postgres-dsn
   secretKey: dsn
