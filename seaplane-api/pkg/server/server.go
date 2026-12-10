@@ -51,6 +51,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	accountFeatureGateHandler := apphandlers.NewAccountFeatureGateHandler(dbClient, logger)
 	accountFeatureGateAdminHandler := apphandlers.NewAccountFeatureGateAdminHandler(dbClient, cfg.Regional.AccountID, authorization, logger)
 	accountsHandler := apphandlers.NewAccountsHandler(dbClient, cfg.Regional.AccountID, logger)
+	operatorRoleDiscoveryHandler := apphandlers.NewOperatorRoleDiscoveryHandler(authorization, logger)
 
 	// Create API router
 	apiRouter := mux.NewRouter()
@@ -187,6 +188,14 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	// Customer account feature-gate access is a singular, read-only endpoint.
 	// The account is derived from the authenticated identity.
 	resourceRouter.HandleFunc("/api/v0/feature_gate", accountFeatureGateHandler.GetCurrent).Methods(http.MethodGet)
+
+	// Operator role discovery is a singleton, read-only kube-like endpoint that
+	// exposes the canonical V2 role-to-managed-policy mapping for rosa/tf/capa
+	// behind Cedar. Single endpoint: the generated typed client (operator_role_discovery)
+	// is rewritten by the transport adapter to the PR 1016 canonical path
+	// seaplane_discovery/role_policy_mapping via +bridge:resource-path.
+	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", operatorRoleDiscoveryHandler.List).Methods(http.MethodGet)
+	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping/{name}", operatorRoleDiscoveryHandler.Get).Methods(http.MethodGet)
 
 	// Platform-admin feature-gate management is deliberately separate from the
 	// customer read-only routes above. The account ID is an explicit target and

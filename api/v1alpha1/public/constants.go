@@ -77,6 +77,18 @@ const (
 	OidcConfigPhaseError   OidcConfigPhase = "Error"
 )
 
+// OperatorRoleKind distinguishes the role types clients create for a
+// Seaplane HCP cluster. OperatorRole entries carry OIDC trust subjects
+// (web-identity); WorkerRole is the worker node instance role, trusted by
+// EC2 and paired with an instance profile.
+// +kubebuilder:validation:Enum=OperatorRole;WorkerRole
+type OperatorRoleKind string
+
+const (
+	OperatorRoleKindOperatorRole OperatorRoleKind = "OperatorRole"
+	OperatorRoleKindWorker       OperatorRoleKind = "WorkerRole"
+)
+
 // PlacementPhase represents the lifecycle phase of a Placement.
 // +kubebuilder:validation:Enum=Pending;Bound
 type PlacementPhase string
