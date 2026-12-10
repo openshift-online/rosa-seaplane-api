@@ -16,15 +16,23 @@ func (m additionalProperties) ApplyToSchema(_ *crdmarkers.SchemaContext, schema 
 	return nil
 }
 
-func registerOpenAPIMarkers(reg *markers.Registry) error {
+type markerRegistrar interface {
+	Register(*markers.Definition) error
+}
+
+func registerOpenAPIMarkers(reg markerRegistrar) error {
 	for _, target := range []markers.TargetType{markers.DescribesType, markers.DescribesField} {
-		definition, err := markers.MakeDefinition("seaplane:openapi:additional-properties", target, additionalProperties(false))
-		if err != nil {
-			return err
-		}
-		if err := reg.Register(definition); err != nil {
+		if err := registerOpenAPIMarker(reg, "seaplane:openapi:additional-properties", target, additionalProperties(false)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func registerOpenAPIMarker(reg markerRegistrar, name string, target markers.TargetType, output any) error {
+	definition, err := markers.MakeDefinition(name, target, output)
+	if err != nil {
+		return err
+	}
+	return reg.Register(definition)
 }

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,117 @@ func TestClusterHasSubmittedApplyDesires(t *testing.T) {
 	}
 	if !clusterHasSubmittedApplyDesires(synced) {
 		t.Fatal("an existing Synced condition should indicate prior ApplyDesire submission")
+	}
+}
+
+func TestClusterAccountIDValidation(t *testing.T) {
+	accountID := preflightTestAccountID
+	base := seaplanev1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: accountNamespace(accountID),
+			Labels:    map[string]string{accountIDLabel: accountID},
+		},
+		Spec: seaplanev1alpha1.ClusterSpec{AccountID: accountID},
+	}
+	tests := []struct {
+		name      string
+		cluster   seaplanev1alpha1.Cluster
+		want      string
+		wantError bool
+	}{
+		{name: "spec and label agree", cluster: base, want: accountID},
+		{
+			name: "falls back to label",
+			cluster: func() seaplanev1alpha1.Cluster {
+				cluster := base.DeepCopy()
+				cluster.Spec.AccountID = ""
+				return *cluster
+			}(),
+			want: accountID,
+		},
+		{
+			name: "spec and label conflict",
+			cluster: func() seaplanev1alpha1.Cluster {
+				cluster := base.DeepCopy()
+				cluster.Labels[accountIDLabel] = "444444444444"
+				return *cluster
+			}(),
+			wantError: true,
+		},
+		{
+			name: "account id has wrong length",
+			cluster: func() seaplanev1alpha1.Cluster {
+				cluster := base.DeepCopy()
+				cluster.Spec.AccountID = "123"
+				cluster.Labels = nil
+				return *cluster
+			}(),
+			wantError: true,
+		},
+		{
+			name: "account id is not numeric",
+			cluster: func() seaplanev1alpha1.Cluster {
+				cluster := base.DeepCopy()
+				cluster.Spec.AccountID = "12345678901x"
+				cluster.Labels = nil
+				return *cluster
+			}(),
+			wantError: true,
+		},
+		{
+			name: "namespace mismatch",
+			cluster: func() seaplanev1alpha1.Cluster {
+				cluster := base.DeepCopy()
+				cluster.Namespace = "account-444444444444"
+				return *cluster
+			}(),
+			wantError: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := clusterAccountID(&tc.cluster)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("clusterAccountID() error = %v, wantError %t", err, tc.wantError)
+			}
+			if err == nil && got != tc.want {
+				t.Fatalf("clusterAccountID() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPendingPublicPreflightChecks(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy preflight.Policy
+		want   []string
+	}{
+		{
+			name: "default policy",
+			want: []string{preflight.CheckInstallerRoleAssociation, preflight.CheckAssumeInstallerRole},
+		},
+		{
+			name: "configured policy",
+			policy: preflight.Policy{Checks: []preflight.CheckPolicy{
+				{Name: "CustomCheck", GateMode: preflight.GateModeObserve},
+			}},
+			want: []string{"CustomCheck"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := pendingPublicPreflightChecks(tc.policy)
+			if len(checks) != len(tc.want) {
+				t.Fatalf("pending checks = %+v, want names %v", checks, tc.want)
+			}
+			for i, check := range checks {
+				if check.Name != tc.want[i] || check.Result != metav1.ConditionUnknown ||
+					check.Reason != "PreflightPending" || check.Message == "" {
+					t.Errorf("pending check %d = %+v", i, check)
+				}
+			}
+		})
 	}
 }
 
@@ -632,6 +744,201 @@ func TestPreflightCompletionCannotOverwriteSuccessor(t *testing.T) {
 	}
 	if got.Status.Phase != preflight.PhaseSucceeded || got.Status.RunID != next.runID || got.Status.AttemptID != next.id {
 		t.Fatalf("unexpected final status: %+v", got.Status)
+	}
+}
+
+func TestValidatePreflightTargetSnapshot(t *testing.T) {
+	resource, _, _, _, _ := newPreflightTestObjects(t)
+	valid := resource.Spec
+	if err := validatePreflightTargetSnapshot(valid); err != nil {
+		t.Fatalf("valid target rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*preflight.PreflightResourceSpec)
+		want   string
+	}{
+		{name: "wrong kind", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.Kind = "NodePool" }, want: "target reference"},
+		{name: "wrong API version", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.APIVersion = "other/v1" }, want: "target reference"},
+		{name: "missing namespace", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.Namespace = "" }, want: "target reference"},
+		{name: "missing name", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.Name = "" }, want: "target reference"},
+		{name: "missing UID", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.UID = "" }, want: "target reference"},
+		{name: "missing account", mutate: func(spec *preflight.PreflightResourceSpec) { spec.AccountID = "" }, want: "target namespace"},
+		{name: "account namespace mismatch", mutate: func(spec *preflight.PreflightResourceSpec) { spec.Target.Namespace = "account-444444444444" }, want: "target namespace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := valid
+			tc.mutate(&spec)
+			if err := validatePreflightTargetSnapshot(spec); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validatePreflightTargetSnapshot() error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreflightPhaseForResults(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		checks []preflight.CheckStatus
+		want   preflight.Phase
+	}{
+		{name: "empty results retry", want: preflight.PhaseRetrying},
+		{name: "all passed", checks: []preflight.CheckStatus{{Status: metav1.ConditionTrue}}, want: preflight.PhaseSucceeded},
+		{name: "one failed", checks: []preflight.CheckStatus{{Status: metav1.ConditionTrue}, {Status: metav1.ConditionFalse}}, want: preflight.PhaseFailed},
+		{name: "pending", checks: []preflight.CheckStatus{{Status: metav1.ConditionUnknown}}, want: preflight.PhaseRetrying},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := phaseFor(tc.checks); got != tc.want {
+				t.Fatalf("phaseFor() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreflightReconcileRejectsInvalidInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		config     bool
+		nilRunner  bool
+		mutateSpec func(*preflight.PreflightResourceSpec)
+		want       string
+	}{
+		{name: "invalid config", config: true, want: "validate preflight configuration"},
+		{name: "duplicate policy", mutateSpec: func(spec *preflight.PreflightResourceSpec) {
+			spec.Policy.Checks = append(spec.Policy.Checks, spec.Policy.Checks[0])
+		}, want: "validate preflight check policy"},
+		{name: "fingerprint mismatch", mutateSpec: func(spec *preflight.PreflightResourceSpec) {
+			spec.ConfigurationFingerprint = "stale-fingerprint"
+		}, want: "fingerprint"},
+		{name: "missing runner", nilRunner: true, want: "runner is required"},
+		{name: "invalid target reference", mutateSpec: func(spec *preflight.PreflightResourceSpec) {
+			spec.Target.Kind = "NodePool"
+		}, want: "target reference"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resource, runner, _, _, c := newPreflightTestObjects(t)
+			if tc.mutateSpec != nil {
+				tc.mutateSpec(&resource.Spec)
+				if err := c.Update(t.Context(), resource); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := preflight.Config{
+				InstallerRole: testRoleConfig(t), Timeout: 5 * time.Second, RetryInterval: time.Minute,
+			}
+			if tc.config {
+				cfg = preflight.Config{}
+			}
+			var configuredRunner PreflightRunner = runner
+			if tc.nilRunner {
+				configuredRunner = nil
+			}
+			reconciler := &PreflightResourceReconciler{
+				Client: c, APIReader: c, Config: cfg, Runner: configuredRunner,
+			}
+			_, err := reconciler.Reconcile(t.Context(), ctrl.Request{
+				NamespacedName: client.ObjectKeyFromObject(resource),
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Reconcile() error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreflightReconcileIgnoresMissingAndDeletingResources(t *testing.T) {
+	resource, runner, _, _, c := newPreflightTestObjects(t)
+	cfg := preflight.Config{
+		InstallerRole: testRoleConfig(t), Timeout: 5 * time.Second, RetryInterval: time.Minute,
+	}
+	reconciler := &PreflightResourceReconciler{Client: c, Config: cfg, Runner: runner}
+	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(resource)}
+
+	if result, err := reconciler.Reconcile(t.Context(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Namespace: resource.Namespace, Name: "missing"},
+	}); err != nil || result != (ctrl.Result{}) {
+		t.Fatalf("missing resource Reconcile() = (%+v, %v), want zero result and nil error", result, err)
+	}
+
+	resource.Finalizers = []string{"hold-for-test"}
+	if err := c.Update(t.Context(), resource); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), resource); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := reconciler.Reconcile(t.Context(), request); err != nil || result != (ctrl.Result{}) {
+		t.Fatalf("deleting resource Reconcile() = (%+v, %v), want zero result and nil error", result, err)
+	}
+}
+
+func TestPreflightWorkerContextAndPhaseHelpers(t *testing.T) {
+	plain := &PreflightResourceReconciler{}
+	if plain.workerContext().Err() != nil {
+		t.Fatal("default worker context should not be canceled")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	configured := &PreflightResourceReconciler{WorkerContext: ctx}
+	if configured.workerContext() != ctx {
+		t.Fatal("workerContext() did not return the configured context")
+	}
+}
+
+type fixedPreflightRunner []preflight.CheckStatus
+
+func (r fixedPreflightRunner) Run(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus {
+	return []preflight.CheckStatus(r)
+}
+
+func TestPreflightRunHandlesCanceledAndStaleWorkers(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cancel   bool
+		staleUID bool
+		writeErr bool
+	}{
+		{name: "canceled worker", cancel: true},
+		{name: "superseded resource UID", staleUID: true},
+		{name: "status read failure", writeErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resource, _, _, _, c := newPreflightTestObjects(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			fingerprint, err := inputFingerprint(
+				resource.Spec,
+				(preflight.Config{InstallerRole: testRoleConfig(t)}).Fingerprint(),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &PreflightResourceReconciler{
+				Client: c, Runner: fixedPreflightRunner{{Name: "check", Status: metav1.ConditionTrue}},
+				WorkerContext: ctx,
+			}
+			if tc.writeErr {
+				r.Client = &getFailureClient{Client: c, err: errors.New("status read failed")}
+			}
+			uid := resource.UID
+			if tc.staleUID {
+				uid = types.UID("successor-resource")
+			}
+			r.run(ctx, client.ObjectKeyFromObject(resource), uid, resource.Spec, preflightAttempt{
+				fingerprint: fingerprint, runID: "test-run", id: "test-attempt",
+			})
+
+			var got preflight.PreflightResource
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(resource), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status.Phase != "" {
+				t.Fatalf("worker unexpectedly changed status: %+v", got.Status)
+			}
+		})
 	}
 }
 

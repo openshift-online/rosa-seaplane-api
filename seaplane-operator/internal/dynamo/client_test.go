@@ -2,11 +2,13 @@ package dynamo
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	dynamodbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // spyDB implements dynamoAPI in-memory for unit tests.
@@ -15,6 +17,9 @@ type spyDB struct {
 	putCount int
 	delCount int
 	items    map[string]map[string]dynamodbtypes.AttributeValue // table/docID → item
+	getErr   error
+	putErr   error
+	delErr   error
 }
 
 func newSpyDB() *spyDB {
@@ -25,6 +30,9 @@ func (s *spyDB) key(table, docID string) string { return table + "/" + docID }
 
 func (s *spyDB) GetItem(_ context.Context, input *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 	s.getCount++
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	docID := input.Key[attributeDocumentID].(*dynamodbtypes.AttributeValueMemberS).Value
 	item, ok := s.items[s.key(*input.TableName, docID)]
 	if !ok {
@@ -35,6 +43,9 @@ func (s *spyDB) GetItem(_ context.Context, input *dynamodb.GetItemInput, _ ...fu
 
 func (s *spyDB) PutItem(_ context.Context, input *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
 	s.putCount++
+	if s.putErr != nil {
+		return nil, s.putErr
+	}
 	docID := input.Item[attributeDocumentID].(*dynamodbtypes.AttributeValueMemberS).Value
 	s.items[s.key(*input.TableName, docID)] = input.Item
 	return &dynamodb.PutItemOutput{}, nil
@@ -42,6 +53,9 @@ func (s *spyDB) PutItem(_ context.Context, input *dynamodb.PutItemInput, _ ...fu
 
 func (s *spyDB) DeleteItem(_ context.Context, input *dynamodb.DeleteItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
 	s.delCount++
+	if s.delErr != nil {
+		return nil, s.delErr
+	}
 	docID := input.Key[attributeDocumentID].(*dynamodbtypes.AttributeValueMemberS).Value
 	delete(s.items, s.key(*input.TableName, docID))
 	return &dynamodb.DeleteItemOutput{}, nil
@@ -221,5 +235,94 @@ func TestComputeSpecHash(t *testing.T) {
 	}
 	if len(h1) != 64 {
 		t.Errorf("expected 64-char hex hash, got %d chars", len(h1))
+	}
+}
+
+func TestGetDesireStatusesAndNotFound(t *testing.T) {
+	c, spy := newTestClient()
+	table := "mc-status-readdesires"
+	docID := "doc-read"
+	spy.items[spy.key(table, docID)] = map[string]dynamodbtypes.AttributeValue{
+		"status": &dynamodbtypes.AttributeValueMemberM{Value: map[string]dynamodbtypes.AttributeValue{}},
+		"status_kubeContent": &dynamodbtypes.AttributeValueMemberS{
+			Value: `{"apiVersion":"v1","kind":"ConfigMap"}`,
+		},
+	}
+	spy.items[spy.key("mc-status-applydesires", docID)] = map[string]dynamodbtypes.AttributeValue{
+		"status": &dynamodbtypes.AttributeValueMemberM{Value: map[string]dynamodbtypes.AttributeValue{}},
+	}
+
+	readStatus, err := c.GetReadDesireStatus(context.Background(), "mc-status", docID)
+	if err != nil {
+		t.Fatalf("GetReadDesireStatus(): %v", err)
+	}
+	if readStatus.KubeContent == nil || string(readStatus.KubeContent.Raw) != `{"apiVersion":"v1","kind":"ConfigMap"}` {
+		t.Fatalf("read status KubeContent = %+v", readStatus.KubeContent)
+	}
+
+	applyStatus, err := c.GetApplyDesireStatus(context.Background(), "mc-status", docID)
+	if err != nil {
+		t.Fatalf("GetApplyDesireStatus(): %v", err)
+	}
+	if applyStatus == nil {
+		t.Fatal("GetApplyDesireStatus() returned nil")
+	}
+
+	if _, err := c.GetApplyDesireStatus(context.Background(), "mc-status", "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing status error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDynamoClientPropagatesStorageErrorsAndResetsCache(t *testing.T) {
+	c, spy := newTestClient()
+	ctx := context.Background()
+
+	spy.getErr = errors.New("get unavailable")
+	if _, err := c.GetReadDesireStatus(ctx, "mc-status", "doc"); err == nil {
+		t.Fatal("GetReadDesireStatus() did not return a DynamoDB read error")
+	}
+	spy.getErr = nil
+
+	spy.putErr = errors.New("put unavailable")
+	if _, err := c.UpsertApplyDesire(ctx, "mc", &ApplyDesire{
+		DynamoDBMetadata: DynamoDBMetadata{DocumentID: "doc"},
+		Spec: ApplyDesireSpec{
+			ServerSideApply: &ServerSideApplyConfig{KubeContent: &runtime.RawExtension{Raw: []byte(`{}`)}},
+		},
+	}); err == nil {
+		t.Fatal("UpsertApplyDesire() did not return a DynamoDB write error")
+	}
+	spy.putErr = nil
+
+	if err := c.DeleteDesireSpec(ctx, "mc", TableSuffixApplyDesires, "doc"); err != nil {
+		t.Fatalf("DeleteDesireSpec(): %v", err)
+	}
+	spy.delErr = errors.New("delete unavailable")
+	if err := c.DeleteDesireSpec(ctx, "mc", TableSuffixApplyDesires, "doc"); err == nil {
+		t.Fatal("DeleteDesireSpec() did not return a DynamoDB delete error")
+	}
+	spy.delErr = nil
+
+	if _, err := c.UpsertApplyDesire(ctx, "mc", &ApplyDesire{
+		DynamoDBMetadata: DynamoDBMetadata{DocumentID: "doc"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key := c.cacheKey("mc"+TableSuffixApplyDesires, "doc")
+	if _, ok := c.cache.Load(key); !ok {
+		t.Fatal("upsert did not populate cache")
+	}
+	c.ResetCache()
+	if _, ok := c.cache.Load(key); ok {
+		t.Fatal("ResetCache() left an entry in the cache")
+	}
+}
+
+func TestDynamoTablePrefixes(t *testing.T) {
+	if got := SpecsPrefix("mc"); got != "mc-specs" {
+		t.Fatalf("SpecsPrefix() = %q", got)
+	}
+	if got := StatusPrefix("mc"); got != "mc-status" {
+		t.Fatalf("StatusPrefix() = %q", got)
 	}
 }
