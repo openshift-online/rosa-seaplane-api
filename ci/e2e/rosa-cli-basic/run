@@ -57,6 +57,9 @@ if [[ -z "${CLUSTER_NAME:-}" ]]; then
 fi
 # Hardcoded, not overridable: this suite is specifically the basic profile.
 export TEST_PROFILE="rosa-seaplane-basic"
+# Run only day1-related phases; the day2 half lives in rosa-cli-basic-2.
+# The cluster destroy phase still runs via the EXIT trap in the hack script.
+export E2E_SEAPLANE_PHASES="day1 day1-readiness day1-post day1-supplemental day1-negative"
 # Leave ROSA_LABEL_FILTER unset by default: the Makefile's test-e2e-rosa-cli
 # target only delegates to the phased, TEST_PROFILE-driven `make e2e_test`
 # lifecycle (day1/day1-readiness/tests/destroy/destroy-post) when BOTH
