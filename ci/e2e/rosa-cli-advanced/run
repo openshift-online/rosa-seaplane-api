@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# E2E suite entry point: `rosa-cli-advanced`
+#
+# Runs the rosa-cli suite pinned to the rosa-seaplane-advanced profile. This
+# is one of several profile-specific rosa-cli suites (rosa-cli-basic,
+# rosa-cli-fips, rosa-cli-advanced, rosa-cli-private, ...) so they can all be
+# selected together in one E2E_SUITES list and run in parallel — a single
+# E2E_SUITE_ENV blob is shared by every suite in a run, so TEST_PROFILE must
+# be hardcoded per suite rather than read from the environment, or selecting
+# multiple profile suites together would collapse them onto whichever value
+# a caller happened to set.
+#
+# Standard contract for the rosa-seaplane parallel e2e runner:
+#   - cwd may be anywhere; the repository root is resolved via git
+#   - inputs come from the environment (e2e.env / E2E_SUITE_ENV), e.g.:
+#       BASE_URL, CUSTOMER_AWS_PROFILE, OCP_IMAGE,
+#       ROSA_REPO_URL / ROSA_REPO_BRANCH (pin registry supplies these
+#       when running under the new workflow; Makefile defaults apply
+#       otherwise)
+#   - exit 0 = pass, non-zero = fail; junit/logs go to $ARTIFACT_DIR
+#     (TEST_OUTPUT_DIR honors ARTIFACT_DIR)
+#   - must be isolated: no reliance on other suites, no ordering assumptions
+#   - resources created here (cluster, operator roles) are named after
+#     CLUSTER_NAME and cleaned up by the suite's own cleanup specs
+#
+# Requires: BASE_URL, CUSTOMER_AWS_PROFILE   Optional: ROSA_LABEL_FILTER, OCP_IMAGE
+# Note: the rosa-seaplane-advanced profile may require OCP_IMAGE or
+# SEAPLANE_VERSION to be set (see tests/ci/data/profiles/rosa-seaplane.yaml
+# and rosa's Makefile docs) — passed through via the environment like OCP_IMAGE.
+set -euo pipefail
+
+# Resolve the repository root via git (robust to any cwd/layout).
+REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+cd "${REPO_ROOT}"
+[[ -f Makefile ]] || { echo "ERROR: cannot find Makefile at $(pwd)" >&2; exit 1; }
+
+# Fail fast on missing required inputs.
+: "${BASE_URL:?BASE_URL is required}"
+export SEAPLANE_URL="${SEAPLANE_URL:-${BASE_URL}}"
+
+# The rosa-cli suite needs customer AWS credentials to create clusters.
+if [[ -z "${CUSTOMER_AWS_PROFILE:-}" ]]; then
+  echo "ERROR: CUSTOMER_AWS_PROFILE not set — rosa-cli-advanced needs customer credentials" >&2
+  exit 1
+fi
+export AWS_PROFILE="${CUSTOMER_AWS_PROFILE}"
+
+# Suite-level knobs: sane defaults, overridable via environment.
+# CLUSTER_NAME incorporates CLUSTER_PREFIX and the suite name so concurrent
+# suites in a shared AWS account cannot stamp on each other's resources.
+# The rosa sanity spec asserts cluster names are at most 18 characters, so
+# the generated default stays short: prefix + "hf-" + 4 hex chars (<= 18
+# for prefixes up to 11 chars, e.g. "eph-a1b2c3-").
+if [[ -z "${CLUSTER_NAME:-}" ]]; then
+  # Truncate the prefix FIRST so the random suffix always survives: budget
+  # 18 chars total, "hf-xxxx" suffix is 7, so the prefix gets at most 11.
+  _prefix="${CLUSTER_PREFIX:-}"
+  [[ ${#_prefix} -gt 11 ]] && _prefix="${_prefix:0:11}"
+  export CLUSTER_NAME="${_prefix}hf-$(printf '%04x' $((RANDOM % 65536)))"
+fi
+# Hardcoded, not overridable: this suite is specifically the advanced profile.
+export TEST_PROFILE="rosa-seaplane-advanced"
+# Leave ROSA_LABEL_FILTER unset by default: the Makefile's test-e2e-rosa-cli
+# target only delegates to the phased, TEST_PROFILE-driven `make e2e_test`
+# lifecycle (day1/day1-readiness/tests/destroy/destroy-post) when BOTH
+# ROSA_LABEL_FILTER and ROSA_SKIP are empty. Any non-empty ROSA_LABEL_FILTER
+# — including the literal value "seaplane-validated" — instead runs a direct
+# ginkgo invocation against ./tests/e2e/ with that value as --label-filter,
+# bypassing `make e2e_test` (and TEST_PROFILE) entirely; the "unset or
+# seaplane-validated" rule only governs rosa's own e2e_test target, which
+# this wrapper never reaches with a filter set. Callers can still set
+# ROSA_LABEL_FILTER explicitly for that ad-hoc ginkgo path.
+export ROSA_LABEL_FILTER="${ROSA_LABEL_FILTER:-}"
+export OPERATOR_ROLES_PREFIX="${OPERATOR_ROLES_PREFIX:-${CLUSTER_NAME}}"
+
+# JUnit reports must land outside the temporary rosa clone the Makefile
+# builds and deletes: resolve the output directory to an ABSOLUTE path in
+# all cases — the default when unset, and caller-provided relative paths
+# too (an explicit relative ARTIFACT_DIR/TEST_OUTPUT_DIR would otherwise
+# resolve inside the deleted clone).
+if [[ -z "${TEST_OUTPUT_DIR:-}" && -z "${ARTIFACT_DIR:-}" ]]; then
+  export TEST_OUTPUT_DIR="$(mktemp -d)"
+  echo "TEST_OUTPUT_DIR defaulting to ${TEST_OUTPUT_DIR} (outside the temp clone)"
+else
+  for _dir_var in ARTIFACT_DIR TEST_OUTPUT_DIR; do
+    if [[ -n "${!_dir_var:-}" ]]; then
+      _dir="${!_dir_var}"
+      if [[ "${_dir}" != /* ]]; then
+        mkdir -p "${_dir}"
+        _dir="$(cd "${_dir}" && pwd)"
+        export "${_dir_var}=${_dir}"
+        echo "${_dir_var} resolved to absolute ${_dir} (outside the temp clone)"
+      fi
+    fi
+  done
+fi
+
+# TODO(ROSAENG-75289): wire E2E_SUITE_TIMEOUT into ginkgo --timeout so a
+# suite timeout produces a clean junit report entry instead of a SIGTERM.
+
+# Limit E2E_SKIP_CLEANUP to skipping cleanup-LABELED specs when a custom
+# ROSA_LABEL_FILTER is in play. Note the limitation: ginkgo label filters
+# only control spec selection — the sanity test's DeferCleanup callbacks
+# still run and delete resources regardless. Making the rosa test honor
+# E2E_SKIP_CLEANUP (e.g. checking an env var in the cleanup callbacks) is
+# an upstream rosa follow-up; until then this knob is partial, not a full
+# skip-cleanup guarantee.
+#
+# When ROSA_LABEL_FILTER is empty (the phased `make e2e_test` default),
+# appending "!cleanup" would make the filter non-empty and force the
+# legacy single-ginkgo OCM path instead (see above) — and it would not even
+# work: profile teardown is labeled "destroy", not "cleanup", in rosa's own
+# tests/e2e/e2e_tear_down_test.go. On the phased path, use rosa's own
+# E2E_SEAPLANE_KEEP_CLUSTER instead, which hack/e2e-seaplane-day1-day2.sh
+# checks before the destroy phase. Only fold "!cleanup" into the filter
+# when a custom ROSA_LABEL_FILTER or ROSA_SKIP was already supplied (the
+# legacy single-ginkgo path), where that label does apply — Makefile:278
+# branches on "$(ROSA_SKIP)$(ROSA_LABEL_FILTER)" being non-empty, so a
+# ROSA_SKIP-only caller also takes that path even with ROSA_LABEL_FILTER
+# empty, and must not be told the cluster will be retained via
+# E2E_SEAPLANE_KEEP_CLUSTER (which only applies on the phased path).
+if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
+  if [[ -n "${ROSA_SKIP:-}${ROSA_LABEL_FILTER}" ]]; then
+    echo "E2E_SKIP_CLEANUP is set — cleanup-labeled specs will be skipped;"
+    echo "NOTE: DeferCleanup callbacks still run (upstream rosa limitation)"
+    if [[ -n "${ROSA_LABEL_FILTER}" ]]; then
+      export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
+    else
+      export ROSA_LABEL_FILTER="!cleanup"
+    fi
+  else
+    echo "E2E_SKIP_CLEANUP is set — retaining the cluster instead of running the destroy phase (E2E_SEAPLANE_KEEP_CLUSTER=true)"
+    export E2E_SEAPLANE_KEEP_CLUSTER=true
+  fi
+fi
+
+exec make test-e2e-rosa-cli
