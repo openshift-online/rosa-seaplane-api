@@ -37,6 +37,7 @@ spec:
             - --base-domain={{ required "baseDomain is required" .Values.baseDomain }}
             - --hcp-slot-count={{ required "hcpSlotCount is required" .Values.hcpSlotCount }}
             - --health-probe-bind-address=:8081
+            - --metrics-bind-address=:8080
           env:
             - name: POSTGRES_DSN
               valueFrom:
@@ -74,6 +75,9 @@ spec:
           ports:
             - name: health
               containerPort: 8081
+              protocol: TCP
+            - name: metrics
+              containerPort: 8080
               protocol: TCP
           livenessProbe:
             httpGet:

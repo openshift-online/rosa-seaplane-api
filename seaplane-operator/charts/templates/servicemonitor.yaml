@@ -1,0 +1,23 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "seaplane-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Prometheus Operator CRD may not exist yet when ArgoCD dry-runs this resource
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    {{- include "seaplane-operator.labels" . | nindent 4 }}
+spec:
+  endpoints:
+    - port: {{ .Values.serviceMonitor.port }}
+      interval: {{ .Values.serviceMonitor.interval }}
+  jobLabel: {{ include "seaplane-operator.fullname" . }}
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "seaplane-operator.selectorLabels" . | nindent 6 }}
+{{- end }}

@@ -18,8 +18,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -32,6 +35,7 @@ import (
 	seaplanedb "github.com/openshift-online/rosa-seaplane-api/seaplane-db"
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
@@ -235,6 +239,7 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "placement")
 		os.Exit(1)
 	}
+	metrics.NewHCPSlotCollector(crmetrics.Registry, mgr.GetClient(), hcpSlotCount)
 	oidcClient := oidc.NewAWSClient(awsCfg)
 	if err := (&controller.OidcConfigReconciler{
 		Client:                  mgr.GetClient(),
@@ -292,11 +297,44 @@ func main() {
 	defer watchCancel()
 	go streamMgr.Run(watchCtx, 5*time.Second)
 
+	if err := startMetricsServer(signalCtx, metricsAddr); err != nil {
+		setupLog.Error(err, "Failed to start metrics server")
+		os.Exit(1)
+	}
+
 	setupLog.Info("Starting pgruntime manager")
 	if err := mgr.Start(signalCtx); err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// startMetricsServer serves the controller-runtime registry. pgruntime's
+// manager has no metrics server of its own. Binds before returning so a
+// failure to listen stops startup rather than leaving the operator running
+// with no way to scrape it.
+func startMetricsServer(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(crmetrics.Registry, promhttp.HandlerOpts{}))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+
+	go func() {
+		setupLog.Info("Starting metrics server", "addr", addr)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			setupLog.Error(err, "Metrics server failed")
+			os.Exit(1)
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
+	}()
+	return nil
 }
 
 // buildProtectedRepositoryPrefixes parses PROTECTED_REPOSITORY_PREFIXES, a

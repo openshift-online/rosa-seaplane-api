@@ -1,8 +1,8 @@
 # Kubernetes requires a headless service for every StatefulSet (spec.serviceName).
 # The operator runs as a StatefulSet so each pod gets a stable ordinal (pod-0,
 # pod-1, ...) which it parses from its hostname to derive its shard assignment.
-# This service does not route traffic — it only exists to satisfy the
-# StatefulSet API requirement.
+# Beyond that requirement it only carries the metrics port, which a
+# ServiceMonitor scrapes per pod.
 apiVersion: v1
 kind: Service
 metadata:
@@ -18,4 +18,8 @@ spec:
     - name: health
       port: 8081
       targetPort: health
+      protocol: TCP
+    - name: metrics
+      port: 8080
+      targetPort: metrics
       protocol: TCP
