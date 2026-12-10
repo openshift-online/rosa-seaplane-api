@@ -2,6 +2,7 @@ package seaplanedb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -49,8 +50,9 @@ func NewClient(ctx context.Context, dsn string, logger *slog.Logger) (*Client, e
 	}
 
 	c, cleanup, err := seaplanedb.NewClient(seaplanedb.Options{
-		Scheme: scheme,
-		DSN:    dsn,
+		Scheme:     scheme,
+		DSN:        dsn,
+		Validation: &seaplanedb.ValidationConfig{Mode: seaplanedb.ValidationModeFetchOnWrite},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create pgruntime client: %w", err)
@@ -730,6 +732,38 @@ func IsAlreadyExists(err error) bool {
 // IsConflict returns true if the error is a Kubernetes 409 from a CAS Update/Delete, distinct from IsAlreadyExists which is a 409 from a colliding Create.
 func IsConflict(err error) bool {
 	return apierrors.IsConflict(err)
+}
+
+// IsInvalid returns true if the error is a storage validation failure (Kubernetes 422 Invalid).
+func IsInvalid(err error) bool {
+	return apierrors.IsInvalid(err)
+}
+
+// InvalidCause describes one field violation returned by storage validation
+// without echoing rejected input values.
+type InvalidCause struct {
+	Field   string
+	Message string
+}
+
+// InvalidCauses extracts sanitized per-field causes from a Kubernetes Invalid error.
+func InvalidCauses(err error) []InvalidCause {
+	var statusErr *apierrors.StatusError
+	if !apierrors.IsInvalid(err) || err == nil {
+		return nil
+	}
+	_ = errors.As(err, &statusErr)
+	if statusErr == nil || statusErr.ErrStatus.Details == nil {
+		return []InvalidCause{{Field: "", Message: "validation failed"}}
+	}
+	causes := make([]InvalidCause, 0, len(statusErr.ErrStatus.Details.Causes))
+	for _, c := range statusErr.ErrStatus.Details.Causes {
+		causes = append(causes, InvalidCause{Field: c.Field, Message: c.Message})
+	}
+	if len(causes) == 0 {
+		return []InvalidCause{{Field: "", Message: "validation failed"}}
+	}
+	return causes
 }
 
 // --- internal helpers ---

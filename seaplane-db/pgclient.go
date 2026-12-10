@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/model"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/reader"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/validator"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/writer"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -23,10 +25,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+const maxSchemaRevisionRetries = 3
+
 type pgClient struct {
 	scheme     *runtime.Scheme
 	pool       *pgxpool.Pool
 	restMapper meta.RESTMapper
+	validator  *validator.Guard
 }
 
 func (c *pgClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -157,24 +162,24 @@ func (c *pgClient) Create(ctx context.Context, obj client.Object, opts ...client
 	conn := poolConn.Conn()
 
 	w := writer.New(conn, nil)
-	result, err := w.Write(ctx, model.WriteRequest{
-		GVK:             gvkStr,
-		Namespace:       ns,
-		Name:            name,
-		Spec:            spec,
-		Status:          status,
-		Metadata:        metadata,
-		ExpectedVersion: 0,
+	result, err := c.withSchemaRetry(func(forceFetch bool) (model.WriteResult, error) {
+		schemaRev, vErr := c.validateCreate(ctx, conn, gvk, gvkStr, ns, name, spec, status, metadata, forceFetch)
+		if vErr != nil {
+			return model.WriteResult{}, vErr
+		}
+		return w.Write(ctx, model.WriteRequest{
+			GVK:                    gvkStr,
+			Namespace:              ns,
+			Name:                   name,
+			Spec:                   spec,
+			Status:                 status,
+			Metadata:               metadata,
+			ExpectedVersion:        0,
+			ExpectedSchemaRevision: schemaRev,
+		})
 	})
 	if err != nil {
-		r, wErr := mapWriteError(ctx, w, err, gvk, name, 0)
-		if wErr != nil {
-			return wErr
-		}
-		if r != nil {
-			return populateObject(obj, *r, gvk)
-		}
-		return nil
+		return c.handleWriteErr(ctx, w, obj, err, gvk, name)
 	}
 
 	obj.SetUID(uidFromUUID(result.UID))
@@ -231,6 +236,9 @@ func (c *pgClient) Update(ctx context.Context, obj client.Object, opts ...client
 		return apierrors.NewConflict(groupResource(gvk), name,
 			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
 	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
 
 	newSpec, err := extractSpec(obj)
 	if err != nil {
@@ -248,25 +256,25 @@ func (c *pgClient) Update(ctx context.Context, obj client.Object, opts ...client
 	}
 
 	w := writer.New(conn, nil)
-	result, err := w.WriteObject(ctx, model.ObjectWriteRequest{
-		GVK:               gvkStr,
-		Namespace:         ns,
-		Name:              name,
-		Spec:              newSpec,
-		Metadata:          metadata,
-		DeletionTimestamp: current.DeletionTimestamp,
-		ExpectedVersion:   expectedVersion,
-		ExpectedUID:       expectedUID,
+	result, err := c.withSchemaRetry(func(forceFetch bool) (model.WriteResult, error) {
+		schemaRev, vErr := c.validateUpdate(ctx, conn, gvk, gvkStr, ns, name, current, newSpec, current.Status, metadata, forceFetch)
+		if vErr != nil {
+			return model.WriteResult{}, vErr
+		}
+		return w.WriteObject(ctx, model.ObjectWriteRequest{
+			GVK:                    gvkStr,
+			Namespace:              ns,
+			Name:                   name,
+			Spec:                   newSpec,
+			Metadata:               metadata,
+			DeletionTimestamp:      current.DeletionTimestamp,
+			ExpectedVersion:        expectedVersion,
+			ExpectedUID:            expectedUID,
+			ExpectedSchemaRevision: schemaRev,
+		})
 	})
 	if err != nil {
-		r, wErr := mapWriteError(ctx, w, err, gvk, name, 0)
-		if wErr != nil {
-			return wErr
-		}
-		if r != nil {
-			return populateObject(obj, *r, gvk)
-		}
-		return nil
+		return c.handleWriteErr(ctx, w, obj, err, gvk, name)
 	}
 
 	obj.SetResourceVersion(strconv.FormatInt(result.ObjectVersion, 10))
@@ -306,59 +314,62 @@ func (c *pgClient) Delete(ctx context.Context, obj client.Object, opts ...client
 		return fmt.Errorf("parse UID: %w", err)
 	}
 
-	var spec, status, metadata json.RawMessage
-	var existingDeletionTimestamp *time.Time
-	if expectedVersion == 0 {
-		current, err := readCurrentResource(ctx, conn, gvkStr, ns, name)
-		if err != nil {
-			return err
-		}
-		if current == nil {
-			return apierrors.NewNotFound(groupResource(gvk), name)
-		}
-		if expectedUID != nil && current.UID != *expectedUID {
-			return apierrors.NewConflict(groupResource(gvk), name,
-				fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
-		}
-		expectedVersion = current.ObjectVersion
-		expectedUID = &current.UID
-		spec = current.Spec
-		status = current.Status
-		metadata = current.Metadata
-		existingDeletionTimestamp = current.DeletionTimestamp
-	} else {
-		spec, status, err = extractSpecStatus(obj)
-		if err != nil {
-			return err
-		}
-		metadata, err = extractMetadata(obj)
-		if err != nil {
-			return err
-		}
-		if expectedUID == nil {
-			return apierrors.NewBadRequest("metadata.uid is required when deleting with resourceVersion")
-		}
+	if expectedVersion > 0 && expectedUID == nil {
+		return apierrors.NewBadRequest("metadata.uid is required when deleting with resourceVersion")
 	}
 
-	deletionTS := existingDeletionTimestamp
+	// Always read and mark the stored row rather than the caller's copy,
+	// preserving all stored spec, status, and metadata JSON.
+	current, err := readCurrentResource(ctx, conn, gvkStr, ns, name)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return apierrors.NewNotFound(groupResource(gvk), name)
+	}
+	if expectedUID != nil && current.UID != *expectedUID {
+		return apierrors.NewConflict(groupResource(gvk), name,
+			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
+	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
+	expectedVersion = current.ObjectVersion
+	expectedUID = &current.UID
+
+	deletionTS := current.DeletionTimestamp
 	if deletionTS == nil {
 		now := time.Now()
 		deletionTS = &now
 	}
 
 	w := writer.New(conn, nil)
-	_, err = w.Write(ctx, model.WriteRequest{
-		GVK:               gvkStr,
-		Namespace:         ns,
-		Name:              name,
-		Spec:              spec,
-		Status:            status,
-		Metadata:          metadata,
-		DeletionTimestamp: deletionTS,
-		ExpectedVersion:   expectedVersion,
-		ExpectedUID:       expectedUID,
+	_, err = c.withSchemaRetry(func(forceFetch bool) (model.WriteResult, error) {
+		var schemaRev *int64
+		if c.validator != nil {
+			var vErr error
+			schemaRev, vErr = c.validator.ActiveRevision(ctx, conn, gvk, gvkStr, forceFetch)
+			if vErr != nil {
+				return model.WriteResult{}, mapValidationError(vErr, gvk, name)
+			}
+		}
+		return w.Write(ctx, model.WriteRequest{
+			GVK:                    gvkStr,
+			Namespace:              ns,
+			Name:                   name,
+			Spec:                   current.Spec,
+			Status:                 current.Status,
+			Metadata:               current.Metadata,
+			DeletionTimestamp:      deletionTS,
+			ExpectedVersion:        expectedVersion,
+			ExpectedUID:            expectedUID,
+			ExpectedSchemaRevision: schemaRev,
+		})
 	})
 	if err != nil {
+		if errors.Is(err, writer.ErrStaleSchemaRevision) {
+			return apierrors.NewConflict(groupResource(gvk), name, err)
+		}
 		_, wErr := mapWriteError(ctx, w, err, gvk, name, 0)
 		return wErr
 	}
@@ -468,23 +479,41 @@ func (sw *pgStatusWriter) Update(ctx context.Context, obj client.Object, opts ..
 	conn := poolConn.Conn()
 
 	w := writer.New(conn, nil)
-	result, err := w.WriteStatus(ctx, model.StatusWriteRequest{
-		GVK:             gvkStr,
-		Namespace:       ns,
-		Name:            name,
-		Status:          status,
-		ExpectedVersion: expectedVersion,
-		ExpectedUID:     expectedUID,
+	result, err := sw.c.withSchemaRetry(func(forceFetch bool) (model.WriteResult, error) {
+		var schemaRev *int64
+		if sw.c.validator != nil {
+			current, rErr := readCurrentResource(ctx, conn, gvkStr, ns, name)
+			if rErr != nil {
+				return model.WriteResult{}, rErr
+			}
+			if current == nil {
+				return model.WriteResult{}, apierrors.NewNotFound(groupResource(gvk), name)
+			}
+			if expectedUID != nil && current.UID != *expectedUID {
+				return model.WriteResult{}, apierrors.NewConflict(groupResource(gvk), name,
+					fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
+			}
+			if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+				return model.WriteResult{}, apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+			}
+			var vErr error
+			schemaRev, vErr = sw.c.validateUpdate(ctx, conn, gvk, gvkStr, ns, name, current, current.Spec, status, current.Metadata, forceFetch)
+			if vErr != nil {
+				return model.WriteResult{}, vErr
+			}
+		}
+		return w.WriteStatus(ctx, model.StatusWriteRequest{
+			GVK:                    gvkStr,
+			Namespace:              ns,
+			Name:                   name,
+			Status:                 status,
+			ExpectedVersion:        expectedVersion,
+			ExpectedUID:            expectedUID,
+			ExpectedSchemaRevision: schemaRev,
+		})
 	})
 	if err != nil {
-		r, wErr := mapWriteError(ctx, w, err, gvk, name, 0)
-		if wErr != nil {
-			return wErr
-		}
-		if r != nil {
-			return populateObject(obj, *r, gvk)
-		}
-		return nil
+		return sw.c.handleWriteErr(ctx, w, obj, err, gvk, name)
 	}
 
 	obj.SetResourceVersion(strconv.FormatInt(result.ObjectVersion, 10))
@@ -678,6 +707,91 @@ func buildListFilter(listOpts client.ListOptions) (*reader.ListFilter, error) {
 		return nil, nil
 	}
 	return &f, nil
+}
+
+func (c *pgClient) withSchemaRetry(fn func(forceFetch bool) (model.WriteResult, error)) (model.WriteResult, error) {
+	forceFetch := false
+	for attempt := 0; attempt < maxSchemaRevisionRetries; attempt++ {
+		res, err := fn(forceFetch)
+		if errors.Is(err, writer.ErrStaleSchemaRevision) && c.validator != nil && attempt+1 < maxSchemaRevisionRetries {
+			forceFetch = true
+			continue
+		}
+		return res, err
+	}
+	return model.WriteResult{}, writer.ErrStaleSchemaRevision
+}
+
+func (c *pgClient) validateCreate(
+	ctx context.Context, conn *pgx.Conn,
+	gvk schema.GroupVersionKind, gvkStr, ns, name string,
+	spec, status, metadata json.RawMessage, forceFetch bool,
+) (*int64, error) {
+	if c.validator == nil {
+		return nil, nil
+	}
+	candidateJSON, err := validator.AssembleObjectJSON(gvk, ns, name, "", 0, spec, status, metadata, nil, nil)
+	if err != nil {
+		return nil, apierrors.NewInternalError(err)
+	}
+	rev, err := c.validator.ValidateCandidate(ctx, conn, gvk, gvkStr, ns, spec, metadata, nil, nil, candidateJSON, nil, forceFetch)
+	if err != nil {
+		return nil, mapValidationError(err, gvk, name)
+	}
+	return rev, nil
+}
+
+func (c *pgClient) validateUpdate(
+	ctx context.Context, conn *pgx.Conn,
+	gvk schema.GroupVersionKind, gvkStr, ns, name string,
+	current *model.Resource, newSpec, newStatus, newMeta json.RawMessage, forceFetch bool,
+) (*int64, error) {
+	if c.validator == nil {
+		return nil, nil
+	}
+	if validator.IsFinalizerOnlyRemoval(current.DeletionTimestamp, current.DeletionTimestamp, current.Spec, newSpec, current.Metadata, newMeta) {
+		rev, err := c.validator.ActiveRevision(ctx, conn, gvk, gvkStr, forceFetch)
+		if err != nil {
+			return nil, mapValidationError(err, gvk, name)
+		}
+		return rev, nil
+	}
+	candidateJSON, err := validator.AssembleObjectJSON(
+		gvk, ns, name, current.UID.String(), current.ObjectVersion,
+		newSpec, newStatus, newMeta, current.DeletionTimestamp, &current.CreatedAt,
+	)
+	if err != nil {
+		return nil, apierrors.NewInternalError(err)
+	}
+	oldJSON, err := validator.AssembleObjectJSON(
+		gvk, ns, name, current.UID.String(), current.ObjectVersion,
+		current.Spec, current.Status, current.Metadata, current.DeletionTimestamp, &current.CreatedAt,
+	)
+	if err != nil {
+		return nil, apierrors.NewInternalError(err)
+	}
+	rev, err := c.validator.ValidateCandidate(ctx, conn, gvk, gvkStr, ns, newSpec, newMeta, current.Spec, current.Metadata, candidateJSON, oldJSON, forceFetch)
+	if err != nil {
+		return nil, mapValidationError(err, gvk, name)
+	}
+	return rev, nil
+}
+
+func (c *pgClient) handleWriteErr(
+	ctx context.Context, w *writer.Writer, obj client.Object,
+	err error, gvk schema.GroupVersionKind, name string,
+) error {
+	if errors.Is(err, writer.ErrStaleSchemaRevision) {
+		return apierrors.NewConflict(groupResource(gvk), name, err)
+	}
+	r, wErr := mapWriteError(ctx, w, err, gvk, name, 0)
+	if wErr != nil {
+		return wErr
+	}
+	if r != nil {
+		return populateObject(obj, *r, gvk)
+	}
+	return nil
 }
 
 var _ client.Client = (*pgClient)(nil)
