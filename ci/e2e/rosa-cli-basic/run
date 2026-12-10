@@ -122,6 +122,9 @@ if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
     export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
   else
     echo "E2E_SKIP_CLEANUP is set — retaining the cluster instead of running the destroy phase (E2E_SEAPLANE_KEEP_CLUSTER=true)"
+    if [[ -n "${ROSA_SKIP:-}" ]]; then
+      echo "WARNING: ROSA_SKIP is set — Makefile takes the direct ginkgo path; E2E_SEAPLANE_KEEP_CLUSTER is not honored there"
+    fi
     export E2E_SEAPLANE_KEEP_CLUSTER=true
   fi
 fi

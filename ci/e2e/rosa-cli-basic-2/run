@@ -119,6 +119,11 @@ if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
   else
     echo "E2E_SKIP_CLEANUP is set — retaining the cluster instead of running the destroy phase (E2E_SEAPLANE_KEEP_CLUSTER=true)"
     export E2E_SEAPLANE_KEEP_CLUSTER=true
+    # The phased runner (hack/e2e-seaplane-day1-day2.sh) calls `run_phase destroy`
+    # directly for the "destroy" phase, bypassing the destroy_cluster() retention
+    # check. Remove destroy and destroy-post from the phase list to prevent that.
+    # E2E_SEAPLANE_KEEP_CLUSTER still guards the EXIT-trap cleanup path.
+    export E2E_SEAPLANE_PHASES="day1 day1-readiness day2"
   fi
 fi
 
