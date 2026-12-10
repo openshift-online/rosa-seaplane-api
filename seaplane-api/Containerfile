@@ -29,7 +29,7 @@ RUN cd seaplane-api && \
     -o /app/rosa-seaplane-api \
     ./cmd
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796753429
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796838022
 
 ARG VERSION=0.0.1
 ARG RELEASE=1
