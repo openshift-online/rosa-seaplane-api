@@ -1,5 +1,12 @@
 # Changes
 
+## 0.1.29 Dec 10 2026
+
+- ROSAENG-75447: feat(api): add operator role discovery endpoint
+- ROSAENG-76030: feat: add featuregate resource support Signed-off-by: marcolan018 <llan@redhat.com>
+- exposing the etcd backup KMS keys setting as a passthrough parameter
+
+
 ## 0.1.28 Dec 02 2026
 
 - Update module golang.org/x/net to v0.62.0 [SECURITY]
