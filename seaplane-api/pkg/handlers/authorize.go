@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 )
@@ -18,6 +19,7 @@ var (
 )
 
 func writeResourceAuthzError(w http.ResponseWriter, r *http.Request, attempt *authz.Attempt, operation authz.Action, err error, logger *slog.Logger) {
+	audit.RecordDecision(r.Context(), audit.Error)
 	stage, action := authz.StageEvaluation, operation
 	attrs := []any{
 		"operation", operation,
@@ -43,6 +45,7 @@ func writeResourceAuthzError(w http.ResponseWriter, r *http.Request, attempt *au
 // writeAuthzDenied logs an ordinary denial so a 403 can be explained. Provenance
 // carries policy and attachment IDs only, never policy content.
 func writeAuthzDenied(w http.ResponseWriter, r *http.Request, attempt *authz.Attempt, operation, action authz.Action, decision authz.Decision, logger *slog.Logger) {
+	audit.RecordDecision(r.Context(), audit.Deny)
 	logger.Info("request authorization denied",
 		"operation", operation,
 		"action", action,
@@ -93,6 +96,7 @@ func authorizeCollection(w http.ResponseWriter, r *http.Request, authorizer auth
 		writeAuthzDenied(w, r, attempt, operation, operation, decision, logger)
 		return nil, nil
 	}
+	audit.RecordDecision(r.Context(), audit.Allow)
 	return prepared, attempt
 }
 
@@ -126,6 +130,12 @@ func startResourceAuthz(r *http.Request, operation authz.Action) *authz.Attempt 
 
 // authorizeResource checks the base operation and every effective changed-field action before a write.
 func authorizeResource(w http.ResponseWriter, r *http.Request, authorizer authz.Resolver, logger *slog.Logger, operation authz.Action, resource authz.Resource, additional ...authz.Action) bool {
+	// Create checks see an authorized candidate name before storage assigns its UID.
+	if r.Method == http.MethodPost {
+		audit.RecordRequestedResource(r.Context(), resource.ID)
+	} else {
+		audit.RecordResource(r.Context(), resource.ID)
+	}
 	attempt := startResourceAuthz(r, operation)
 	prepared, err := prepareResourceAuthz(r, authorizer)
 	if err != nil {
@@ -143,6 +153,7 @@ func authorizeResource(w http.ResponseWriter, r *http.Request, authorizer authz.
 			return false
 		}
 	}
+	audit.RecordDecision(r.Context(), audit.Allow)
 	if r.Context().Value(authzOutcomeKey{}) == nil {
 		attempt.Finish(authz.OutcomeAllow, authz.StageNone)
 	}

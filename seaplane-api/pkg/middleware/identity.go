@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 )
 
@@ -72,6 +73,7 @@ func RequireIdentity(logger *slog.Logger, isAccountRegistered func(context.Conte
 			}
 			accountID := GetAccountID(r.Context())
 			if accountID == "" || GetCallerARN(r.Context()) == "" {
+				audit.RecordDecision(r.Context(), audit.Deny)
 				if err := api.WriteError(w, api.APIError{
 					Code: "AUTH-001", HTTPStatus: http.StatusForbidden, Message: "Caller account ID and ARN are required",
 				}); err != nil {
@@ -82,6 +84,7 @@ func RequireIdentity(logger *slog.Logger, isAccountRegistered func(context.Conte
 			// Reject inconsistent gateway identity before enrollment or grant selection.
 			identity := authz.Identity{AccountID: accountID, CallerARN: GetCallerARN(r.Context())}
 			if err := identity.Validate(); err != nil {
+				audit.RecordDecision(r.Context(), audit.Deny)
 				logger.Warn("invalid caller identity", "error", err)
 				if err := api.WriteError(w, api.APIError{
 					Code: "AUTH-001", HTTPStatus: http.StatusForbidden, Message: "Caller identity is invalid",
@@ -91,6 +94,7 @@ func RequireIdentity(logger *slog.Logger, isAccountRegistered func(context.Conte
 				return
 			}
 			if !isAccountRegistered(r.Context(), accountID) {
+				audit.RecordDecision(r.Context(), audit.Deny)
 				if err := api.WriteError(w, api.APIError{
 					Code: "AUTH-002", HTTPStatus: http.StatusForbidden, Message: "Account is not registered",
 				}); err != nil {

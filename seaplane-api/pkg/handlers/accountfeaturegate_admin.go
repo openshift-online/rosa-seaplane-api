@@ -9,6 +9,7 @@ import (
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -61,6 +62,7 @@ func (h *AccountFeatureGateAdminHandler) Create(w http.ResponseWriter, r *http.R
 		writeAPIError(w, ErrAccountFeatureGateCreateFailed, h.logger)
 		return
 	}
+	audit.RecordResource(r.Context(), string(cfg.UID))
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicAccountFeatureGate(cfg)); err != nil {
 		h.logger.Error("failed to write account feature-gate response", "error", err)
 	}
@@ -188,6 +190,7 @@ func (h *AccountFeatureGateAdminHandler) Patch(w http.ResponseWriter, r *http.Re
 
 func (h *AccountFeatureGateAdminHandler) targetAccount(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if h.platformAccountID == "" || middleware.GetAccountID(r.Context()) != h.platformAccountID {
+		audit.RecordDecision(r.Context(), audit.Deny)
 		h.logger.Warn("account feature-gate administration denied", "account_id", middleware.GetAccountID(r.Context()), "caller_arn", middleware.GetCallerARN(r.Context()))
 		writeAPIError(w, ErrAccountFeatureGatePlatformForbidden, h.logger)
 		return "", false

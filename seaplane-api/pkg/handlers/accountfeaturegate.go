@@ -7,6 +7,7 @@ import (
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,9 +30,11 @@ func NewAccountFeatureGateHandler(db *seaplanedb.Client, logger *slog.Logger) *A
 // account. When the account has no stored configuration, the implicit Default
 // configuration is returned without creating a database object.
 func (h *AccountFeatureGateHandler) GetCurrent(w http.ResponseWriter, r *http.Request) {
+	audit.RecordDecision(r.Context(), audit.Allow) // Admission is sufficient for this account-scoped read.
 	accountID := middleware.GetAccountID(r.Context())
 	cfg, err := h.db.GetAccountFeatureGate(r.Context(), accountFeatureGateName)
 	if err == nil {
+		audit.RecordResource(r.Context(), string(cfg.UID))
 		if writeErr := api.Write(w, http.StatusOK, seaplanedb.InternalToPublicAccountFeatureGate(cfg)); writeErr != nil {
 			h.logger.Error("failed to write account feature-gate response", "error", writeErr)
 		}

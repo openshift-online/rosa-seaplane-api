@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 )
@@ -177,6 +178,14 @@ func (h *ManagementHandler) respond(w http.ResponseWriter, r *http.Request, stat
 		h.writeError(w, r, err)
 		return
 	}
+	switch result := value.(type) {
+	case policyResponse:
+		audit.RecordResource(r.Context(), result.ID)
+	case attachmentResponse:
+		audit.RecordResource(r.Context(), result.ID)
+	case authz.DeletionReceipt:
+		audit.RecordResource(r.Context(), result.ID)
+	}
 	if err := api.Write(w, status, value); err != nil {
 		h.logger.Error("failed to write management response", "error", err)
 	}
@@ -192,6 +201,7 @@ func (h *ManagementHandler) CreatePolicy(w http.ResponseWriter, r *http.Request)
 		h.badRequest(w, err)
 		return
 	}
+	audit.RecordRequestedResource(r.Context(), input.ID)
 	p, err := h.management.CreatePolicy(r.Context(), managementCaller(r), input.ID, input.Content)
 	h.respond(w, r, 201, publicPolicy(p), err)
 }

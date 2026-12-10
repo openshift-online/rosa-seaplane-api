@@ -34,6 +34,11 @@ type Server struct {
 
 // New creates a server using mandatory stored authorization.
 func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger) (*Server, error) {
+	return NewWithAuditLogger(cfg, dbClient, authorization, logger, logger)
+}
+
+// NewWithAuditLogger lets audit records use a structured sink independent of diagnostic logging.
+func NewWithAuditLogger(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger, auditLogger *slog.Logger) (*Server, error) {
 	if authorization == nil {
 		return nil, fmt.Errorf("authorization service is required")
 	}
@@ -66,6 +71,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			logger.Error("failed to write 405 response", "error", err)
 		}
 	})
+	apiRouter.Use(middleware.AuditRoute)
 	apiRouter.Use(middleware.Identity)
 	apiRouter.Use(middleware.LimitRequestBody(cfg.Server.MaxRequestBodyBytes))
 
@@ -206,7 +212,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	apiRouter.HandleFunc("/api/v0/info", infoHandler.Info).Methods(http.MethodGet)
 
 	// ROSAENG-1236: CORS disabled for machine-to-machine API
-	apiHandler := apiRouter
+	apiHandler := middleware.AuditRequests(auditLogger.With("region", cfg.Regional.AWSRegion), apiRouter)
 
 	// Create health router
 	healthRouter := mux.NewRouter()

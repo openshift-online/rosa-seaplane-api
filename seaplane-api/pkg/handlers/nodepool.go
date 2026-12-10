@@ -24,6 +24,7 @@ import (
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -281,6 +282,7 @@ func (h *NodePoolHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordResource(r.Context(), string(cr.UID))
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicNodePool(cr)); err != nil {
 		h.logger.Error("failed to write response", "error", err)
 	}
@@ -398,6 +400,7 @@ func (h *NodePoolHandler) updateOnce(w http.ResponseWriter, r *http.Request, nod
 	if !h.authorizeNodePool(w, r, authz.UpdateNodePool, cr) {
 		return nil, errResponded
 	}
+	audit.RecordDecision(ctx, audit.Unknown) // Changed-field checks are still pending.
 
 	errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featuregate.Default)
 	errs = append(errs, validateNodePoolReplicas(reqSpec)...)

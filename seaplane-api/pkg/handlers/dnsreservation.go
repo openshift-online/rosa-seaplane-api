@@ -13,6 +13,7 @@ import (
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -115,6 +116,7 @@ func (h *DNSReservationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrDNSReservationCreateFailed, h.logger)
 		return
 	}
+	audit.RecordResource(r.Context(), string(reservation.UID))
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicDNSReservation(reservation)); err != nil {
 		h.logger.Error("failed to write DNS reservation response", "error", err)
 	}

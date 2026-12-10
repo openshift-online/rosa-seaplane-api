@@ -176,8 +176,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Create server
-	srv, err := server.New(cfg, dbClient, authorization, logger)
+	// Keep audit records structured and independent of diagnostic log verbosity.
+	srv, err := server.NewWithAuditLogger(cfg, dbClient, authorization, logger, createLogger("info", "json"))
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}

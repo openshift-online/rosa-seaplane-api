@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 )
 
 var (
@@ -74,6 +75,7 @@ func (m *Service) authorize(ctx context.Context, caller ManagementCaller, id str
 	store := m.store(caller.AccountID)
 	identity := Identity{AccountID: caller.AccountID, CallerARN: caller.CallerARN}
 	if _, err := checkedIdentity(identity); err != nil || store == nil {
+		audit.RecordDecision(ctx, audit.Deny)
 		return nil, ErrManagementDenied
 	}
 	// One attempt per action, each timed from before the shared grant read, like resource requests.
@@ -86,6 +88,7 @@ func (m *Service) authorize(ctx context.Context, caller ManagementCaller, id str
 		if failure, ok := errors.AsType[*Failure](err); ok && failure.Action == "" {
 			failure.Action = action
 		}
+		audit.RecordDecision(ctx, audit.Error)
 		attempt.Finish(OutcomeError, failureStage(err))
 		return nil, err
 	}
@@ -127,11 +130,13 @@ func (m *Service) authorize(ctx context.Context, caller ManagementCaller, id str
 			return fail(err, action, attempts[i])
 		}
 		if !decision.Allowed {
+			audit.RecordDecision(ctx, audit.Deny)
 			attempts[i].Finish(OutcomeDeny, StageNone)
 			return nil, &Denial{Action: action, Provenance: decision.Provenance}
 		}
 		attempts[i].Finish(OutcomeAllow, StageNone)
 	}
+	audit.RecordDecision(ctx, audit.Allow)
 	return store, nil
 }
 

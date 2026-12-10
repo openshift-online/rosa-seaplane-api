@@ -20,6 +20,7 @@ import (
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -149,6 +150,7 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeCreate(w, r, req, accountID) {
 		return
 	}
+	audit.RecordDecision(ctx, audit.Unknown) // Reference checks are still pending.
 
 	var dnsReservation *seaplanev1alpha1.DNSReservation
 	var apiErr *APIError
@@ -167,6 +169,7 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeReferences(w, r, dnsReservation, oidcConfig) {
 		return
 	}
+	audit.RecordDecision(ctx, audit.Allow)
 
 	queueURL, region := requestedTerminationHandlerQueue(req.Spec.HostedCluster.Platform.AWS)
 	if queueURL != "" {
@@ -247,6 +250,7 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrClusterCreateFailed, h.logger)
 		return
 	}
+	audit.RecordResource(ctx, string(cr.UID))
 	cr, apiErr = h.completeClusterCreate(ctx, accountID, req.Name, cr, dnsReservation, oidcConfig)
 	if apiErr != nil {
 		if queueClaimCreated {
@@ -431,6 +435,7 @@ func (h *ClusterHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordResource(ctx, string(cr.UID))
 	decision, err := prepared.Check(ctx, authz.DescribeCluster, h.clusterResource(cr))
 	if err != nil {
 		writeResourceAuthzError(w, r, attempt, authz.DescribeCluster, err, h.logger)
@@ -440,6 +445,7 @@ func (h *ClusterHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeAuthzDenied(w, r, attempt, authz.DescribeCluster, authz.DescribeCluster, decision, h.logger)
 		return
 	}
+	audit.RecordDecision(ctx, audit.Allow)
 	attempt.Finish(authz.OutcomeAllow, authz.StageNone)
 
 	if err := api.Write(w, http.StatusOK, seaplanedb.InternalToPublicCluster(cr)); err != nil {
@@ -576,6 +582,7 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	if !authorizeResource(w, r, h.authorizer, h.logger, authz.UpdateCluster, h.clusterResource(cr)) {
 		return nil, errResponded
 	}
+	audit.RecordDecision(ctx, audit.Unknown) // Changed-field checks are still pending.
 	if errs := h.validator.ValidateUpdate(rawSpec, &cr.Spec, featuregate.Default); errs != nil {
 		writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
 		return nil, errResponded

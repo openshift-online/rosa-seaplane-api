@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/gorilla/mux"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 )
@@ -37,6 +38,7 @@ func (h *AccountsHandler) Enroll(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrAccountsInvalidID, h.logger)
 		return
 	}
+	audit.RecordResource(r.Context(), req.AccountID)
 	if err := h.db.EnrollAccount(r.Context(), req.AccountID); err != nil {
 		h.logger.Error("failed to enroll account", "error", err, "account_id", req.AccountID)
 		writeAPIError(w, ErrAccountsFailed, h.logger)
@@ -56,6 +58,7 @@ func (h *AccountsHandler) Unenroll(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrAccountsInvalidID, h.logger)
 		return
 	}
+	audit.RecordResource(r.Context(), accountID)
 	if err := h.db.UnenrollAccount(r.Context(), accountID); err != nil {
 		h.logger.Error("failed to unenroll account", "error", err, "account_id", accountID)
 		writeAPIError(w, ErrAccountsFailed, h.logger)
@@ -67,9 +70,11 @@ func (h *AccountsHandler) Unenroll(w http.ResponseWriter, r *http.Request) {
 
 func (h *AccountsHandler) isPlatformCaller(w http.ResponseWriter, r *http.Request) bool {
 	if h.platformAccountID == "" || middleware.GetAccountID(r.Context()) != h.platformAccountID {
+		audit.RecordDecision(r.Context(), audit.Deny)
 		h.logger.Warn("account allowlist change denied", "account_id", middleware.GetAccountID(r.Context()), "caller_arn", middleware.GetCallerARN(r.Context()))
 		writeAPIError(w, ErrAccountsForbidden, h.logger)
 		return false
 	}
+	audit.RecordDecision(r.Context(), audit.Allow)
 	return true
 }

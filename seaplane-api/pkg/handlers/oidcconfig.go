@@ -16,6 +16,7 @@ import (
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/audit"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
@@ -275,6 +276,7 @@ func (h *OidcConfigHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.RecordResource(r.Context(), string(cr.UID))
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicOidcConfig(cr)); err != nil {
 		h.logger.Error("failed to write response", "error", err)
 	}
