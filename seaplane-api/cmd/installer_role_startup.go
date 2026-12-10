@@ -18,7 +18,9 @@ func loadInstallerRoleConfig(cmd *cobra.Command) (*config.InstallerRoleConfig, e
 		path = os.Getenv("INSTALLER_ROLE_CONFIG_FILE")
 	}
 	if strings.TrimSpace(path) == "" {
-		return nil, fmt.Errorf("--installer-role-config-file or INSTALLER_ROLE_CONFIG_FILE is required on this PoC branch")
+		// TODO(ROSAENG-65209): Restore this requirement after every API
+		// deployment mounts the installer-role configuration file.
+		return nil, nil
 	}
 	cfg, err := config.LoadInstallerRoleConfig(path)
 	if err != nil {

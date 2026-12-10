@@ -137,6 +137,10 @@ func main() {
 		setupLog.Error(err, "Failed to configure installer-role preflight")
 		os.Exit(1)
 	}
+	preflightEnabled := preflightRuntime.runner != nil
+	if !preflightEnabled {
+		setupLog.Info("installer-role preflight is disabled because no config file was provided")
+	}
 	preflightPolicy := preflight.DefaultPolicy()
 
 	scheme := runtime.NewScheme()
@@ -220,20 +224,13 @@ func main() {
 		PreflightPolicy:            preflightPolicy,
 		PreflightConfigFingerprint: preflightRuntime.config.Fingerprint(),
 		PreflightAssociationStore:  preflightRuntime.associationStore,
+		DisablePreflight:           !preflightEnabled,
 		MaxConcurrentReconciles:    maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "cluster")
 		os.Exit(1)
 	}
-	if err := (&controller.PreflightResourceReconciler{
-		Client:                  mgr.GetClient(),
-		APIReader:               mgr.GetAPIReader(),
-		Scheme:                  mgr.GetScheme(),
-		Config:                  preflightRuntime.config,
-		Runner:                  preflightRuntime.runner,
-		WorkerContext:           signalCtx,
-		MaxConcurrentReconciles: maxConcurrentReconciles,
-	}).SetupWithManager(mgr); err != nil {
+	if err := setupPreflightController(mgr, preflightRuntime, signalCtx, maxConcurrentReconciles); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "preflight")
 		os.Exit(1)
 	}
@@ -376,6 +373,9 @@ func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
 	if err != nil {
 		return preflightDependencies{}, fmt.Errorf("load installer-role preflight configuration: %w", err)
 	}
+	if cfg.InstallerRole == nil {
+		return preflightDependencies{}, nil
+	}
 
 	tableAWSConfig := awsCfg.Copy()
 	tableAWSConfig.Region = cfg.InstallerRole.AccountAccess.TableRegion
@@ -404,6 +404,26 @@ func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
 		associationStore: associationReader,
 		runner:           runner,
 	}, nil
+}
+
+func setupPreflightController(
+	mgr ctrl.Manager,
+	dependencies preflightDependencies,
+	workerContext context.Context,
+	maxConcurrentReconciles int,
+) error {
+	if dependencies.runner == nil {
+		return nil
+	}
+	return (&controller.PreflightResourceReconciler{
+		Client:                  mgr.GetClient(),
+		APIReader:               mgr.GetAPIReader(),
+		Scheme:                  mgr.GetScheme(),
+		Config:                  dependencies.config,
+		Runner:                  dependencies.runner,
+		WorkerContext:           workerContext,
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+	}).SetupWithManager(mgr)
 }
 
 // buildProtectedRepositoryPrefixes parses PROTECTED_REPOSITORY_PREFIXES, a

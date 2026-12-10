@@ -15,13 +15,14 @@ func TestInstallerRoleStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, wantError string
 		args                  []string
+		wantNil               bool
 	}{
-		{name: "requires file", wantError: "INSTALLER_ROLE_CONFIG_FILE"},
+		{name: "configuration omitted disables account access", wantNil: true},
 		{name: "missing file", file: filepath.Join(t.TempDir(), "missing"), wantError: "load installer-role"},
 		{name: "invalid config", file: invalid, wantError: "formatVersion"},
 		{name: "valid config", file: valid},
 		{name: "file flag overrides env", file: invalid, args: []string{"--installer-role-config-file=" + valid}},
-		{name: "empty file flag overrides env", file: valid, args: []string{"--installer-role-config-file="}, wantError: "INSTALLER_ROLE_CONFIG_FILE"},
+		{name: "empty flag disables despite env", file: valid, args: []string{"--installer-role-config-file="}, wantNil: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("INSTALLER_ROLE_CONFIG_FILE", tc.file)
@@ -29,6 +30,12 @@ func TestInstallerRoleStartup(t *testing.T) {
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || cfg != nil {
 					t.Fatalf("want error %q and no config, got config=%+v, err=%v", tc.wantError, cfg, err)
+				}
+				return
+			}
+			if tc.wantNil {
+				if err != nil || cfg != nil {
+					t.Fatalf("want disabled config and nil error, got config=%+v, err=%v", cfg, err)
 				}
 				return
 			}
