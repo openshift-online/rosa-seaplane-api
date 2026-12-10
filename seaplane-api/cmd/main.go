@@ -100,16 +100,19 @@ func runServe(cmd *cobra.Command, args []string) error {
 		logger.Error("authorization startup failed", "error", err)
 		return err
 	}
-	if cfg.InstallerRole == nil {
-		return fmt.Errorf("installer-role configuration is required")
-	}
-	accountAccess, err := accountaccess.NewBackend(awsCfg, *cfg.InstallerRole)
-	if err != nil {
-		return fmt.Errorf("failed to initialize installer-role backend: %w", err)
-	}
-	customerAWS, err := awsaccess.New(awsCfg, *cfg.InstallerRole)
-	if err != nil {
-		return fmt.Errorf("failed to initialize customer AWS access: %w", err)
+	var accountAccess *accountaccess.Backend
+	var customerAWS *awsaccess.Access
+	if cfg.InstallerRole != nil {
+		accountAccess, err = accountaccess.NewBackend(awsCfg, *cfg.InstallerRole)
+		if err != nil {
+			return fmt.Errorf("failed to initialize installer-role backend: %w", err)
+		}
+		customerAWS, err = awsaccess.New(awsCfg, *cfg.InstallerRole)
+		if err != nil {
+			return fmt.Errorf("failed to initialize customer AWS access: %w", err)
+		}
+	} else {
+		logger.Info("installer-role account access is disabled because no config file was provided")
 	}
 	if err := configureAccountID(cfg); err != nil {
 		return err
@@ -137,7 +140,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create server
-	srv, err := server.New(cfg, dbClient, authorization, logger, server.WithAccountAccess(accountAccess, customerAWS))
+	serverOptions := []server.Option{}
+	if accountAccess != nil && customerAWS != nil {
+		serverOptions = append(serverOptions, server.WithAccountAccess(accountAccess, customerAWS))
+	}
+	srv, err := server.New(cfg, dbClient, authorization, logger, serverOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}

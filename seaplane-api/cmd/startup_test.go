@@ -28,7 +28,9 @@ func startupCommand(t *testing.T, args ...string) *cobra.Command {
 	return cmd
 }
 func TestStartupFailureLogs(t *testing.T) {
-	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "../pkg/config/testdata/installer-role.yaml")
+	// Startup must get past optional installer-role configuration and fail on
+	// the intentionally missing authorization tables below.
+	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "")
 	t.Setenv("AWS_REGION", "us-east-1")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AUTHZ_POLICY_TABLE", "")

@@ -80,7 +80,11 @@ type ClusterReconciler struct {
 	PreflightPolicy            preflight.Policy
 	PreflightConfigFingerprint string
 	PreflightAssociationStore  preflight.AssociationStore
-	MaxConcurrentReconciles    int
+	// DisablePreflight temporarily allows clusters to reconcile without the
+	// installer-role configuration mounted in every operator deployment.
+	// TODO(ROSAENG-65209): Remove once all deployments provide that config.
+	DisablePreflight        bool
+	MaxConcurrentReconciles int
 }
 
 // oidcSigningKeyExternal reports whether cluster's referenced OidcConfig is unmanaged
@@ -417,11 +421,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if hostedClusterNameUpdated || err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.ensurePreflightResource(ctx, &cluster); err != nil {
-		return ctrl.Result{}, fmt.Errorf("ensure preflight resource: %w", err)
-	}
-	if err := r.syncPreflightStatus(ctx, &cluster); err != nil {
-		return ctrl.Result{}, fmt.Errorf("sync preflight status: %w", err)
+	if err := r.reconcilePreflight(ctx, &cluster); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	baseDomain, dnsReady, dnsResult, err := r.reconcileDNSReservation(ctx, &cluster)
@@ -452,23 +453,53 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
-	if requiresInitialPreflightGate(&cluster) {
-		preflightPassed, err := r.blockingPreflightChecksPassed(ctx, &cluster)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("check blocking preflight results: %w", err)
-		}
-		if !preflightPassed {
-			log.Info("Waiting for blocking preflight checks", "cluster", cluster.Name)
-			return ctrl.Result{RequeueAfter: statusRefreshDelay}, nil
-		}
+	admitted, err := r.admitInitialPreflight(ctx, &cluster)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
-	if cluster.Status.Preflight == nil || !cluster.Status.Preflight.InitialAdmissionGranted {
-		if err := r.markInitialPreflightAdmissionGranted(ctx, &cluster); err != nil {
-			return ctrl.Result{}, fmt.Errorf("record initial preflight admission: %w", err)
-		}
+	if !admitted {
+		return ctrl.Result{RequeueAfter: statusRefreshDelay}, nil
 	}
 
 	return r.reconcilePlacedCluster(ctx, req, &cluster, &placement, baseDomain)
+}
+
+func (r *ClusterReconciler) reconcilePreflight(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	if r.DisablePreflight {
+		return nil
+	}
+	if err := r.ensurePreflightResource(ctx, cluster); err != nil {
+		return fmt.Errorf("ensure preflight resource: %w", err)
+	}
+	if err := r.syncPreflightStatus(ctx, cluster); err != nil {
+		return fmt.Errorf("sync preflight status: %w", err)
+	}
+	return nil
+}
+
+func (r *ClusterReconciler) admitInitialPreflight(
+	ctx context.Context,
+	cluster *seaplanev1alpha1.Cluster,
+) (bool, error) {
+	if r.DisablePreflight {
+		return true, nil
+	}
+	if requiresInitialPreflightGate(cluster) {
+		preflightPassed, err := r.blockingPreflightChecksPassed(ctx, cluster)
+		if err != nil {
+			return false, fmt.Errorf("check blocking preflight results: %w", err)
+		}
+		if !preflightPassed {
+			logf.FromContext(ctx).Info("Waiting for blocking preflight checks", "cluster", cluster.Name)
+			return false, nil
+		}
+	}
+	if cluster.Status.Preflight == nil || !cluster.Status.Preflight.InitialAdmissionGranted {
+		if err := r.markInitialPreflightAdmissionGranted(ctx, cluster); err != nil {
+			return false, fmt.Errorf("record initial preflight admission: %w", err)
+		}
+	}
+	return true, nil
 }
 
 func (r *ClusterReconciler) reconcilePlacedCluster(ctx context.Context, req ctrl.Request, cluster *seaplanev1alpha1.Cluster, placement *seaplanev1alpha1.Placement, baseDomain string) (ctrl.Result, error) {

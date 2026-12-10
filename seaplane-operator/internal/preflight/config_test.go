@@ -12,8 +12,8 @@ import (
 
 func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "")
-	if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "INSTALLER_ROLE_CONFIG_FILE") {
-		t.Fatalf("ConfigFromEnv() without path error = %v, want required-path error", err)
+	if cfg, err := ConfigFromEnv(); err != nil || cfg.InstallerRole != nil {
+		t.Fatalf("ConfigFromEnv() without path = (%+v, %v), want disabled config and nil error", cfg, err)
 	}
 
 	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", filepath.Join(t.TempDir(), "missing.yaml"))

@@ -354,6 +354,22 @@ func TestRequiresInitialPreflightGateOnlyBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestClusterPreflightCanBeTemporarilyDisabled(t *testing.T) {
+	reconciler := &ClusterReconciler{DisablePreflight: true}
+	cluster := &seaplanev1alpha1.Cluster{}
+
+	if err := reconciler.reconcilePreflight(t.Context(), cluster); err != nil {
+		t.Fatalf("reconcilePreflight() with feature disabled: %v", err)
+	}
+	admitted, err := reconciler.admitInitialPreflight(t.Context(), cluster)
+	if err != nil || !admitted {
+		t.Fatalf("admitInitialPreflight() = (%t, %v), want admitted without checks", admitted, err)
+	}
+	if cluster.Status.Preflight != nil {
+		t.Fatalf("disabled preflight mutated Cluster status: %+v", cluster.Status.Preflight)
+	}
+}
+
 func TestMarkInitialPreflightAdmissionGrantedPersists(t *testing.T) {
 	resource, _, _, _, c := newPreflightTestObjects(t)
 	var cluster seaplanev1alpha1.Cluster

@@ -3,6 +3,7 @@ package preflight
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
@@ -23,8 +24,10 @@ type Config struct {
 
 func ConfigFromEnv() (Config, error) {
 	path := os.Getenv("INSTALLER_ROLE_CONFIG_FILE")
-	if path == "" {
-		return Config{}, fmt.Errorf("INSTALLER_ROLE_CONFIG_FILE is required for installer-role preflight")
+	if strings.TrimSpace(path) == "" {
+		// TODO(ROSAENG-65209): Restore this requirement after every operator
+		// deployment mounts the installer-role configuration file.
+		return Config{}, nil
 	}
 	role, err := seaplanecommon.LoadInstallerRoleConfig(path)
 	if err != nil {
