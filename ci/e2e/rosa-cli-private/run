@@ -98,28 +98,31 @@ fi
 # TODO(ROSAENG-75289): wire E2E_SUITE_TIMEOUT into ginkgo --timeout so a
 # suite timeout produces a clean junit report entry instead of a SIGTERM.
 
-# Limit E2E_SKIP_CLEANUP to skipping cleanup-LABELED specs. Note the
-# limitation: ginkgo label filters only control spec selection — the
-# sanity test's DeferCleanup callbacks still run and delete resources
-# regardless. Making the rosa test honor E2E_SKIP_CLEANUP (e.g. checking
-# an env var in the cleanup callbacks) is an upstream rosa follow-up;
-# until then this knob is partial, not a full skip-cleanup guarantee.
+# Limit E2E_SKIP_CLEANUP to skipping cleanup-LABELED specs when a custom
+# ROSA_LABEL_FILTER is in play. Note the limitation: ginkgo label filters
+# only control spec selection — the sanity test's DeferCleanup callbacks
+# still run and delete resources regardless. Making the rosa test honor
+# E2E_SKIP_CLEANUP (e.g. checking an env var in the cleanup callbacks) is
+# an upstream rosa follow-up; until then this knob is partial, not a full
+# skip-cleanup guarantee.
 #
-# A non-empty ROSA_LABEL_FILTER is always nonempty here (never "()"), since
-# an empty ROSA_LABEL_FILTER would otherwise produce the invalid ginkgo
-# expression "() && !cleanup". That also means E2E_SKIP_CLEANUP cannot be
-# combined with the phased Seaplane default: once ROSA_LABEL_FILTER is
-# non-empty, test-e2e-rosa-cli takes the direct ginkgo path instead of
-# `make e2e_test` entirely (see above), so E2E_SKIP_CLEANUP forces that path
-# rather than the phased lifecycle.
+# When ROSA_LABEL_FILTER is empty (the phased `make e2e_test` default),
+# appending "!cleanup" would make the filter non-empty and force the
+# legacy single-ginkgo OCM path instead (see above) — and it would not even
+# work: profile teardown is labeled "destroy", not "cleanup", in rosa's own
+# tests/e2e/e2e_tear_down_test.go. On the phased path, use rosa's own
+# E2E_SEAPLANE_KEEP_CLUSTER instead, which hack/e2e-seaplane-day1-day2.sh
+# checks before the destroy phase. Only fold "!cleanup" into the filter
+# when a custom ROSA_LABEL_FILTER was already supplied (the legacy
+# single-ginkgo path), where that label does apply.
 if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
-  echo "E2E_SKIP_CLEANUP is set — cleanup-labeled specs will be skipped;"
-  echo "NOTE: DeferCleanup callbacks still run (upstream rosa limitation)"
-  echo "NOTE: a non-empty label filter runs a direct ginkgo invocation instead of make e2e_test, not the phased Seaplane lifecycle"
   if [[ -n "${ROSA_LABEL_FILTER}" ]]; then
+    echo "E2E_SKIP_CLEANUP is set — cleanup-labeled specs will be skipped;"
+    echo "NOTE: DeferCleanup callbacks still run (upstream rosa limitation)"
     export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
   else
-    export ROSA_LABEL_FILTER="!cleanup"
+    echo "E2E_SKIP_CLEANUP is set — retaining the cluster instead of running the destroy phase (E2E_SEAPLANE_KEEP_CLUSTER=true)"
+    export E2E_SEAPLANE_KEEP_CLUSTER=true
   fi
 fi
 
