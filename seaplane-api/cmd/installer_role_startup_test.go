@@ -48,3 +48,17 @@ func TestInvalidInstallerRoleConfigStopsServeBeforeDatabase(t *testing.T) {
 		t.Fatalf("expected configuration failure before database setup, got %v", err)
 	}
 }
+
+func TestRunServeRequiresDetectedAWSRegion(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(configDir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(configDir, "credentials"))
+
+	if err := runServe(startupCommand(t), nil); err == nil || !strings.Contains(err.Error(), "AWS region could not be detected") {
+		t.Fatalf("runServe() error = %v, want missing-region error", err)
+	}
+}

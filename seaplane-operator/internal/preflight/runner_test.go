@@ -100,6 +100,46 @@ func TestRunnerDoesNotAssumeWhenAssociationIsMissingOrStale(t *testing.T) {
 	}
 }
 
+func TestRunnerRetriesWhenAssociationReadFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	store := mocks.NewMockAssociationReader(ctrl)
+	store.EXPECT().Get(gomock.Any(), testAccountID).Return(seaplanecommon.Association{}, errors.New("temporary storage outage"))
+	assumer := mocks.NewMockRoleAssumer(ctrl)
+	runner, err := NewRunner(testInstallerRoleConfig(), assumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot := ResolveAssociationSnapshot(t.Context(), store, testAccountID)
+	checks := runner.Run(t.Context(), testAccountID, snapshot)
+	if len(checks) != 2 ||
+		checks[0].Status != metav1.ConditionUnknown || checks[0].Reason != "AssociationReadFailed" ||
+		checks[1].Status != metav1.ConditionUnknown || checks[1].Reason != "AssociationUnavailable" {
+		t.Fatalf("unexpected retry results: %+v", checks)
+	}
+}
+
+func TestResolveAssociationSnapshotWithoutStore(t *testing.T) {
+	snapshot := ResolveAssociationSnapshot(t.Context(), nil, testAccountID)
+	if snapshot.ReadStatus != metav1.ConditionUnknown ||
+		snapshot.ReadReason != "AssociationReadFailed" ||
+		snapshot.ReadMessage == "" {
+		t.Fatalf("nil store snapshot = %+v", snapshot)
+	}
+}
+
+func TestNewRunnerRejectsInvalidConfigurationOrMissingAssumer(t *testing.T) {
+	cfg := testInstallerRoleConfig()
+	cfg.EnvironmentID = ""
+	if _, err := NewRunner(cfg, nil); err == nil {
+		t.Fatal("NewRunner() accepted invalid installer-role configuration")
+	}
+
+	if _, err := NewRunner(testInstallerRoleConfig(), nil); err == nil {
+		t.Fatal("NewRunner() accepted a nil role assumer")
+	}
+}
+
 type stsAPIError struct{ code string }
 
 func (e stsAPIError) Error() string     { return e.code }

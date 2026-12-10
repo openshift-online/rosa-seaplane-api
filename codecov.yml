@@ -18,6 +18,7 @@ coverage:
 
 ignore:
   - "vendor/**"
+  - "**/generated/**"
   - "**/zz_generated*.go"
   - "**/*_generated.go"
   - "**/fake_*.go"

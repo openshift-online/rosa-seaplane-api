@@ -117,6 +117,46 @@ func TestTwoHopsAndDiscoveryAcrossRegions(t *testing.T) {
 	}
 }
 
+func TestNewAndNewWithClientsValidation(t *testing.T) {
+	cfg, err := config.LoadInstallerRoleConfig("../config/testdata/installer-role.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workload := aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("workload", "secret", ""),
+	}
+	if _, err := New(workload, *cfg); err != nil {
+		t.Fatalf("New() with valid workload/config: %v", err)
+	}
+
+	clients := Clients{
+		STS: func(aws.Config) STSAPI { return nil },
+		EC2: func(aws.Config) EC2API { return nil },
+	}
+	if _, err := NewWithClients(aws.Config{}, *cfg, clients); err == nil {
+		t.Fatal("NewWithClients() accepted a missing workload region")
+	}
+	if _, err := NewWithClients(workload, *cfg, Clients{}); err == nil {
+		t.Fatal("NewWithClients() accepted missing AWS client factories")
+	}
+	invalidConfig := *cfg
+	invalidConfig.EnvironmentID = ""
+	if _, err := NewWithClients(workload, invalidConfig, clients); err == nil {
+		t.Fatal("NewWithClients() accepted an invalid installer-role config")
+	}
+}
+
+func TestAssumeInstallerRoleOnlyPerformsRoleChain(t *testing.T) {
+	f, access := fixture(t, "us-east-1")
+	if err := access.AssumeInstallerRole(t.Context(), f.record, customerAccount); err != nil {
+		t.Fatalf("AssumeInstallerRole(): %v", err)
+	}
+	if f.jumpCalls != 1 || f.roleCalls != 1 || f.ec2Calls != 0 {
+		t.Fatalf("role calls=(jump %d, installer %d), EC2 calls=%d", f.jumpCalls, f.roleCalls, f.ec2Calls)
+	}
+}
+
 func TestAccountAndEnvironmentChecksBeforeAssumption(t *testing.T) {
 	for _, name := range []string{"wrong account", "wrong role account", "wrong environment", "wrong path"} {
 		t.Run(name, func(t *testing.T) {

@@ -24,6 +24,16 @@ func TestDefaultPolicyObservesBothInstallerRoleChecks(t *testing.T) {
 	}
 }
 
+func TestPolicyReportsBlockingChecks(t *testing.T) {
+	policy := Policy{Checks: []CheckPolicy{
+		{Name: CheckInstallerRoleAssociation, GateMode: GateModeBlock},
+		{Name: CheckAssumeInstallerRole, GateMode: GateModeObserve},
+	}}
+	if !policy.HasBlockingChecks() {
+		t.Fatal("Block policy should report a blocking check")
+	}
+}
+
 func TestPolicyAllowsFailedNonBlockingChecks(t *testing.T) {
 	policy := Policy{Checks: []CheckPolicy{
 		{Name: CheckInstallerRoleAssociation, GateMode: GateModeBlock},
