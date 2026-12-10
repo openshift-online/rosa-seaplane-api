@@ -113,13 +113,21 @@ fi
 # tests/e2e/e2e_tear_down_test.go. On the phased path, use rosa's own
 # E2E_SEAPLANE_KEEP_CLUSTER instead, which hack/e2e-seaplane-day1-day2.sh
 # checks before the destroy phase. Only fold "!cleanup" into the filter
-# when a custom ROSA_LABEL_FILTER was already supplied (the legacy
-# single-ginkgo path), where that label does apply.
+# when a custom ROSA_LABEL_FILTER or ROSA_SKIP was already supplied (the
+# legacy single-ginkgo path), where that label does apply — Makefile:278
+# branches on "$(ROSA_SKIP)$(ROSA_LABEL_FILTER)" being non-empty, so a
+# ROSA_SKIP-only caller also takes that path even with ROSA_LABEL_FILTER
+# empty, and must not be told the cluster will be retained via
+# E2E_SEAPLANE_KEEP_CLUSTER (which only applies on the phased path).
 if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
-  if [[ -n "${ROSA_LABEL_FILTER}" ]]; then
+  if [[ -n "${ROSA_SKIP:-}${ROSA_LABEL_FILTER}" ]]; then
     echo "E2E_SKIP_CLEANUP is set — cleanup-labeled specs will be skipped;"
     echo "NOTE: DeferCleanup callbacks still run (upstream rosa limitation)"
-    export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
+    if [[ -n "${ROSA_LABEL_FILTER}" ]]; then
+      export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
+    else
+      export ROSA_LABEL_FILTER="!cleanup"
+    fi
   else
     echo "E2E_SKIP_CLEANUP is set — retaining the cluster instead of running the destroy phase (E2E_SEAPLANE_KEEP_CLUSTER=true)"
     export E2E_SEAPLANE_KEEP_CLUSTER=true
