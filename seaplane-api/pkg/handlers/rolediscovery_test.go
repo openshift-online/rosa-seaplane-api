@@ -86,6 +86,23 @@ func TestRoleDiscovery_ListOffset(t *testing.T) {
 	}
 }
 
+func TestRoleDiscovery_ListOffsetQueryParam(t *testing.T) {
+	h := NewRoleDiscoveryHandler(clusterAuthorizer(t, testRoleDiscoveryPermit), nil, testLogger())
+	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping?offset=1", nil).WithContext(testContext("123456789012"))
+	w := httptest.NewRecorder()
+	h.List(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("List offset status = %d: %s", w.Code, w.Body.String())
+	}
+	var got public.RoleDiscoveryList
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Items) != 0 {
+		t.Fatalf("expected empty items for offset query param, got %d", len(got.Items))
+	}
+}
+
 func TestRoleDiscovery_ListUnauthorized(t *testing.T) {
 	h := NewRoleDiscoveryHandler(authztest.Management(t, "123456789012", "us-east-1"), nil, testLogger())
 	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping", nil).WithContext(testContext("123456789012"))

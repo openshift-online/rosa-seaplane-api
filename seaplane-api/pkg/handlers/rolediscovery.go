@@ -50,9 +50,18 @@ func (h *RoleDiscoveryHandler) List(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	// Bridge client maps ListOptions.Offset to metav1.ListOptions.Continue;
-	// singleton has exactly one item — non-zero offset means past the end.
-	if cont := r.URL.Query().Get("continue"); cont != "" && cont != "0" {
+	// Bridge client (transport/bridge.go adaptListQuery) rewrites
+	// ?continue=N → ?offset=N for platform-client calls. Check ?offset
+	// first (bridge-rewritten path), then ?continue (direct typed-client
+	// fallback). Singleton has exactly one item — non-zero means past end.
+	q := r.URL.Query()
+	pastEnd := false
+	if off := q.Get("offset"); off != "" && off != "0" {
+		pastEnd = true
+	} else if cont := q.Get("continue"); cont != "" && cont != "0" {
+		pastEnd = true
+	}
+	if pastEnd {
 		list := &public.RoleDiscoveryList{
 			TypeMeta: metav1.TypeMeta{Kind: "RoleDiscoveryList", APIVersion: "seaplane.io/v1alpha1"},
 			Items:    []public.RoleDiscovery{},
