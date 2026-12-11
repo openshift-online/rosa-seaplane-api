@@ -24,20 +24,20 @@ import (
 	gentype "k8s.io/client-go/gentype"
 )
 
-// fakeSeaplaneConfigs implements SeaplaneConfigInterface
-type fakeSeaplaneConfigs struct {
-	*gentype.FakeClient[*public.SeaplaneConfig]
+// fakeRoleDiscoveries implements RoleDiscoveryInterface
+type fakeRoleDiscoveries struct {
+	*gentype.FakeClient[*public.RoleDiscovery]
 	Fake *FakeV1alpha1Public
 }
 
-func newFakeSeaplaneConfigs(fake *FakeV1alpha1Public) v1alpha1public.SeaplaneConfigInterface {
-	return &fakeSeaplaneConfigs{
-		gentype.NewFakeClient[*public.SeaplaneConfig](
+func newFakeRoleDiscoveries(fake *FakeV1alpha1Public) v1alpha1public.RoleDiscoveryInterface {
+	return &fakeRoleDiscoveries{
+		gentype.NewFakeClient[*public.RoleDiscovery](
 			fake.Fake,
 			"",
-			public.SchemeGroupVersion.WithResource("seaplane_config"),
-			public.SchemeGroupVersion.WithKind("SeaplaneConfig"),
-			func() *public.SeaplaneConfig { return &public.SeaplaneConfig{} },
+			public.SchemeGroupVersion.WithResource("role_discovery"),
+			public.SchemeGroupVersion.WithKind("RoleDiscovery"),
+			func() *public.RoleDiscovery { return &public.RoleDiscovery{} },
 		),
 		fake,
 	}

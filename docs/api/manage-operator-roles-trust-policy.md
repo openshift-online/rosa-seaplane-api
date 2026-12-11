@@ -204,7 +204,7 @@ remains the source of truth either way.
 rosa-seaplane-api/
   iam/                          # new standalone Go module
     go.mod                      # module github.com/openshift-online/rosa-seaplane-api/iam
-    types.go                    # OperatorRoleSpec, TrustPolicyInput, DefinitionSet
+    types.go                    # RoleSpec, TrustPolicyInput, DefinitionSet
     definitions.go              # embedded canonical definition set (version pinned)
     trustpolicy.go              # BuildWebIdentityTrustPolicy / BuildEC2TrustPolicy
     roles.go                    # RoleNames(prefix), ComputeRolesRef(prefix, acct, partition)

@@ -10,17 +10,17 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/conversion"
 )
 
-// ProjectOperatorRoleDiscovery converts CRD OperatorRoleDiscovery to REST (visible fields only).
+// ProjectRoleDiscovery converts CRD RoleDiscovery to REST (visible fields only).
 // Uses JSON roundtrip: marshal CRD → unmarshal into REST, so hidden fields are
 // automatically dropped (REST types lack them).
-func ProjectOperatorRoleDiscovery(crd *v1alpha1.OperatorRoleDiscovery) *rest.OperatorRoleDiscovery {
+func ProjectRoleDiscovery(crd *v1alpha1.RoleDiscovery) *rest.RoleDiscovery {
 	if crd == nil {
 		return nil
 	}
 
-	spec := projectOperatorRoleDiscoverySpec(crd.Spec)
-	status := projectOperatorRoleDiscoveryStatus(crd.Status)
-	return &rest.OperatorRoleDiscovery{
+	spec := projectRoleDiscoverySpec(crd.Spec)
+	status := projectRoleDiscoveryStatus(crd.Status)
+	return &rest.RoleDiscovery{
 		TypeMeta:   crd.TypeMeta,
 		ObjectMeta: crd.ObjectMeta,
 		Spec:       spec,
@@ -28,29 +28,29 @@ func ProjectOperatorRoleDiscovery(crd *v1alpha1.OperatorRoleDiscovery) *rest.Ope
 	}
 }
 
-func projectOperatorRoleDiscoverySpec(crd v1alpha1.OperatorRoleDiscoverySpec) rest.OperatorRoleDiscoverySpec {
+func projectRoleDiscoverySpec(crd v1alpha1.RoleDiscoverySpec) rest.RoleDiscoverySpec {
 	data, _ := json.Marshal(crd)
-	var out rest.OperatorRoleDiscoverySpec
+	var out rest.RoleDiscoverySpec
 	_ = json.Unmarshal(data, &out)
 	return out
 }
 
-func projectOperatorRoleDiscoveryStatus(crd v1alpha1.OperatorRoleDiscoveryStatus) rest.OperatorRoleDiscoveryStatus {
+func projectRoleDiscoveryStatus(crd v1alpha1.RoleDiscoveryStatus) rest.RoleDiscoveryStatus {
 	data, _ := json.Marshal(crd)
-	var out rest.OperatorRoleDiscoveryStatus
+	var out rest.RoleDiscoveryStatus
 	_ = json.Unmarshal(data, &out)
 	return out
 }
 
-// UnprojectOperatorRoleDiscovery converts REST OperatorRoleDiscoverySpec to CRD with service-set enrichment.
+// UnprojectRoleDiscovery converts REST RoleDiscoverySpec to CRD with service-set enrichment.
 // Uses JSON roundtrip: marshal REST → unmarshal into CRD, then overlay service-set fields.
-func UnprojectOperatorRoleDiscovery(spec *rest.OperatorRoleDiscoverySpec, enrichment *conversion.ServiceSetFields) *v1alpha1.OperatorRoleDiscoverySpec {
+func UnprojectRoleDiscovery(spec *rest.RoleDiscoverySpec, enrichment *conversion.ServiceSetFields) *v1alpha1.RoleDiscoverySpec {
 	if spec == nil {
 		return nil
 	}
 
 	data, _ := json.Marshal(spec)
-	var crdSpec v1alpha1.OperatorRoleDiscoverySpec
+	var crdSpec v1alpha1.RoleDiscoverySpec
 	_ = json.Unmarshal(data, &crdSpec)
 
 	if enrichment != nil {

@@ -19,7 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-func TestGeneratedInstallerRoleClients(t *testing.T) {
+func TestGeneratedInstallerRoleDiscoveryAndAssociationClients(t *testing.T) {
 	const revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const account = "123456789012"
 	association := public.AWSAccountAssociation{
@@ -28,15 +28,27 @@ func TestGeneratedInstallerRoleClients(t *testing.T) {
 		Spec:       public.AWSAccountAssociationSpec{Prefix: "Example", Path: "/custom/", ConfigurationRevision: revision},
 		Status:     public.AWSAccountAssociationStatus{AccountID: account, EnvironmentID: "test", InstallerRoleARN: "arn:aws:iam::123456789012:role/custom/Example-HCP-ROSA-Installer-Role"},
 	}
-	config := public.SeaplaneConfig{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "seaplane.io/v1alpha1", Kind: "SeaplaneConfig"},
-		ObjectMeta: metav1.ObjectMeta{Name: "installer-role-config", ResourceVersion: revision},
-		Spec: public.SeaplaneConfigSpec{InstallerRole: public.InstallerRoleConfiguration{
-			AccountID: account, EnvironmentID: "test", ExternalID: account, ConfigurationRevision: revision,
-			JumpRoleARN: "arn:aws:iam::111111111111:role/jump", InstallerManagedPolicyARN: "arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy",
-			TrustPolicy:  runtime.RawExtension{Raw: []byte(`{"Version":"2012-10-17","Statement":[]}`)},
-			RequiredTags: map[string]string{"seaplane-access": "true"},
-		}},
+	discovery := public.RoleDiscovery{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "seaplane.io/v1alpha1", Kind: "RoleDiscovery"},
+		ObjectMeta: metav1.ObjectMeta{Name: "operator-roles"},
+		Spec: public.RoleDiscoverySpec{
+			Version: "0.2.0",
+			Roles: []public.RoleSpec{{
+				Name:              "-HCP-ROSA-Installer-Role",
+				Kind:              public.RoleKindInstaller,
+				ManagedPolicyArns: []string{"arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy"},
+				InstallerRole: &public.InstallerRoleConfiguration{
+					AccountID: account, EnvironmentID: "test", ExternalID: account,
+					ConfigurationRevision:     revision,
+					JumpRoleARN:               "arn:aws:iam::111111111111:role/jump",
+					InstallerManagedPolicyARN: "arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy",
+					TrustPolicy: runtime.RawExtension{
+						Raw: []byte(`{"Version":"2012-10-17","Statement":[]}`),
+					},
+					RequiredTags: map[string]string{"seaplane-access": "true"},
+				},
+			}},
+		},
 	}
 	var calls []string
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,8 +61,8 @@ func TestGeneratedInstallerRoleClients(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
-		case "GET /api/v0/seaplane_config/installer_role_config", "GET /api/v0/seaplane_config/installer-role-config":
-			_ = json.NewEncoder(w).Encode(config)
+		case "GET /api/v0/seaplane_discovery/role_policy_mapping/operator-roles":
+			_ = json.NewEncoder(w).Encode(discovery)
 		case "POST /api/v0/aws-account-access":
 			var request public.AWSAccountAssociation
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -73,18 +85,19 @@ func TestGeneratedInstallerRoleClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := client.SeaplaneV1alpha1()
-	for _, name := range []string{"installer_role_config", "installer-role-config"} {
-		got, err := api.SeaplaneConfigs().Get(t.Context(), name, platform.GetOptions{})
-		if err != nil || got.Name != config.Name || got.Spec.InstallerRole.ConfigurationRevision != revision || string(got.Spec.InstallerRole.TrustPolicy.Raw) != string(config.Spec.InstallerRole.TrustPolicy.Raw) {
-			t.Fatalf("configuration Get: %+v %v", got, err)
-		}
+	got, err := api.RoleDiscoveries().Get(t.Context(), "operator-roles", platform.GetOptions{})
+	if err != nil || got.Name != discovery.Name || len(got.Spec.Roles) != 1 ||
+		got.Spec.Roles[0].InstallerRole == nil ||
+		got.Spec.Roles[0].InstallerRole.ConfigurationRevision != revision ||
+		string(got.Spec.Roles[0].InstallerRole.TrustPolicy.Raw) != string(discovery.Spec.Roles[0].InstallerRole.TrustPolicy.Raw) {
+		t.Fatalf("role-policy mapping Get: %+v %v", got, err)
 	}
 	request := &public.AWSAccountAssociation{ObjectMeta: metav1.ObjectMeta{Name: "installer"}, Spec: association.Spec}
 	created, err := api.AWSAccountAssociations().Create(t.Context(), request, platform.CreateOptions{})
 	if err != nil || created.UID != association.UID || created.ResourceVersion != association.ResourceVersion || created.Status != association.Status || created.Spec != association.Spec {
 		t.Fatalf("association Create: %+v %v", created, err)
 	}
-	if len(calls) != 3 {
+	if len(calls) != 2 {
 		t.Fatalf("unexpected requests: %v", calls)
 	}
 }
@@ -96,8 +109,8 @@ func TestInstallerRoleClientVerbs(t *testing.T) {
 	}{
 		{reflect.TypeFor[platform.AWSAccountAssociationInterface](), []string{"Create"}},
 		{reflect.TypeFor[typed.AWSAccountAssociationInterface](), []string{"Create"}},
-		{reflect.TypeFor[platform.SeaplaneConfigInterface](), []string{"Get"}},
-		{reflect.TypeFor[typed.SeaplaneConfigInterface](), []string{"Get"}},
+		{reflect.TypeFor[platform.RoleDiscoveryInterface](), []string{"Get"}},
+		{reflect.TypeFor[typed.RoleDiscoveryInterface](), []string{"Get"}},
 	} {
 		if tc.api.NumMethod() != len(tc.verbs) {
 			t.Errorf("%s has %d methods, want %v", tc.api, tc.api.NumMethod(), tc.verbs)

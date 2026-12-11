@@ -174,9 +174,10 @@ func (g *Generator) generateDefinitions(roots []*loader.Package) (map[string]api
 var typeToRegistryPrefix = map[string]string{
 	"AWSAccountAssociation":        "",
 	"AWSAccountAssociationSpec":    "spec",
-	"SeaplaneConfig":               "",
-	"SeaplaneConfigSpec":           "spec",
-	"InstallerRoleConfiguration":   "spec.installerRole",
+	"RoleDiscovery":                "",
+	"RoleDiscoverySpec":            "spec",
+	"RoleSpec":                     "spec.roles",
+	"InstallerRoleConfiguration":   "spec.roles.installerRole",
 	"ClusterSpec":                  "spec",
 	"Cluster":                      "",
 	"NodePoolSpec":                 "spec",

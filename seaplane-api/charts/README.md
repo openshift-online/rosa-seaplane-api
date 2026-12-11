@@ -77,32 +77,35 @@ supported versions and policy for this PoC; jump-role and table ARNs must use th
 commercial `aws` partition. Environment IDs use 1–128 letters, digits, underscores,
 or hyphens and start with a letter or digit.
 
-The binary requires
-`INSTALLER_ROLE_CONFIG_FILE=/etc/platform-api/installer-role/config.yaml` or
-`--installer-role-config-file`. An explicit flag overrides the environment value.
-Startup fails before opening database connections or listeners if configuration is
-missing or invalid. The dedicated DynamoDB client uses workload credentials and the
-table region; STS and customer EC2 clients retain the API region.
+When `INSTALLER_ROLE_CONFIG_FILE=/etc/platform-api/installer-role/config.yaml`
+or `--installer-role-config-file` is supplied, the API loads the approved
+installer-role configuration; an explicit flag overrides the environment value.
+An absent file disables installer-role account-access setup but does not prevent
+the API from starting. A supplied but invalid file still fails startup. The
+dedicated DynamoDB client uses workload credentials and the table region; STS and
+customer EC2 clients retain the API region.
 
-The PoC routes are available to gateway-authenticated AWS callers without
-prior account enrollment, Cedar permissions, Red Hat login, or organization mapping:
+The account-access setup routes are available to gateway-authenticated AWS callers
+without prior account enrollment, Cedar permissions, Red Hat login, or organization
+mapping. Role discovery requires the enrolled account's `DescribeRoleDiscovery`
+Cedar permission.
 
 | Method | Route | Behavior |
 | --- | --- | --- |
-| GET | `/api/v0/seaplane_config/installer-role-config` | Read a `SeaplaneConfig` with approved setup configuration in `spec.installerRole` before any association exists; no database or customer AWS calls. The existing `installer_role_config` spelling remains an alias. |
+| GET | `/api/v0/seaplane_discovery/role_policy_mapping/operator-roles` | Read the singleton role mapping. Its `InstallerRole` entry contains the approved setup needed before an association exists; no database or customer AWS calls. |
 | POST | `/api/v0/aws-account-access` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
 | GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
 
-ROSA first fetches configuration, appends its fixed installer-role suffix to the selected prefix,
-and creates or updates the role at the selected IAM path using customer credentials.
-GET returns a `seaplane.io/v1alpha1` resource. Its `spec.installerRole` contains the owning account/environment, jump-role ARN, managed-policy ARN,
-trust policy, required tags, account-derived ExternalId, and configuration revision.
-The response has no assignment or customer-selected role fields because registration
-has not happened yet. Its metadata identifies `installer-role-config`, with the
-configuration revision as `metadata.resourceVersion`. After AWS setup succeeds,
-ROSA posts an `AWSAccountAssociation` with name `installer` and the prefix/path and
-configuration revision in `spec`. The API derives the role ARN from the verified
-account and checks that the revision still matches its approved startup snapshot.
+ROSA first fetches the role mapping and selects the entry with
+`spec.roles[].kind: InstallerRole`. The entry's `name` is the fixed installer-role
+suffix and `managedPolicyArns` contains the approved installer policy. Its
+`installerRole` pointer contains the owning account/environment, jump-role ARN,
+trust policy, required tags, account-derived ExternalId, and configuration
+revision. ROSA creates or updates the role at the selected IAM path using customer
+credentials, then posts an `AWSAccountAssociation` with name `installer` and the
+prefix/path and configuration revision in `spec`. The API derives the role ARN
+from the verified account and checks that the revision still matches its approved
+startup snapshot.
 
 The association response uses `metadata.uid` for the stored assignment ID and
 `metadata.resourceVersion` for its concurrency token. New records also have a stable
@@ -111,8 +114,8 @@ The verified account, environment, and derived installer-role ARN are returned i
 `status`. These are ownership details, without a provisioning state. Both resource
 responses use the account namespace `account-<accountID>`. POST accepts an omitted
 namespace or the caller's account namespace and rejects client-supplied server metadata
-and status. The generated SDK exposes `AWSAccountAssociations().Create/Get` and
-`SeaplaneConfigs().Get` through the existing client and platform wrappers.
+and status. The generated SDK exposes `AWSAccountAssociations().Create` and
+`RoleDiscoveries().Get` through the existing client and platform wrappers.
 
 There is no PUT endpoint, provisioning state, or separate AWS validation step.
 An association means the role has been registered, not that the API has independently

@@ -17,12 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
-
-// InstallerRoleConfigName is the canonical name of the installer-role configuration.
-const InstallerRoleConfigName = "installer-role-config"
 
 // InstallerRoleConfiguration is the approved, account-specific installer-role setup.
 type InstallerRoleConfiguration struct {
@@ -44,49 +40,4 @@ type InstallerRoleConfiguration struct {
 	// ConfigurationRevision must be copied into the association spec after AWS setup.
 	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
 	ConfigurationRevision string `json:"configurationRevision"`
-}
-
-// SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
-type SeaplaneConfigSpec struct {
-	// InstallerRole contains the configuration needed before an association exists.
-	// +seaplane:write-mode=service-set
-	InstallerRole InstallerRoleConfiguration `json:"installerRole"`
-}
-
-// SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
-type SeaplaneConfigStatus struct{}
-
-// +genclient
-// +genclient:nonNamespaced
-// +genclient:onlyVerbs=get
-// +resourceName=seaplane_config
-// +bridge:watch=disabled
-// +kubebuilder:object:root=true
-// +kubebuilder:resource:scope=Namespaced
-
-// SeaplaneConfig is a read-only projection of approved deployment configuration.
-// It is assembled for the authenticated account without database or customer AWS calls.
-type SeaplaneConfig struct {
-	metav1.TypeMeta `json:",inline"`
-	// +optional
-	metav1.ObjectMeta `json:"metadata,omitzero"`
-	Spec              SeaplaneConfigSpec `json:"spec"`
-	// +optional
-	Status SeaplaneConfigStatus `json:"status,omitzero"`
-}
-
-// +kubebuilder:object:root=true
-
-// SeaplaneConfigList contains configuration resources.
-type SeaplaneConfigList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []SeaplaneConfig `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &SeaplaneConfig{}, &SeaplaneConfigList{})
-		return nil
-	})
 }

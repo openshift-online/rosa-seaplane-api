@@ -1938,14 +1938,6 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "",
 		},
 	},
-	"SeaplaneConfig": {
-		"spec.installerRole": {
-			FieldPath: "spec.installerRole",
-			WriteMode: ServiceSet,
-			OwnerType: "SeaplaneConfig",
-			OwnerGVK:  "seaplane.io/v1alpha1.SeaplaneConfig",
-		},
-	},
 	"Volume": {
 		"encrypted": {
 			FieldPath: "encrypted",

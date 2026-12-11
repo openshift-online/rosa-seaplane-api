@@ -91,7 +91,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	accountFeatureGateHandler := apphandlers.NewAccountFeatureGateHandler(dbClient, logger)
 	accountFeatureGateAdminHandler := apphandlers.NewAccountFeatureGateAdminHandler(dbClient, cfg.Regional.AccountID, authorization, logger)
 	accountsHandler := apphandlers.NewAccountsHandler(dbClient, cfg.Regional.AccountID, logger)
-	operatorRoleDiscoveryHandler := apphandlers.NewOperatorRoleDiscoveryHandler(authorization, logger)
+	roleDiscoveryHandler := apphandlers.NewRoleDiscoveryHandler(authorization, cfg.InstallerRole, logger)
 
 	// Create API router
 	apiRouter := mux.NewRouter()
@@ -182,7 +182,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		h := apphandlers.NewAccountAccessHandler(dependencies.accountAccess.Config, dependencies.accountAccess.Store, dependencies.customerAWS,
 			durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second)*9/10, logger)
 		pocRouter.HandleFunc("/api/v0/aws-account-access", h.Register).Methods(http.MethodPost)
-		pocRouter.HandleFunc("/api/v0/seaplane_config/{name}", h.Configuration).Methods(http.MethodGet)
 		pocRouter.HandleFunc("/api/v0/cloud_discovery/vpcs", h.ListVPCs).Methods(http.MethodGet)
 	}
 
@@ -245,13 +244,13 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	// The account is derived from the authenticated identity.
 	resourceRouter.HandleFunc("/api/v0/feature_gate", accountFeatureGateHandler.GetCurrent).Methods(http.MethodGet)
 
-	// Operator role discovery is a singleton, read-only kube-like endpoint that
+	// Role discovery is a singleton, read-only kube-like endpoint that
 	// exposes the canonical V2 role-to-managed-policy mapping for rosa/tf/capa
-	// behind Cedar. Single endpoint: the generated typed client (operator_role_discovery)
+	// behind Cedar. Single endpoint: the generated typed client (role_discovery)
 	// is rewritten by the transport adapter to the PR 1016 canonical path
 	// seaplane_discovery/role_policy_mapping via +bridge:resource-path.
-	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", operatorRoleDiscoveryHandler.List).Methods(http.MethodGet)
-	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping/{name}", operatorRoleDiscoveryHandler.Get).Methods(http.MethodGet)
+	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", roleDiscoveryHandler.List).Methods(http.MethodGet)
+	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping/{name}", roleDiscoveryHandler.Get).Methods(http.MethodGet)
 
 	// Platform-admin feature-gate management is deliberately separate from the
 	// customer read-only routes above. The account ID is an explicit target and

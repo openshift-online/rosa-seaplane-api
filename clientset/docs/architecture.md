@@ -21,8 +21,8 @@ It is built in two parts:
 
 `client-gen` generates typed clients for customer-facing resource types annotated
 with `// +genclient` in `api/v1alpha1`: Cluster, NodePool, OidcConfig,
-DNSReservation, AWSAccountAssociation, and SeaplaneConfig. These use flat API routes;
-NodePool's generated namespace argument represents the account namespace.
+DNSReservation, AWSAccountAssociation, and RoleDiscovery. NodePool's
+generated namespace argument represents the account namespace.
 
 ```go
 // +genclient
@@ -37,10 +37,10 @@ type NodePool struct { ... }
 The `// +groupName=seaplane.io` doc comment on the package tells `client-gen` the API group name.
 
 `+resourceName` preserves the platform's route spelling, including
-`aws-account-access` for AWSAccountAssociation and `seaplane_config` for
-SeaplaneConfig. Their storage does not require an operator or a Kubernetes API:
-associations remain in DynamoDB, and configuration is computed from the API's loaded
-deployment settings and the authenticated AWS account.
+`aws-account-access` for AWSAccountAssociation. RoleDiscovery is rewritten
+to the unified `/seaplane_discovery/role_policy_mapping` route. Associations remain
+in DynamoDB; the discovery response includes the authenticated account's installer
+role setup as the `InstallerRole` entry in `spec.roles`.
 
 ### Running generation
 
@@ -53,13 +53,13 @@ make verify-clientset     # fail if generated output differs from committed file
 platform wrappers. The wrappers are generated from `+bridge:wait`,
 `+bridge:watch=disabled`, `+genclient:nonNamespaced`, `+genclient:onlyVerbs`, and
 optional parent markers. Both generators honor `+genclient:onlyVerbs` when present.
-Installer-role setup supports association Create and configuration
-Get, without watches, wait helpers, or a validation Update operation.
+Installer-role setup supports association Create and role-discovery Get, without
+watches or a validation Update operation.
 
 ```go
 api := cs.SeaplaneV1alpha1()
-config, err := api.SeaplaneConfigs().Get(ctx, "installer-role-config", platform.GetOptions{})
-// Handle err, then perform customer-side AWS setup using config.Spec.InstallerRole.
+mapping, err := api.RoleDiscoveries().Get(ctx, "operator-roles", platform.GetOptions{})
+// Find the RoleSpec whose Kind is InstallerRole and use its InstallerRole setup.
 association, err := api.AWSAccountAssociations().Create(ctx, &public.AWSAccountAssociation{
     ObjectMeta: metav1.ObjectMeta{Name: "installer"},
     Spec: public.AWSAccountAssociationSpec{
@@ -71,11 +71,10 @@ association, err := api.AWSAccountAssociations().Create(ctx, &public.AWSAccountA
 ```
 
 Here `public` is `api/v1alpha1/public` and `metav1` is
-`k8s.io/apimachinery/pkg/apis/meta/v1`. The existing
-`installer_role_config` URL spelling remains accepted. Association inputs use the
+`k8s.io/apimachinery/pkg/apis/meta/v1`. Association inputs use the
 normal pathbind paths `metadata.name` and `spec.*`; derived role and account details
 use `status.*`. The GET-only configuration is read directly from the typed response's
-`spec.installerRole` and is omitted from generated writable-input drafts.
+`spec.roles[].installerRole` and is omitted from generated writable-input drafts.
 
 ```makefile
 SDK_CLIENTSET    ?= generated
