@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796287627 AS builder
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796920965 AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 
@@ -32,7 +32,7 @@ RUN cd seaplane-operator && \
 RUN cd seaplane-operator && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /workspace/compactor ./cmd/compactor
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796838022
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796881798
 
 ARG VERSION=0.0.1
 ARG RELEASE=1
