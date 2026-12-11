@@ -552,7 +552,8 @@ func (w *wrappedV1alpha1) RESTClient() rest.Interface {
 // ResourcePathRewrites maps generated client resource names to nested API paths.
 func ResourcePathRewrites() map[string]string {
 	return map[string]string{
-		"role_discovery": "seaplane_discovery/role_policy_mapping",
+		"aws-probe-role-association": "cloud_discovery/aws-probe-role-association",
+		"role_discovery":             "seaplane_discovery/role_policy_mapping",
 	}
 }
 

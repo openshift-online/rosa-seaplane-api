@@ -12,18 +12,19 @@ servers:
     description: API v0
 
 paths:
-  /aws-account-access:
+  /cloud_discovery/aws-probe-role-association:
     description: |
-      Installer-role PoC, always enabled on this branch. Requires AWS IAM
-      authentication through the gateway; backend identity headers are overwritten
-      by the gateway. No Red Hat login, prior enrollment or Cedar grant is required.
+      Register an AWS probe role association after client-side IAM setup. Requires
+      AWS IAM authentication through the gateway; backend identity headers are
+      overwritten by the gateway. No Red Hat login, prior enrollment or Cedar grant
+      is required.
       The verified caller account and configured environment select the assignment.
       Metadata and spec follow the Kubernetes resource envelope. The API owns
       metadata.uid/resourceVersion/creationTimestamp and all status fields.
       Account, environment, role ARN and ExternalId overrides are prohibited.
       No query parameters are accepted.
     post:
-      operationId: registerAWSAccountAccess
+      operationId: registerAWSProbeRoleAssociation
       description: |
         Register after client-side IAM role creation, trust updates, tagging and
         policy attachment succeed. Supply an AWSAccountAssociation named installer

@@ -35,7 +35,7 @@ func newFakeAWSAccountAssociations(fake *FakeV1alpha1Public) v1alpha1public.AWSA
 		gentype.NewFakeClient[*public.AWSAccountAssociation](
 			fake.Fake,
 			"",
-			public.SchemeGroupVersion.WithResource("aws-account-access"),
+			public.SchemeGroupVersion.WithResource("aws-probe-role-association"),
 			public.SchemeGroupVersion.WithKind("AWSAccountAssociation"),
 			func() *public.AWSAccountAssociation { return &public.AWSAccountAssociation{} },
 		),

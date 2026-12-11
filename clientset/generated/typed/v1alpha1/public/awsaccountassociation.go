@@ -48,7 +48,7 @@ type aWSAccountAssociations struct {
 func newAWSAccountAssociations(c *V1alpha1PublicClient) *aWSAccountAssociations {
 	return &aWSAccountAssociations{
 		gentype.NewClient[*v1alpha1public.AWSAccountAssociation](
-			"aws-account-access",
+			"aws-probe-role-association",
 			c.RESTClient(),
 			scheme.ParameterCodec,
 			"",

@@ -85,15 +85,15 @@ the API from starting. A supplied but invalid file still fails startup. The
 dedicated DynamoDB client uses workload credentials and the table region; STS and
 customer EC2 clients retain the API region.
 
-The account-access setup routes are available to gateway-authenticated AWS callers
-without prior account enrollment, Cedar permissions, Red Hat login, or organization
+Installer-role setup is available to gateway-authenticated AWS callers without
+prior account enrollment, Cedar permissions, Red Hat login, or organization
 mapping. Role discovery requires the enrolled account's `DescribeRoleDiscovery`
 Cedar permission.
 
 | Method | Route | Behavior |
 | --- | --- | --- |
 | GET | `/api/v0/seaplane_discovery/role_policy_mapping/operator-roles` | Read the singleton role mapping. Its `InstallerRole` entry contains the approved setup needed before an association exists; no database or customer AWS calls. |
-| POST | `/api/v0/aws-account-access` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
+| POST | `/api/v0/cloud_discovery/aws-probe-role-association` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
 | GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
 
 ROSA first fetches the role mapping and selects the entry with

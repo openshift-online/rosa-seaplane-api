@@ -36,9 +36,10 @@ type NodePool struct { ... }
 
 The `// +groupName=seaplane.io` doc comment on the package tells `client-gen` the API group name.
 
-`+resourceName` preserves the platform's route spelling, including
-`aws-account-access` for AWSAccountAssociation. RoleDiscovery is rewritten
-to the unified `/seaplane_discovery/role_policy_mapping` route. Associations remain
+`+resourceName` preserves the generated resource segment. AWSAccountAssociation
+is rewritten to `cloud_discovery/aws-probe-role-association`, and RoleDiscovery
+is rewritten to the unified `/seaplane_discovery/role_policy_mapping` route.
+Associations remain
 in DynamoDB; the discovery response includes the authenticated account's installer
 role setup as the `InstallerRole` entry in `spec.roles`.
 
