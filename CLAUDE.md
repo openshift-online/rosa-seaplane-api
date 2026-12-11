@@ -75,10 +75,12 @@ make test-clientset     # Clientset tests
 seaplane-db/go.mod                    ← standalone
 api/go.mod                              ← standalone (CRD types, v1alpha1)
 clientset/go.mod                        ← generated typed K8s client for Seaplane CRDs
-seaplane-operator/go.mod              ← requires: fleetdb, api
-seaplane-api/go.mod                     ← requires: fleetdb, api
+featuregate/go.mod                      ← standalone feature gate registry
+seaplane-operator/go.mod              ← requires: seaplane-db, api, seaplane-api
+seaplane-api/go.mod                     ← requires: seaplane-db, api, featuregate
+test/go.mod                             ← integration and e2e tests
 hack/api-codegen/go.mod                 ← codegen tools (openapi-gen, crd-variants, conversion-gen)
-hack/clientset/cmd/bridge-gen/go.mod      ← bridge and platform generation for clientset
+hack/clientset/cmd/bridge-gen/go.mod    ← bridge and platform generation for clientset
 hack/tools/go.mod                       ← dev tooling dependencies
 ```
 

@@ -9,6 +9,7 @@ ROSA HCP regional cluster management — platform API, operator, and backing dat
 | `seaplane-operator/` | Kubernetes operator (cluster lifecycle controller for Cluster, NodePool, DNSReservation, OidcConfig, Placement, ManagementCluster, and other CRDs) |
 | `seaplane-db/`       | PostgreSQL-backed controller-runtime library            |
 | `clientset/`           | Generated typed Kubernetes client for Seaplane CRDs   |
+| `featuregate/`         | Standalone feature gate registry module                  |
 | `hack/`                | Code generation tools and dev tooling                   |
 | `test/`                | E2E tests (API, CLI, monitoring)                        |
 
@@ -26,14 +27,16 @@ make help    # full target list
 ```
 seaplane-db/go.mod             ← standalone
 api/go.mod                       ← standalone (CRD types)
-seaplane-operator/go.mod       ← requires: seaplane-db, api
-seaplane-api/go.mod              ← requires: seaplane-db, api
+clientset/go.mod                 ← generated typed K8s client for Seaplane CRDs
+featuregate/go.mod               ← standalone feature gate registry
+seaplane-operator/go.mod       ← requires: seaplane-db, api, seaplane-api
+seaplane-api/go.mod              ← requires: seaplane-db, api, featuregate
+test/go.mod                      ← integration and e2e tests
 ```
 
 ## Docs
 
 - [OpenAPI spec](api/v1alpha1/public/openapi.yaml)
-- [Image content sources](docs/api/image-content-sources.md)
 - [Image content sources](docs/api/image-content-sources.md)
 - [Authorization](docs/authz/README.md)
 - [Konflux / Quay image tags](docs/konflux/quay-image-tags.md)
