@@ -93,7 +93,7 @@ type RoleDiscoveryStatus struct {
 
 // +genclient
 // +genclient:nonNamespaced
-// +genclient:onlyVerbs=get
+// +genclient:onlyVerbs=list
 // +resourceName=role_discovery
 // +bridge:resource-path=seaplane_discovery/role_policy_mapping
 // +bridge:watch=disabled

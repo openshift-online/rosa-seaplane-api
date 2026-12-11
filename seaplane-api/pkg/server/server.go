@@ -250,7 +250,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	// is rewritten by the transport adapter to the PR 1016 canonical path
 	// seaplane_discovery/role_policy_mapping via +bridge:resource-path.
 	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", roleDiscoveryHandler.List).Methods(http.MethodGet)
-	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping/{name}", roleDiscoveryHandler.Get).Methods(http.MethodGet)
 
 	// Platform-admin feature-gate management is deliberately separate from the
 	// customer read-only routes above. The account ID is an explicit target and

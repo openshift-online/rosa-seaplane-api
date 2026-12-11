@@ -35,24 +35,25 @@ type RoleDiscoveriesGetter interface {
 
 // RoleDiscoveryInterface has methods to work with RoleDiscovery resources.
 type RoleDiscoveryInterface interface {
-	Get(ctx context.Context, name string, opts v1.GetOptions) (*v1alpha1public.RoleDiscovery, error)
+	List(ctx context.Context, opts v1.ListOptions) (*v1alpha1public.RoleDiscoveryList, error)
 	RoleDiscoveryExpansion
 }
 
 // roleDiscoveries implements RoleDiscoveryInterface
 type roleDiscoveries struct {
-	*gentype.Client[*v1alpha1public.RoleDiscovery]
+	*gentype.ClientWithList[*v1alpha1public.RoleDiscovery, *v1alpha1public.RoleDiscoveryList]
 }
 
 // newRoleDiscoveries returns a RoleDiscoveries
 func newRoleDiscoveries(c *V1alpha1PublicClient) *roleDiscoveries {
 	return &roleDiscoveries{
-		gentype.NewClient[*v1alpha1public.RoleDiscovery](
+		gentype.NewClientWithList[*v1alpha1public.RoleDiscovery, *v1alpha1public.RoleDiscoveryList](
 			"role_discovery",
 			c.RESTClient(),
 			scheme.ParameterCodec,
 			"",
 			func() *v1alpha1public.RoleDiscovery { return &v1alpha1public.RoleDiscovery{} },
+			func() *v1alpha1public.RoleDiscoveryList { return &v1alpha1public.RoleDiscoveryList{} },
 		),
 	}
 }

@@ -26,18 +26,26 @@ import (
 
 // fakeRoleDiscoveries implements RoleDiscoveryInterface
 type fakeRoleDiscoveries struct {
-	*gentype.FakeClient[*public.RoleDiscovery]
+	*gentype.FakeClientWithList[*public.RoleDiscovery, *public.RoleDiscoveryList]
 	Fake *FakeV1alpha1Public
 }
 
 func newFakeRoleDiscoveries(fake *FakeV1alpha1Public) v1alpha1public.RoleDiscoveryInterface {
 	return &fakeRoleDiscoveries{
-		gentype.NewFakeClient[*public.RoleDiscovery](
+		gentype.NewFakeClientWithList[*public.RoleDiscovery, *public.RoleDiscoveryList](
 			fake.Fake,
 			"",
 			public.SchemeGroupVersion.WithResource("role_discovery"),
 			public.SchemeGroupVersion.WithKind("RoleDiscovery"),
 			func() *public.RoleDiscovery { return &public.RoleDiscovery{} },
+			func() *public.RoleDiscoveryList { return &public.RoleDiscoveryList{} },
+			func(dst, src *public.RoleDiscoveryList) { dst.ListMeta = src.ListMeta },
+			func(list *public.RoleDiscoveryList) []*public.RoleDiscovery {
+				return gentype.ToPointerSlice(list.Items)
+			},
+			func(list *public.RoleDiscoveryList, items []*public.RoleDiscovery) {
+				list.Items = gentype.FromPointerSlice(items)
+			},
 		),
 		fake,
 	}

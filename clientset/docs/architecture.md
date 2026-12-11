@@ -54,13 +54,13 @@ make verify-clientset     # fail if generated output differs from committed file
 platform wrappers. The wrappers are generated from `+bridge:wait`,
 `+bridge:watch=disabled`, `+genclient:nonNamespaced`, `+genclient:onlyVerbs`, and
 optional parent markers. Both generators honor `+genclient:onlyVerbs` when present.
-Installer-role setup supports association Create and role-discovery Get, without
+Installer-role setup supports association Create and role-discovery List, without
 watches or a validation Update operation.
 
 ```go
 api := cs.SeaplaneV1alpha1()
-mapping, err := api.RoleDiscoveries().Get(ctx, "operator-roles", platform.GetOptions{})
-// Find the RoleSpec whose Kind is InstallerRole and use its InstallerRole setup.
+mapping, err := api.RoleDiscoveries().List(ctx, platform.ListOptions{})
+// Find the RoleSpec whose Kind is InstallerRole in mapping.Items.
 association, err := api.AWSAccountAssociations().Create(ctx, &public.AWSAccountAssociation{
     ObjectMeta: metav1.ObjectMeta{Name: "installer"},
     Spec: public.AWSAccountAssociationSpec{

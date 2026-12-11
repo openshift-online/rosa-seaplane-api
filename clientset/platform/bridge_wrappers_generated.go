@@ -513,15 +513,25 @@ func (c *oidcConfigClient) WaitUntil(ctx context.Context, id string, condition f
 // Only operations and options supported by the Seaplane platform API are exposed.
 // The platform API does not support Kubernetes watch streams.
 type RoleDiscoveryInterface interface {
-	Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.RoleDiscovery, error)
+	List(ctx context.Context, opts ListOptions) (*v1alpha1.RoleDiscoveryList, error)
 }
 
 type roleDiscoveryClient struct {
 	inner typedclient.RoleDiscoveryInterface
 }
 
-func (c *roleDiscoveryClient) Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.RoleDiscovery, error) {
-	return c.inner.Get(ctx, name, metav1.GetOptions{})
+func (c *roleDiscoveryClient) List(ctx context.Context, opts ListOptions) (*v1alpha1.RoleDiscoveryList, error) {
+	if opts.Limit < 0 || opts.Limit > 100 {
+		return nil, fmt.Errorf("List: Limit must be between 0 and 100, got %d", opts.Limit)
+	}
+	if opts.Offset < 0 {
+		return nil, fmt.Errorf("List: Offset must be non-negative, got %d", opts.Offset)
+	}
+	mo := metav1.ListOptions{Limit: opts.Limit}
+	if opts.Offset > 0 {
+		mo.Continue = strconv.FormatInt(opts.Offset, 10)
+	}
+	return c.inner.List(ctx, mo)
 }
 
 // V1alpha1PublicInterface is the platform-scoped typed client for the seaplane.io/v1alpha1 group.

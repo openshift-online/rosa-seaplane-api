@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gorilla/mux"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
@@ -15,24 +14,24 @@ import (
 
 const testRoleDiscoveryPermit = `permit(principal, action == Seaplane::Action::"DescribeRoleDiscovery", resource);`
 
-func TestRoleDiscovery_Get(t *testing.T) {
+func TestRoleDiscovery_ListIncludesInstallerRole(t *testing.T) {
 	cfg := roleDiscoveryTestConfig(t)
 	h := NewRoleDiscoveryHandler(clusterAuthorizer(t, testRoleDiscoveryPermit), cfg, testLogger())
-	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping/operator-roles", nil).WithContext(testContext("123456789012"))
-	req = mux.SetURLVars(req, map[string]string{"name": "operator-roles"})
+	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping", nil).WithContext(testContext("123456789012"))
 	w := httptest.NewRecorder()
-	h.Get(w, req)
+	h.List(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("Get status = %d: %s", w.Code, w.Body.String())
+		t.Fatalf("List status = %d: %s", w.Code, w.Body.String())
 	}
-	var got public.RoleDiscovery
+	var got public.RoleDiscoveryList
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.Name != roleDiscoveryName || got.Spec.Version != roleDiscoveryVersion || len(got.Spec.Roles) == 0 {
+	if len(got.Items) != 1 || got.Items[0].Name != roleDiscoveryName ||
+		got.Items[0].Spec.Version != roleDiscoveryVersion || len(got.Items[0].Spec.Roles) == 0 {
 		t.Fatalf("unexpected response: %#v", got)
 	}
-	installerRole := installerRoleSpec(t, got.Spec.Roles)
+	installerRole := installerRoleSpec(t, got.Items[0].Spec.Roles)
 	if installerRole.Kind != public.RoleKindInstaller ||
 		installerRole.Name != accountaccess.InstallerRoleSuffix ||
 		len(installerRole.ManagedPolicyArns) != 1 ||
@@ -48,19 +47,8 @@ func TestRoleDiscovery_Get(t *testing.T) {
 	}
 }
 
-func TestRoleDiscovery_GetRejectsWrongName(t *testing.T) {
+func TestRoleDiscovery_ListWithoutInstallerConfiguration(t *testing.T) {
 	h := NewRoleDiscoveryHandler(clusterAuthorizer(t, testRoleDiscoveryPermit), nil, testLogger())
-	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping/wrong", nil).WithContext(testContext("123456789012"))
-	req = mux.SetURLVars(req, map[string]string{"name": "wrong"})
-	w := httptest.NewRecorder()
-	h.Get(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("wrong name status = %d: %s", w.Code, w.Body.String())
-	}
-}
-
-func TestRoleDiscovery_List(t *testing.T) {
-	h := NewRoleDiscoveryHandler(clusterAuthorizer(t, testRoleDiscoveryPermit), roleDiscoveryTestConfig(t), testLogger())
 	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping", nil).WithContext(testContext("123456789012"))
 	w := httptest.NewRecorder()
 	h.List(w, req)
@@ -71,9 +59,13 @@ func TestRoleDiscovery_List(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(got.Items) != 1 || got.Items[0].Name != roleDiscoveryName ||
-		installerRoleSpec(t, got.Items[0].Spec.Roles).InstallerRole == nil {
+	if len(got.Items) != 1 || got.Items[0].Name != roleDiscoveryName {
 		t.Fatalf("unexpected list: %#v", got)
+	}
+	for _, role := range got.Items[0].Spec.Roles {
+		if role.Kind == public.RoleKindInstaller {
+			t.Fatalf("installer role should be absent without configuration: %+v", role)
+		}
 	}
 }
 
@@ -94,12 +86,11 @@ func TestRoleDiscovery_ListOffset(t *testing.T) {
 	}
 }
 
-func TestRoleDiscovery_Unauthorized(t *testing.T) {
+func TestRoleDiscovery_ListUnauthorized(t *testing.T) {
 	h := NewRoleDiscoveryHandler(authztest.Management(t, "123456789012", "us-east-1"), nil, testLogger())
-	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping/operator-roles", nil).WithContext(testContext("123456789012"))
-	req = mux.SetURLVars(req, map[string]string{"name": "operator-roles"})
+	req := httptest.NewRequest(http.MethodGet, "/api/v0/seaplane_discovery/role_policy_mapping", nil).WithContext(testContext("123456789012"))
 	w := httptest.NewRecorder()
-	h.Get(w, req)
+	h.List(w, req)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for unauthorized, got %d: %s", w.Code, w.Body.String())
 	}

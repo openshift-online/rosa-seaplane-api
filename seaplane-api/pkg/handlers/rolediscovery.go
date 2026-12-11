@@ -4,8 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/gorilla/mux"
-
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
@@ -71,32 +69,6 @@ func (h *RoleDiscoveryHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := api.Write(w, http.StatusOK, list); err != nil {
 		h.logger.Error("failed to write role discovery list response", "error", err)
-	}
-}
-
-// Get handles GET /api/v0/seaplane_discovery/role_policy_mapping/{name} (only "operator-roles") — single Cedar-gated endpoint.
-func (h *RoleDiscoveryHandler) Get(w http.ResponseWriter, r *http.Request) {
-	if mux.Vars(r)["name"] != roleDiscoveryName {
-		writeAPIError(w, ErrRouteNotFound, h.logger)
-		return
-	}
-	h.get(w, r)
-}
-
-func (h *RoleDiscoveryHandler) get(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	accountID := middleware.GetAccountID(ctx)
-	// Discovery is a read-only singleton. Use its own Cedar action so it can be
-	// granted broadly (any enrolled account) without implying cluster list access.
-	if !authorizeResource(w, r, h.authorizer, h.logger, authz.DescribeRoleDiscovery, authz.Resource{
-		Kind: authz.RoleDiscovery, ID: roleDiscoveryName, AccountID: accountID,
-	}) {
-		return
-	}
-
-	obj := buildRoleDiscovery(h.installerRole, accountID)
-	if err := api.Write(w, http.StatusOK, obj); err != nil {
-		h.logger.Error("failed to write role discovery response", "error", err)
 	}
 }
 
