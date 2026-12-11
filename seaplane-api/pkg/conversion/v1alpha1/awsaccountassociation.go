@@ -10,17 +10,17 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/conversion"
 )
 
-// ProjectOperatorRoleDiscovery converts CRD OperatorRoleDiscovery to REST (visible fields only).
+// ProjectAWSAccountAssociation converts CRD AWSAccountAssociation to REST (visible fields only).
 // Uses JSON roundtrip: marshal CRD → unmarshal into REST, so hidden fields are
 // automatically dropped (REST types lack them).
-func ProjectOperatorRoleDiscovery(crd *v1alpha1.OperatorRoleDiscovery) *rest.OperatorRoleDiscovery {
+func ProjectAWSAccountAssociation(crd *v1alpha1.AWSAccountAssociation) *rest.AWSAccountAssociation {
 	if crd == nil {
 		return nil
 	}
 
-	spec := projectOperatorRoleDiscoverySpec(crd.Spec)
-	status := projectOperatorRoleDiscoveryStatus(crd.Status)
-	return &rest.OperatorRoleDiscovery{
+	spec := projectAWSAccountAssociationSpec(crd.Spec)
+	status := projectAWSAccountAssociationStatus(crd.Status)
+	return &rest.AWSAccountAssociation{
 		TypeMeta:   crd.TypeMeta,
 		ObjectMeta: crd.ObjectMeta,
 		Spec:       spec,
@@ -28,29 +28,29 @@ func ProjectOperatorRoleDiscovery(crd *v1alpha1.OperatorRoleDiscovery) *rest.Ope
 	}
 }
 
-func projectOperatorRoleDiscoverySpec(crd v1alpha1.OperatorRoleDiscoverySpec) rest.OperatorRoleDiscoverySpec {
+func projectAWSAccountAssociationSpec(crd v1alpha1.AWSAccountAssociationSpec) rest.AWSAccountAssociationSpec {
 	data, _ := json.Marshal(crd)
-	var out rest.OperatorRoleDiscoverySpec
+	var out rest.AWSAccountAssociationSpec
 	_ = json.Unmarshal(data, &out)
 	return out
 }
 
-func projectOperatorRoleDiscoveryStatus(crd v1alpha1.OperatorRoleDiscoveryStatus) rest.OperatorRoleDiscoveryStatus {
+func projectAWSAccountAssociationStatus(crd v1alpha1.AWSAccountAssociationStatus) rest.AWSAccountAssociationStatus {
 	data, _ := json.Marshal(crd)
-	var out rest.OperatorRoleDiscoveryStatus
+	var out rest.AWSAccountAssociationStatus
 	_ = json.Unmarshal(data, &out)
 	return out
 }
 
-// UnprojectOperatorRoleDiscovery converts REST OperatorRoleDiscoverySpec to CRD with service-set enrichment.
+// UnprojectAWSAccountAssociation converts REST AWSAccountAssociationSpec to CRD with service-set enrichment.
 // Uses JSON roundtrip: marshal REST → unmarshal into CRD, then overlay service-set fields.
-func UnprojectOperatorRoleDiscovery(spec *rest.OperatorRoleDiscoverySpec, enrichment *conversion.ServiceSetFields) *v1alpha1.OperatorRoleDiscoverySpec {
+func UnprojectAWSAccountAssociation(spec *rest.AWSAccountAssociationSpec, enrichment *conversion.ServiceSetFields) *v1alpha1.AWSAccountAssociationSpec {
 	if spec == nil {
 		return nil
 	}
 
 	data, _ := json.Marshal(spec)
-	var crdSpec v1alpha1.OperatorRoleDiscoverySpec
+	var crdSpec v1alpha1.AWSAccountAssociationSpec
 	_ = json.Unmarshal(data, &crdSpec)
 
 	if enrichment != nil {

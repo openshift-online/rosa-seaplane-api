@@ -1,5 +1,23 @@
 [
   {
+    "fieldPath": "spec.configurationRevision",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
+    "fieldPath": "spec.path",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
+    "fieldPath": "spec.prefix",
+    "writeMode": "immutable",
+    "ownerType": "AWSAccountAssociation",
+    "ownerGVK": "seaplane.io/v1alpha1.AWSAccountAssociation"
+  },
+  {
     "fieldPath": "ami",
     "writeMode": "mutable",
     "ownerType": "AWSNodePoolPlatform",

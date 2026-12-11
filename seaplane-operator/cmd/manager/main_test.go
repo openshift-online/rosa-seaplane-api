@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // validECRArgs returns a complete, valid set of ECR mirror arguments.
@@ -194,5 +197,23 @@ func TestParseECRMirrorConfig_URITooLong(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "MaxLength") {
 		t.Errorf("error should mention MaxLength: %v", err)
+	}
+}
+
+func TestSetupPreflightRuntimeWithoutConfigDisablesPreflight(t *testing.T) {
+	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "")
+
+	got, err := setupPreflightRuntime(aws.Config{Region: "us-east-1"})
+	if err != nil {
+		t.Fatalf("setupPreflightRuntime() without config: %v", err)
+	}
+	if got.config.InstallerRole != nil || got.associationStore != nil || got.runner != nil {
+		t.Fatalf("preflight runtime should be disabled without config: %+v", got)
+	}
+}
+
+func TestSetupPreflightControllerSkipsWithoutRunner(t *testing.T) {
+	if err := setupPreflightController(nil, preflightDependencies{}, context.Background(), 1); err != nil {
+		t.Fatalf("disabled preflight controller setup returned error: %v", err)
 	}
 }

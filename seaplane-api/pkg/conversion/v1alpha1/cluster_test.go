@@ -9,6 +9,7 @@ import (
 	rest "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	configv1 "github.com/openshift/api/config/v1"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestProjectClusterProjectsProxy(t *testing.T) {
@@ -76,6 +77,38 @@ func TestProjectClusterProjectsProxy(t *testing.T) {
 func TestProjectClusterNilInput(t *testing.T) {
 	if got := ProjectCluster(nil); got != nil {
 		t.Errorf("ProjectCluster(nil) = %+v, want nil", got)
+	}
+}
+
+func TestProjectClusterIncludesPreflightStatus(t *testing.T) {
+	crd := &internal.Cluster{
+		Status: internal.ClusterStatus{
+			Preflight: &internal.PreflightStatus{
+				Condition: metav1.Condition{
+					Type: "Preflight", Status: metav1.ConditionFalse,
+					Reason: "ChecksFailed", Message: "Installer role assumption was denied",
+				},
+				InitialAdmissionGranted: true,
+				Checks: []internal.PreflightCheckStatus{{
+					Name: "AssumeInstallerRole", Result: metav1.ConditionFalse,
+					Reason: "AssumeRoleDenied", Message: "Installer role assumption was denied",
+				}},
+			},
+		},
+	}
+
+	got := ProjectCluster(crd)
+	if got.Status.Preflight == nil {
+		t.Fatal("Cluster.status.preflight was omitted from the REST projection")
+	}
+	if got.Status.Preflight.Condition.Type != "Preflight" ||
+		got.Status.Preflight.Condition.Status != metav1.ConditionFalse ||
+		!got.Status.Preflight.InitialAdmissionGranted ||
+		len(got.Status.Preflight.Checks) != 1 ||
+		got.Status.Preflight.Checks[0].Name != "AssumeInstallerRole" ||
+		got.Status.Preflight.Checks[0].Result != metav1.ConditionFalse ||
+		got.Status.Preflight.Checks[0].Reason != "AssumeRoleDenied" {
+		t.Fatalf("unexpected projected preflight status: %+v", got.Status.Preflight)
 	}
 }
 

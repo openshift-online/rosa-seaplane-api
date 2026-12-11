@@ -4,6 +4,10 @@ These YAML files are the generated OpenAPI/structural schemas for the
 `seaplane.io` custom resources (Cluster, NodePool, DNSReservation, OidcConfig,
 Placement, ManagementCluster, Index, …).
 
+The generated AWSAccountAssociation and RoleDiscovery schemas describe API
+resource envelopes only. Associations are stored in DynamoDB, and role discovery
+is computed by Platform API; neither has an operator reconciler.
+
 ## What they are used for
 
 - **Tests only.** `envtest`-backed controller tests load them via

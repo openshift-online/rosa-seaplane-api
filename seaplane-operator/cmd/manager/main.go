@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
@@ -46,11 +47,13 @@ import (
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	v1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo/statusstream"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/metrics"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/silence"
 )
@@ -129,6 +132,16 @@ func main() {
 		setupLog.Error(err, "Failed to load AWS config")
 		os.Exit(1)
 	}
+	preflightRuntime, err := setupPreflightRuntime(awsCfg)
+	if err != nil {
+		setupLog.Error(err, "Failed to configure installer-role preflight")
+		os.Exit(1)
+	}
+	preflightEnabled := preflightRuntime.runner != nil
+	if !preflightEnabled {
+		setupLog.Info("installer-role preflight is disabled because no config file was provided")
+	}
+	preflightPolicy := preflight.DefaultPolicy()
 
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
@@ -137,6 +150,10 @@ func main() {
 	}
 	if err := hypershiftv1beta1.AddToScheme(scheme); err != nil {
 		setupLog.Error(err, "Failed to add HyperShift v1beta1 to scheme")
+		os.Exit(1)
+	}
+	if err := preflight.AddToScheme(scheme); err != nil {
+		setupLog.Error(err, "Failed to add preflight types to scheme")
 		os.Exit(1)
 	}
 
@@ -198,15 +215,23 @@ func main() {
 	nodePoolStatusEvents := make(chan event.GenericEvent, 256)
 
 	if err := (&controller.ClusterReconciler{
-		Client:                  mgr.GetClient(),
-		Scheme:                  mgr.GetScheme(),
-		Dynamo:                  dynamoClient,
-		RegionalConfig:          rcfg,
-		StatusEvents:            clusterStatusEvents,
-		EventRouter:             eventRouter,
-		MaxConcurrentReconciles: maxConcurrentReconciles,
+		Client:                     mgr.GetClient(),
+		Scheme:                     mgr.GetScheme(),
+		Dynamo:                     dynamoClient,
+		RegionalConfig:             rcfg,
+		StatusEvents:               clusterStatusEvents,
+		EventRouter:                eventRouter,
+		PreflightPolicy:            preflightPolicy,
+		PreflightConfigFingerprint: preflightRuntime.config.Fingerprint(),
+		PreflightAssociationStore:  preflightRuntime.associationStore,
+		DisablePreflight:           !preflightEnabled,
+		MaxConcurrentReconciles:    maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "cluster")
+		os.Exit(1)
+	}
+	if err := setupPreflightController(mgr, preflightRuntime, signalCtx, maxConcurrentReconciles); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "preflight")
 		os.Exit(1)
 	}
 	if err := (&controller.DNSReservationReconciler{
@@ -335,6 +360,70 @@ func startMetricsServer(ctx context.Context, addr string) error {
 		_ = srv.Close()
 	}()
 	return nil
+}
+
+type preflightDependencies struct {
+	config           preflight.Config
+	associationStore preflight.AssociationStore
+	runner           *preflight.Runner
+}
+
+func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
+	cfg, err := preflight.ConfigFromEnv()
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("load installer-role preflight configuration: %w", err)
+	}
+	if cfg.InstallerRole == nil {
+		return preflightDependencies{}, nil
+	}
+
+	tableAWSConfig := awsCfg.Copy()
+	tableAWSConfig.Region = cfg.InstallerRole.AccountAccess.TableRegion
+	associationDB := dynamodb.NewFromConfig(tableAWSConfig)
+	associationReader, err := seaplanecommon.NewDynamoDBAssociationReader(associationDB, *cfg.InstallerRole)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure installer-role association reader: %w", err)
+	}
+
+	roleAssumer, err := seaplanecommon.NewAssumerWithLogger(
+		awsCfg,
+		*cfg.InstallerRole,
+		nil,
+		ctrl.Log.WithName("installer-role-assumption"),
+	)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure installer-role assumption: %w", err)
+	}
+	runner, err := preflight.NewRunner(*cfg.InstallerRole, roleAssumer)
+	if err != nil {
+		return preflightDependencies{}, fmt.Errorf("configure preflight runner: %w", err)
+	}
+
+	return preflightDependencies{
+		config:           cfg,
+		associationStore: associationReader,
+		runner:           runner,
+	}, nil
+}
+
+func setupPreflightController(
+	mgr ctrl.Manager,
+	dependencies preflightDependencies,
+	workerContext context.Context,
+	maxConcurrentReconciles int,
+) error {
+	if dependencies.runner == nil {
+		return nil
+	}
+	return (&controller.PreflightResourceReconciler{
+		Client:                  mgr.GetClient(),
+		APIReader:               mgr.GetAPIReader(),
+		Scheme:                  mgr.GetScheme(),
+		Config:                  dependencies.config,
+		Runner:                  dependencies.runner,
+		WorkerContext:           workerContext,
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+	}).SetupWithManager(mgr)
 }
 
 // buildProtectedRepositoryPrefixes parses PROTECTED_REPOSITORY_PREFIXES, a

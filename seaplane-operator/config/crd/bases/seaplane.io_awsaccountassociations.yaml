@@ -1,0 +1,92 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: awsaccountassociations.seaplane.io
+spec:
+  group: seaplane.io
+  names:
+    kind: AWSAccountAssociation
+    listKind: AWSAccountAssociationList
+    plural: awsaccountassociations
+    singular: awsaccountassociation
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AWSAccountAssociation registers an installer role after client-side AWS setup.
+          Storage remains in the environment-owned DynamoDB table, scoped by the verified account.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AWSAccountAssociationSpec contains the customer-selected
+              installer-role setup.
+            properties:
+              configurationRevision:
+                description: ConfigurationRevision identifies the approved configuration
+                  used for AWS setup.
+                pattern: ^[a-f0-9]{64}$
+                type: string
+              path:
+                description: Path is the IAM role path, starting and ending with /.
+                maxLength: 512
+                minLength: 1
+                type: string
+              prefix:
+                description: Prefix is prepended to the fixed -HCP-ROSA-Installer-Role
+                  suffix.
+                maxLength: 40
+                minLength: 1
+                pattern: ^[A-Za-z0-9_+=,.@-]+$
+                type: string
+            required:
+            - configurationRevision
+            - path
+            - prefix
+            type: object
+          status:
+            description: |-
+              AWSAccountAssociationStatus contains server-derived ownership and role details.
+              It does not represent provisioning or role-validation state.
+            properties:
+              accountId:
+                description: AccountID is the AWS account established by gateway authentication.
+                type: string
+              environmentId:
+                description: EnvironmentID is the configured environment owning this
+                  association.
+                type: string
+              installerRoleArn:
+                description: InstallerRoleARN is derived from the owning account,
+                  prefix, and IAM path.
+                type: string
+            required:
+            - accountId
+            - environmentId
+            - installerRoleArn
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

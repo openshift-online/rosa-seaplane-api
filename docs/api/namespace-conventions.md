@@ -42,6 +42,20 @@ operator-controlled namespaces, including `dns-shard-0-reservations` for DNS
 prefixes and `oidc-issuer-reservations` for issuer URLs. Index ownership is recorded
 with `seaplane.io/owner-uid`.
 
+### Internal per-object state resources
+
+When exactly one internal state resource of a different GVK exists per target in
+the same namespace, reuse the target's `metadata.name` rather than adding a
+suffix. SeaplaneDB identity includes GVK, namespace, and name, so the companion
+resource does not collide with its target. For example, an internal preflight
+resource for Cluster `foo` is named `foo`; one for NodePool `foo.workers` is
+named `foo.workers`. Add a controller ownerReference to the target and the
+`seaplane.io/cluster-uid` label for Cluster grouping. Use a deterministic suffix
+or another name when a target can own multiple companions with the same GVK.
+OwnerReferences identify controller ownership but do not trigger automatic
+deletion in SeaplaneDB; the owning controller's finalizer must explicitly
+remove child resources.
+
 ## Name Validation
 
 Cluster `metadata.name` is a DNS label up to 63 characters. NodePool names use

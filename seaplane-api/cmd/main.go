@@ -15,6 +15,8 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/awsaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
@@ -55,6 +57,7 @@ var serveCmd = &cobra.Command{
 func init() {
 	serveCmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 	serveCmd.Flags().StringVar(&logFormat, "log-format", "json", "Log format (json, text)")
+	serveCmd.Flags().String("installer-role-config-file", "", "Approved installer-role PoC configuration (required)")
 	serveCmd.Flags().StringVar(&postgresDSN, "postgres-dsn", "", "PostgreSQL connection string (required)")
 	serveCmd.Flags().StringVar(&oidcIssuerBaseURL, "oidc-issuer-base-url", "", "Base URL for OIDC issuer (e.g. https://<cloudfront-domain>)")
 	serveCmd.Flags().DurationVar(&defaultClusterExpiration, "default-cluster-expiration", 0, "Default cluster lifetime (e.g. 24h). Clusters created without an explicit expirationTimestamp get one stamped at creation. Zero means no default.")
@@ -87,15 +90,32 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Validate authorization before database connections or serving listeners.
 	cfg := loadStartupConfig(awsCfg.Region)
+	installerRole, err := loadInstallerRoleConfig(cmd)
+	if err != nil {
+		return fmt.Errorf("installer-role configuration failed: %w", err)
+	}
+	cfg.InstallerRole = installerRole
 	authorization, err := loadAuthorization(awsCfg)
 	if err != nil {
 		logger.Error("authorization startup failed", "error", err)
 		return err
 	}
-
-	cfg.Regional.AccountID = os.Getenv("AWS_ACCOUNT_ID")
-	if cfg.Regional.AccountID != "" && !accountIDPattern.MatchString(cfg.Regional.AccountID) {
-		return fmt.Errorf("AWS_ACCOUNT_ID must be a 12-digit AWS account ID")
+	var accountAccess *accountaccess.Backend
+	var customerAWS *awsaccess.Access
+	if cfg.InstallerRole != nil {
+		accountAccess, err = accountaccess.NewBackend(awsCfg, *cfg.InstallerRole)
+		if err != nil {
+			return fmt.Errorf("failed to initialize installer-role backend: %w", err)
+		}
+		customerAWS, err = awsaccess.New(awsCfg, *cfg.InstallerRole)
+		if err != nil {
+			return fmt.Errorf("failed to initialize customer AWS access: %w", err)
+		}
+	} else {
+		logger.Info("installer-role account access is disabled because no config file was provided")
+	}
+	if err := configureAccountID(cfg); err != nil {
+		return err
 	}
 
 	// Management clusters to register on startup, replacing the registration endpoint.
@@ -104,92 +124,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cfg.Logging.Level = logLevel
-	cfg.Logging.Format = logFormat
-	if postgresDSN == "" {
-		postgresDSN = os.Getenv("POSTGRES_DSN")
+	if err := configureServerSettings(cfg, logger); err != nil {
+		return err
 	}
-	if postgresDSN == "" {
-		return fmt.Errorf("--postgres-dsn or POSTGRES_DSN is required")
-	}
-	cfg.DB.DSN = postgresDSN
-
-	cfg.Regional.OIDCIssuerBaseURL = oidcIssuerBaseURL
-	cfg.Regional.DefaultClusterExpiration = defaultClusterExpiration
-	if raw := os.Getenv("SERVICE_IMAGE_CONTENT_SOURCES"); raw != "" {
-		sources, err := imagecontent.ParseJSON([]byte(raw))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "invalid SERVICE_IMAGE_CONTENT_SOURCES: %v\n", err)
-			os.Exit(1)
-		}
-		cfg.Regional.ServiceImageContentSources = sources
-	}
-	loadProtectedRepositoryPrefixes(cfg)
-	if os.Getenv("ECR_MIRROR_ENABLED") == "true" {
-		cfg.Regional.ECRMirrorRegistryAccount = os.Getenv("ECR_MIRROR_REGISTRY_ACCOUNT")
-		cfg.Regional.ECRMirrorRegistryRegion = os.Getenv("ECR_MIRROR_REGISTRY_REGION")
-		cfg.Regional.ECRMirrorRepository = os.Getenv("ECR_MIRROR_REPOSITORY")
-		for _, source := range strings.Split(os.Getenv("ECR_MIRROR_SOURCES"), ",") {
-			if source = strings.TrimSpace(source); source != "" {
-				cfg.Regional.ECRMirrorSources = append(cfg.Regional.ECRMirrorSources, source)
-			}
-		}
-		if cfg.Regional.ECRMirrorRegistryAccount == "" || cfg.Regional.ECRMirrorRegistryRegion == "" ||
-			cfg.Regional.ECRMirrorRepository == "" || len(cfg.Regional.ECRMirrorSources) == 0 {
-			fmt.Fprintln(os.Stderr, "ECR_MIRROR_ENABLED requires ECR_MIRROR_REGISTRY_ACCOUNT, ECR_MIRROR_REGISTRY_REGION, ECR_MIRROR_REPOSITORY and ECR_MIRROR_SOURCES")
-			os.Exit(1)
-		}
-	}
-	cfg.Server.APIPort = apiPort
-	cfg.Server.HealthPort = healthPort
-	cfg.Server.MetricsPort = metricsPort
-
-	// Rate limiting configuration from environment variables
-	if os.Getenv("RATE_LIMIT_ENABLED") == "true" {
-		cfg.RateLimit.Enabled = true
-		cfg.RateLimit.RedisAddr = os.Getenv("REDIS_ENDPOINT")
-		cfg.RateLimit.InMemory = os.Getenv("RATE_LIMIT_IN_MEMORY") == "true"
-		cfg.RateLimit.ConfigFile = os.Getenv("RATE_LIMIT_CONFIG_FILE")
-		if v := os.Getenv("RATE_LIMIT_DEFAULT_RATE"); v != "" {
-			rate, err := strconv.Atoi(v)
-			if err != nil {
-				logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_RATE", "value", v, "error", err)
-			} else {
-				cfg.RateLimit.DefaultRate = rate
-			}
-		}
-		if v := os.Getenv("RATE_LIMIT_DEFAULT_BURST"); v != "" {
-			burst, err := strconv.Atoi(v)
-			if err != nil {
-				logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_BURST", "value", v, "error", err)
-			} else {
-				cfg.RateLimit.DefaultBurst = burst
-			}
-		}
-		if v := os.Getenv("RATE_LIMIT_DEFAULT_WINDOW"); v != "" {
-			window, err := strconv.Atoi(v)
-			if err != nil {
-				logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_WINDOW", "value", v, "error", err)
-			} else {
-				cfg.RateLimit.DefaultWindow = window
-			}
-		}
-		if os.Getenv("RATE_LIMIT_TEST_MODE") == "true" {
-			cfg.RateLimit.DefaultRate = 3
-			cfg.RateLimit.DefaultBurst = 6
-			cfg.RateLimit.DefaultWindow = 1
-			cfg.RateLimit.InMemory = true
-			logger.Info("rate limiting in TEST MODE (rate=3, burst=6, window=1s, in-memory)")
-		} else {
-			logger.Info(
-				"rate limiting enabled",
-				"in_memory", cfg.RateLimit.InMemory,
-				"config_file", cfg.RateLimit.ConfigFile,
-			)
-		}
-	}
-
-	applyServerLimitConfig(cfg, logger)
 
 	// Create seaplane DB client (Postgres via pgruntime)
 	dbClient, err := seaplanedb.NewClient(context.Background(), cfg.DB.DSN, logger)
@@ -203,7 +140,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create server
-	srv, err := server.New(cfg, dbClient, authorization, logger)
+	serverOptions := []server.Option{}
+	if accountAccess != nil && customerAWS != nil {
+		serverOptions = append(serverOptions, server.WithAccountAccess(accountAccess, customerAWS))
+	}
+	srv, err := server.New(cfg, dbClient, authorization, logger, serverOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
@@ -228,20 +169,137 @@ func runServe(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func configureAccountID(cfg *config.Config) error {
+	cfg.Regional.AccountID = os.Getenv("AWS_ACCOUNT_ID")
+	if cfg.Regional.AccountID != "" && !accountIDPattern.MatchString(cfg.Regional.AccountID) {
+		return fmt.Errorf("AWS_ACCOUNT_ID must be a 12-digit AWS account ID")
+	}
+	return nil
+}
+
+func configureServerSettings(cfg *config.Config, logger *slog.Logger) error {
+	cfg.Logging.Level = logLevel
+	cfg.Logging.Format = logFormat
+	if postgresDSN == "" {
+		postgresDSN = os.Getenv("POSTGRES_DSN")
+	}
+	if postgresDSN == "" {
+		return fmt.Errorf("--postgres-dsn or POSTGRES_DSN is required")
+	}
+	cfg.DB.DSN = postgresDSN
+
+	cfg.Regional.OIDCIssuerBaseURL = oidcIssuerBaseURL
+	cfg.Regional.DefaultClusterExpiration = defaultClusterExpiration
+	if err := configureServiceImageContentSources(cfg, os.Getenv("SERVICE_IMAGE_CONTENT_SOURCES")); err != nil {
+		return err
+	}
+	if err := loadProtectedRepositoryPrefixes(cfg); err != nil {
+		return err
+	}
+	if err := configureECRMirror(cfg); err != nil {
+		return err
+	}
+	cfg.Server.APIPort = apiPort
+	cfg.Server.HealthPort = healthPort
+	cfg.Server.MetricsPort = metricsPort
+
+	configureRateLimit(cfg, logger)
+	applyServerLimitConfig(cfg, logger)
+	return nil
+}
+
+func configureServiceImageContentSources(cfg *config.Config, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	sources, err := imagecontent.ParseJSON([]byte(raw))
+	if err != nil {
+		return fmt.Errorf("invalid SERVICE_IMAGE_CONTENT_SOURCES: %w", err)
+	}
+	cfg.Regional.ServiceImageContentSources = sources
+	return nil
+}
+
+func configureRateLimit(cfg *config.Config, logger *slog.Logger) {
+	if os.Getenv("RATE_LIMIT_ENABLED") != "true" {
+		return
+	}
+	cfg.RateLimit.Enabled = true
+	cfg.RateLimit.RedisAddr = os.Getenv("REDIS_ENDPOINT")
+	cfg.RateLimit.InMemory = os.Getenv("RATE_LIMIT_IN_MEMORY") == "true"
+	cfg.RateLimit.ConfigFile = os.Getenv("RATE_LIMIT_CONFIG_FILE")
+	if v := os.Getenv("RATE_LIMIT_DEFAULT_RATE"); v != "" {
+		rate, err := strconv.Atoi(v)
+		if err != nil {
+			logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_RATE", "value", v, "error", err)
+		} else {
+			cfg.RateLimit.DefaultRate = rate
+		}
+	}
+	if v := os.Getenv("RATE_LIMIT_DEFAULT_BURST"); v != "" {
+		burst, err := strconv.Atoi(v)
+		if err != nil {
+			logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_BURST", "value", v, "error", err)
+		} else {
+			cfg.RateLimit.DefaultBurst = burst
+		}
+	}
+	if v := os.Getenv("RATE_LIMIT_DEFAULT_WINDOW"); v != "" {
+		window, err := strconv.Atoi(v)
+		if err != nil {
+			logger.Warn("ignoring malformed RATE_LIMIT_DEFAULT_WINDOW", "value", v, "error", err)
+		} else {
+			cfg.RateLimit.DefaultWindow = window
+		}
+	}
+	if os.Getenv("RATE_LIMIT_TEST_MODE") == "true" {
+		cfg.RateLimit.DefaultRate = 3
+		cfg.RateLimit.DefaultBurst = 6
+		cfg.RateLimit.DefaultWindow = 1
+		cfg.RateLimit.InMemory = true
+		logger.Info("rate limiting in TEST MODE (rate=3, burst=6, window=1s, in-memory)")
+		return
+	}
+	logger.Info(
+		"rate limiting enabled",
+		"in_memory", cfg.RateLimit.InMemory,
+		"config_file", cfg.RateLimit.ConfigFile,
+	)
+}
+
 // loadProtectedRepositoryPrefixes applies PROTECTED_REPOSITORY_PREFIXES to cfg,
 // exiting with an error message when the value is invalid. Unset keeps the
 // built-in protected registry namespaces.
-func loadProtectedRepositoryPrefixes(cfg *config.Config) {
+func loadProtectedRepositoryPrefixes(cfg *config.Config) error {
 	raw := os.Getenv("PROTECTED_REPOSITORY_PREFIXES")
 	if raw == "" {
-		return
+		return nil
 	}
 	prefixes, err := imagecontent.ParseProtectedRepositoryPrefixes(raw)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "invalid PROTECTED_REPOSITORY_PREFIXES: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("invalid PROTECTED_REPOSITORY_PREFIXES: %w", err)
 	}
 	cfg.Regional.ProtectedRepositoryPrefixes = prefixes
+	return nil
+}
+
+func configureECRMirror(cfg *config.Config) error {
+	if os.Getenv("ECR_MIRROR_ENABLED") != "true" {
+		return nil
+	}
+	cfg.Regional.ECRMirrorRegistryAccount = os.Getenv("ECR_MIRROR_REGISTRY_ACCOUNT")
+	cfg.Regional.ECRMirrorRegistryRegion = os.Getenv("ECR_MIRROR_REGISTRY_REGION")
+	cfg.Regional.ECRMirrorRepository = os.Getenv("ECR_MIRROR_REPOSITORY")
+	for _, source := range strings.Split(os.Getenv("ECR_MIRROR_SOURCES"), ",") {
+		if source = strings.TrimSpace(source); source != "" {
+			cfg.Regional.ECRMirrorSources = append(cfg.Regional.ECRMirrorSources, source)
+		}
+	}
+	if cfg.Regional.ECRMirrorRegistryAccount == "" || cfg.Regional.ECRMirrorRegistryRegion == "" ||
+		cfg.Regional.ECRMirrorRepository == "" || len(cfg.Regional.ECRMirrorSources) == 0 {
+		return fmt.Errorf("ECR_MIRROR_ENABLED requires ECR_MIRROR_REGISTRY_ACCOUNT, ECR_MIRROR_REGISTRY_REGION, ECR_MIRROR_REPOSITORY and ECR_MIRROR_SOURCES")
+	}
+	return nil
 }
 
 func createLogger(level, format string) *slog.Logger {
