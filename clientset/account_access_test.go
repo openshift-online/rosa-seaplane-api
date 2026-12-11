@@ -63,7 +63,7 @@ func TestGeneratedInstallerRoleDiscoveryAndAssociationClients(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v0/seaplane_discovery/role_policy_mapping/operator-roles":
 			_ = json.NewEncoder(w).Encode(discovery)
-		case "POST /api/v0/aws-account-access":
+		case "POST /api/v0/cloud_discovery/aws-probe-role-association":
 			var request public.AWSAccountAssociation
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)

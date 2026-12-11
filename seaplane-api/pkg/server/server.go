@@ -181,7 +181,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		pocRouter.Use(middleware.RequireIdentity(logger, func(context.Context, string) bool { return true }))
 		h := apphandlers.NewAccountAccessHandler(dependencies.accountAccess.Config, dependencies.accountAccess.Store, dependencies.customerAWS,
 			durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second)*9/10, logger)
-		pocRouter.HandleFunc("/api/v0/aws-account-access", h.Register).Methods(http.MethodPost)
+		pocRouter.HandleFunc("/api/v0/cloud_discovery/aws-probe-role-association", h.Register).Methods(http.MethodPost)
 		pocRouter.HandleFunc("/api/v0/cloud_discovery/vpcs", h.ListVPCs).Methods(http.MethodGet)
 	}
 

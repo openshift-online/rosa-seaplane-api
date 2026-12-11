@@ -14,7 +14,8 @@ import (
 // +genclient
 // +genclient:nonNamespaced
 // +genclient:onlyVerbs=create
-// +resourceName=aws-account-access
+// +resourceName=aws-probe-role-association
+// +bridge:resource-path=cloud_discovery/aws-probe-role-association
 // +bridge:watch=disabled
 type AWSAccountAssociation struct {
 	metav1.TypeMeta   `json:",inline"`

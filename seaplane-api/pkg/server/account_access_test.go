@@ -152,7 +152,7 @@ func registerAccountAccessWorkflow(
 
 	// ROSA performs IAM setup before POST. Registration itself must not call AWS.
 	body := registrationBody(t, cfg, "Example", "/custom/")
-	first := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+	first := pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 201)
 	var retry public.AWSAccountAssociation
 	if err := json.Unmarshal([]byte(body), &retry); err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func registerAccountAccessWorkflow(
 	if err != nil {
 		t.Fatal(err)
 	}
-	again := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, string(retryBody), 200)
+	again := pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, string(retryBody), 200)
 	if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
 		t.Fatal("retry changed the assignment")
 	}
@@ -171,8 +171,8 @@ func registerAccountAccessWorkflow(
 			t.Fatalf("obsolete validation field: %s", first.Body)
 		}
 	}
-	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Different", "/"), 409)
-	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Example", "/different/"), 409)
+	pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, registrationBody(t, cfg, "Different", "/"), 409)
+	pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, registrationBody(t, cfg, "Example", "/different/"), 409)
 	if customer.listCalls != 0 {
 		t.Fatal("setup contacted customer AWS")
 	}
@@ -188,7 +188,7 @@ func registerAccountAccessWorkflow(
 		t.Fatalf("incorrect association resource: %+v", resource)
 	}
 	for _, id := range []string{"installer", record.AssignmentID} {
-		pocRequest(t, srv, "GET", "/api/v0/aws-account-access/"+id, pocAccount, "", 404)
+		pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/aws-probe-role-association/"+id, pocAccount, "", 404)
 	}
 	vpcs := pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
 	if !strings.Contains(vpcs.Body.String(), "vpc-known") || customer.listCalls != 1 {
@@ -213,7 +213,7 @@ func verifyAccountAccessEnvironmentWorkflow(
 	otherCfg.EnvironmentID = "ephemeral-second"
 	other, otherStore := pocServer(t, dynamo, otherCfg, customer)
 	pocRequest(t, other, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 409)
-	pocRequest(t, other, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, otherCfg, "Example", "/custom/"), 201)
+	pocRequest(t, other, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, registrationBody(t, otherCfg, "Example", "/custom/"), 201)
 	otherRecord, err := otherStore.GetAWSAccountAccess(t.Context(), pocAccount)
 	if err != nil || otherRecord.AssignmentID == record.AssignmentID || otherRecord.InstallerRoleARN != record.InstallerRoleARN {
 		t.Fatal("cross-environment reuse failed")
@@ -237,9 +237,9 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 	cfg := pocConfig(t)
 	srv, _ := pocServer(t, dynamo, cfg, customer)
 	valid := registrationBody(t, cfg, "Example", "/")
-	for _, path := range []string{"/api/v0/aws-account-access", "/api/v0/cloud_discovery/vpcs"} {
+	for _, path := range []string{"/api/v0/cloud_discovery/aws-probe-role-association", "/api/v0/cloud_discovery/vpcs"} {
 		method, body := "GET", ""
-		if strings.HasSuffix(path, "aws-account-access") {
+		if strings.HasSuffix(path, "aws-probe-role-association") {
 			method, body = "POST", valid
 		}
 		for _, identity := range [][2]string{{"", ""}, {pocAccount, ""}, {"123", "arn:aws:iam::123:user/test"}, {pocAccount, "arn:aws:iam::444444444444:user/test"}, {pocAccount, "arn:aws:iam::333333333333:root"}} {
@@ -254,10 +254,10 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`null`, `{}`, `[]`, `{"prefix":"Example","path":"/"}`, valid + ` {}`, strings.Replace(valid, "Example", "Bad Prefix", 1), strings.Replace(valid, accountaccess.ConfigurationRevision(cfg), "invalid", 1)} {
-		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 400)
+		pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 400)
 	}
 	for _, extra := range []string{`"accountId":"444444444444"`, `"environmentId":"other"`, `"installerRoleArn":"other"`, `"externalId":"other"`, `"state":"Ready"`} {
-		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, strings.TrimSuffix(valid, "}")+","+extra+"}", 400)
+		pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, strings.TrimSuffix(valid, "}")+","+extra+"}", 400)
 	}
 	for _, mutate := range []func(*public.AWSAccountAssociation){
 		func(r *public.AWSAccountAssociation) { r.Name = "" },
@@ -285,10 +285,10 @@ func TestAccountAccessHTTPRejectsOverridesAndInvalidIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, string(body), 400)
+		pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, string(body), 400)
 	}
 	stale := strings.Replace(valid, accountaccess.ConfigurationRevision(cfg), strings.Repeat("0", 64), 1)
-	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, stale, 409)
+	pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, stale, 409)
 	pocRequest(t, srv, "GET", "/api/v0/cloud_discovery/vpcs?region=us-west-2", pocAccount, "", 400)
 	if storageCalls.Load() != 0 || customer.listCalls != 0 {
 		t.Fatal("invalid requests reached storage/AWS")
@@ -301,17 +301,17 @@ func TestAccountAccessConfigurationChangesDoNotGateDiscovery(t *testing.T) {
 	customer := &customerAWSFake{}
 	srv, store := pocServer(t, dynamo, cfg, customer)
 	body := registrationBody(t, cfg, "Example", "/")
-	pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+	pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 201)
 	original, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.JumpRoleARN = "arn:aws:iam::123456789012:role/changed-jump"
 	changed, _ := pocServer(t, dynamo, cfg, customer)
-	pocRequest(t, changed, "POST", "/api/v0/aws-account-access", pocAccount, body, 409)
+	pocRequest(t, changed, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 409)
 	// Configuration revision protects registration; it is not an access status.
 	pocRequest(t, changed, "GET", "/api/v0/cloud_discovery/vpcs", pocAccount, "", 200)
-	pocRequest(t, changed, "POST", "/api/v0/aws-account-access", pocAccount, registrationBody(t, cfg, "Example", "/"), 200)
+	pocRequest(t, changed, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, registrationBody(t, cfg, "Example", "/"), 200)
 	updated, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
 	if err != nil || updated.AssignmentID != original.AssignmentID || updated.ResourceVersion == original.ResourceVersion || updated.ConfigurationRevision != accountaccess.ConfigurationRevision(cfg) {
 		t.Fatalf("configuration refresh replaced binding: %+v %v", updated, err)
@@ -337,14 +337,14 @@ func TestAccountAccessHTTPFailuresDoNotChangeAssociation(t *testing.T) {
 			customer := &customerAWSFake{}
 			srv, store := pocServer(t, dynamo, cfg, customer)
 			body := registrationBody(t, cfg, "Example", "/")
-			pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 201)
+			pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 201)
 			original, err := store.GetAWSAccountAccess(t.Context(), pocAccount)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "storage error" {
 				storageUnavailable.Store(true)
-				result := pocRequest(t, srv, "POST", "/api/v0/aws-account-access", pocAccount, body, 503)
+				result := pocRequest(t, srv, "POST", "/api/v0/cloud_discovery/aws-probe-role-association", pocAccount, body, 503)
 				if strings.Contains(result.Body.String(), "SECRET_TOKEN") {
 					t.Fatal("storage details leaked")
 				}
