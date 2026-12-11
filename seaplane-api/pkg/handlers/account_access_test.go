@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
@@ -155,69 +154,6 @@ func accountAccessRegistrationBody(
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func TestAccountAccessHandlerConfiguration(t *testing.T) {
-	h, _, _, _ := accountAccessHandlerFixture(t)
-	for _, name := range []string{"installer_role_config", seaplanev1alpha1.InstallerRoleConfigName} {
-		t.Run(name, func(t *testing.T) {
-			r := mux.SetURLVars(accountAccessIdentityRequest(http.MethodGet, "/config", ""), map[string]string{"name": name})
-			w := httptest.NewRecorder()
-			h.Configuration(w, r)
-			if w.Code != http.StatusOK {
-				t.Fatalf("Configuration() status = %d, want 200: %s", w.Code, w.Body)
-			}
-			var got public.SeaplaneConfig
-			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
-			role := got.Spec.InstallerRole
-			if got.Name != seaplanev1alpha1.InstallerRoleConfigName ||
-				got.Namespace != "account-"+accountAccessTestAccount ||
-				role.AccountID != accountAccessTestAccount ||
-				role.ExternalID != accountAccessTestAccount ||
-				role.ConfigurationRevision == "" ||
-				!strings.Contains(string(role.TrustPolicy.Raw), accountAccessTestAccount) ||
-				role.RequiredTags["seaplane-access"] != "true" {
-				t.Fatalf("unexpected installer-role configuration: %+v", got)
-			}
-		})
-	}
-
-	for _, tc := range []struct {
-		name string
-		req  *http.Request
-		want int
-	}{
-		{
-			name: "unknown configuration",
-			req:  mux.SetURLVars(accountAccessIdentityRequest(http.MethodGet, "/config", ""), map[string]string{"name": "other"}),
-			want: http.StatusNotFound,
-		},
-		{
-			name: "query is rejected",
-			req:  mux.SetURLVars(accountAccessIdentityRequest(http.MethodGet, "/config?accountId=other", ""), map[string]string{"name": seaplanev1alpha1.InstallerRoleConfigName}),
-			want: http.StatusBadRequest,
-		},
-		{
-			name: "body is rejected",
-			req:  mux.SetURLVars(accountAccessIdentityRequest(http.MethodGet, "/config", `{}`), map[string]string{"name": seaplanev1alpha1.InstallerRoleConfigName}),
-			want: http.StatusBadRequest,
-		},
-		{
-			name: "invalid identity",
-			req:  mux.SetURLVars(accountAccessRequest(http.MethodGet, "/config", "", accountAccessTestAccount, "arn:aws:iam::444444444444:user/other"), map[string]string{"name": seaplanev1alpha1.InstallerRoleConfigName}),
-			want: http.StatusForbidden,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			h.Configuration(w, tc.req)
-			if w.Code != tc.want {
-				t.Fatalf("Configuration() status = %d, want %d: %s", w.Code, tc.want, w.Body)
-			}
-		})
-	}
 }
 
 func TestAccountAccessHandlerRegisterValidation(t *testing.T) {

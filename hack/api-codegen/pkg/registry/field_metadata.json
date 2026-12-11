@@ -1862,12 +1862,6 @@
     "ownerGVK": ""
   },
   {
-    "fieldPath": "spec.installerRole",
-    "writeMode": "service-set",
-    "ownerType": "SeaplaneConfig",
-    "ownerGVK": "seaplane.io/v1alpha1.SeaplaneConfig"
-  },
-  {
     "fieldPath": "encrypted",
     "writeMode": "service-set",
     "ownerType": "Volume",

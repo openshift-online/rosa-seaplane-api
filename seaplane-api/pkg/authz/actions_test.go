@@ -13,3 +13,15 @@ func TestAccountFeatureGateActions(t *testing.T) {
 		t.Errorf("collectionName(AccountFeatureGate) = %q", collectionName(AccountFeatureGate))
 	}
 }
+
+func TestRoleDiscoveryAuthzIdentifiers(t *testing.T) {
+	if DescribeRoleDiscovery != Action("DescribeRoleDiscovery") {
+		t.Fatalf("DescribeRoleDiscovery wire identifier = %q", DescribeRoleDiscovery)
+	}
+	if actionResourceKind(DescribeRoleDiscovery) != RoleDiscovery {
+		t.Fatalf("actionResourceKind(DescribeRoleDiscovery) = %q", actionResourceKind(DescribeRoleDiscovery))
+	}
+	if collectionName(RoleDiscovery) != "role_discovery" {
+		t.Fatalf("collectionName(RoleDiscovery) = %q", collectionName(RoleDiscovery))
+	}
+}

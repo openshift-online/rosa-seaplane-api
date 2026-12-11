@@ -244,7 +244,7 @@ func TestAccountAccessSchemas(t *testing.T) {
 
 func assertAccountAccessResourceSchemas(t *testing.T, output schemaOutput) {
 	t.Helper()
-	for _, name := range []string{"AWSAccountAssociation", "AWSAccountAssociationList", "SeaplaneConfig", "SeaplaneConfigList"} {
+	for _, name := range []string{"AWSAccountAssociation", "AWSAccountAssociationList", "RoleDiscovery", "RoleDiscoveryList"} {
 		schema, ok := output.Definitions[name]
 		if !ok || schema.Type != "object" {
 			t.Fatalf("missing resource schema %s", name)
@@ -257,6 +257,11 @@ func assertAccountAccessResourceSchemas(t *testing.T, output schemaOutput) {
 		}
 		if _, ok := schema.Properties["kind"]; !ok {
 			t.Errorf("%s lacks kind", name)
+		}
+	}
+	for _, name := range []string{"SeaplaneConfig", "SeaplaneConfigList", "SeaplaneConfigSpec", "SeaplaneConfigStatus"} {
+		if _, ok := output.Definitions[name]; ok {
+			t.Errorf("removed SeaplaneConfig schema %s is still generated", name)
 		}
 	}
 }
@@ -291,9 +296,13 @@ func assertInstallerRoleConfigurationSchema(t *testing.T, output schemaOutput) {
 	if configuration.Properties["accountId"].Type != "string" {
 		t.Error("configuration accountId was removed by resource filtering")
 	}
-	nested := output.Definitions["SeaplaneConfig"].Properties["spec"].Properties["installerRole"]
+	roles := output.Definitions["RoleDiscovery"].Properties["spec"].Properties["roles"]
+	if roles.Items == nil || roles.Items.Schema == nil {
+		t.Fatal("RoleDiscovery spec.roles schema is missing")
+	}
+	nested := roles.Items.Schema.Properties["installerRole"]
 	if nested.Properties["accountId"].Type != "string" || nested.Properties["configurationRevision"].Type != "string" {
-		t.Error("configuration lost fields in nested spec")
+		t.Error("installer-role configuration is missing from the RoleSpec entry")
 	}
 	trust := configuration.Properties["trustPolicy"]
 	if trust.Type != "object" || trust.AdditionalProperties == nil || !trust.AdditionalProperties.Allows || trust.Items != nil {

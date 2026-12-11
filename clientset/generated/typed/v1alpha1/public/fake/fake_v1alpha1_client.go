@@ -52,12 +52,8 @@ func (c *FakeV1alpha1Public) OidcConfigs() public.OidcConfigInterface {
 	return newFakeOidcConfigs(c)
 }
 
-func (c *FakeV1alpha1Public) OperatorRoleDiscoveries() public.OperatorRoleDiscoveryInterface {
-	return newFakeOperatorRoleDiscoveries(c)
-}
-
-func (c *FakeV1alpha1Public) SeaplaneConfigs() public.SeaplaneConfigInterface {
-	return newFakeSeaplaneConfigs(c)
+func (c *FakeV1alpha1Public) RoleDiscoveries() public.RoleDiscoveryInterface {
+	return newFakeRoleDiscoveries(c)
 }
 
 // RESTClient returns a RESTClient that is used to communicate

@@ -27,32 +27,32 @@ import (
 	gentype "k8s.io/client-go/gentype"
 )
 
-// SeaplaneConfigsGetter has a method to return a SeaplaneConfigInterface.
+// RoleDiscoveriesGetter has a method to return a RoleDiscoveryInterface.
 // A group's client should implement this interface.
-type SeaplaneConfigsGetter interface {
-	SeaplaneConfigs() SeaplaneConfigInterface
+type RoleDiscoveriesGetter interface {
+	RoleDiscoveries() RoleDiscoveryInterface
 }
 
-// SeaplaneConfigInterface has methods to work with SeaplaneConfig resources.
-type SeaplaneConfigInterface interface {
-	Get(ctx context.Context, name string, opts v1.GetOptions) (*v1alpha1public.SeaplaneConfig, error)
-	SeaplaneConfigExpansion
+// RoleDiscoveryInterface has methods to work with RoleDiscovery resources.
+type RoleDiscoveryInterface interface {
+	Get(ctx context.Context, name string, opts v1.GetOptions) (*v1alpha1public.RoleDiscovery, error)
+	RoleDiscoveryExpansion
 }
 
-// seaplaneConfigs implements SeaplaneConfigInterface
-type seaplaneConfigs struct {
-	*gentype.Client[*v1alpha1public.SeaplaneConfig]
+// roleDiscoveries implements RoleDiscoveryInterface
+type roleDiscoveries struct {
+	*gentype.Client[*v1alpha1public.RoleDiscovery]
 }
 
-// newSeaplaneConfigs returns a SeaplaneConfigs
-func newSeaplaneConfigs(c *V1alpha1PublicClient) *seaplaneConfigs {
-	return &seaplaneConfigs{
-		gentype.NewClient[*v1alpha1public.SeaplaneConfig](
-			"seaplane_config",
+// newRoleDiscoveries returns a RoleDiscoveries
+func newRoleDiscoveries(c *V1alpha1PublicClient) *roleDiscoveries {
+	return &roleDiscoveries{
+		gentype.NewClient[*v1alpha1public.RoleDiscovery](
+			"role_discovery",
 			c.RESTClient(),
 			scheme.ParameterCodec,
 			"",
-			func() *v1alpha1public.SeaplaneConfig { return &v1alpha1public.SeaplaneConfig{} },
+			func() *v1alpha1public.RoleDiscovery { return &v1alpha1public.RoleDiscovery{} },
 		),
 	}
 }

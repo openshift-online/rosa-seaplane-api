@@ -8,7 +8,6 @@ import (
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/conversion"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -47,58 +46,5 @@ func TestAWSAccountAssociationConversionsHandleNil(t *testing.T) {
 		UnprojectAWSAccountAssociation(nil, nil) != nil ||
 		UnprojectAWSAccountAssociation(nil, &conversion.ServiceSetFields{}) != nil {
 		t.Fatal("nil association conversion should return nil")
-	}
-}
-
-func TestSeaplaneConfigProjectionAndUnprojection(t *testing.T) {
-	crd := &internal.SeaplaneConfig{
-		TypeMeta:   metav1.TypeMeta{APIVersion: internal.SchemeGroupVersion.String(), Kind: "SeaplaneConfig"},
-		ObjectMeta: metav1.ObjectMeta{Name: internal.InstallerRoleConfigName, Namespace: "account-123456789012"},
-		Spec: internal.SeaplaneConfigSpec{InstallerRole: internal.InstallerRoleConfiguration{
-			AccountID: "123456789012", EnvironmentID: "ephemeral-test", ExternalID: "123456789012",
-			JumpRoleARN:               "arn:aws:iam::123456789012:role/installer-jump",
-			InstallerManagedPolicyARN: "arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy",
-			TrustPolicy:               runtime.RawExtension{Raw: []byte(`{"Version":"2012-10-17"}`)},
-			RequiredTags:              map[string]string{"seaplane-access": "true"},
-			ConfigurationRevision:     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		}},
-	}
-	projected := ProjectSeaplaneConfig(crd)
-	if projected == nil || projected.Name != crd.Name ||
-		projected.Spec.InstallerRole.AccountID != crd.Spec.InstallerRole.AccountID ||
-		projected.Spec.InstallerRole.EnvironmentID != crd.Spec.InstallerRole.EnvironmentID ||
-		!reflect.DeepEqual(projected.Spec.InstallerRole.TrustPolicy.Raw, crd.Spec.InstallerRole.TrustPolicy.Raw) ||
-		!reflect.DeepEqual(projected.Spec.InstallerRole.RequiredTags, crd.Spec.InstallerRole.RequiredTags) {
-		t.Fatalf("unexpected SeaplaneConfig projection: %+v", projected)
-	}
-
-	restSpec := public.SeaplaneConfigSpec{
-		InstallerRole: public.InstallerRoleConfiguration{
-			AccountID: "999999999999", EnvironmentID: "customer-value",
-		},
-	}
-	enrichment := &conversion.ServiceSetFields{InstallerRole: internal.InstallerRoleConfiguration{
-		AccountID: "123456789012", EnvironmentID: "ephemeral-test",
-		ConfigurationRevision: crd.Spec.InstallerRole.ConfigurationRevision,
-	}}
-	unprojected := UnprojectSeaplaneConfig(&restSpec, enrichment)
-	if unprojected == nil ||
-		unprojected.InstallerRole.AccountID != enrichment.InstallerRole.AccountID ||
-		unprojected.InstallerRole.EnvironmentID != enrichment.InstallerRole.EnvironmentID ||
-		unprojected.InstallerRole.ConfigurationRevision != enrichment.InstallerRole.ConfigurationRevision {
-		t.Fatalf("service-set installer-role fields were not applied: %+v", unprojected)
-	}
-
-	withoutEnrichment := UnprojectSeaplaneConfig(&restSpec, nil)
-	if withoutEnrichment == nil || withoutEnrichment.InstallerRole.AccountID != restSpec.InstallerRole.AccountID {
-		t.Fatalf("unproject without service-set fields = %+v", withoutEnrichment)
-	}
-}
-
-func TestSeaplaneConfigConversionsHandleNil(t *testing.T) {
-	if ProjectSeaplaneConfig(nil) != nil ||
-		UnprojectSeaplaneConfig(nil, nil) != nil ||
-		UnprojectSeaplaneConfig(nil, &conversion.ServiceSetFields{}) != nil {
-		t.Fatal("nil SeaplaneConfig conversion should return nil")
 	}
 }

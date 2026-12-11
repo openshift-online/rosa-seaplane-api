@@ -60,9 +60,12 @@ func TestSchemaValidation(t *testing.T) {
 	if !reflect.DeepEqual(cluster.Tags, resolved.StringType{}) || !slices.Equal(cluster.ParentTypes, []cedar.EntityType{"Seaplane::Collection"}) || !reflect.DeepEqual(cluster.Shape["account"].Type, resolved.StringType{}) {
 		t.Fatalf("resolved Cluster tags, ancestry, or account alias: %+v", cluster)
 	}
+	if _, ok := model.Entities["Seaplane::RoleDiscovery"]; !ok {
+		t.Fatal("RoleDiscovery entity missing from Cedar schema")
+	}
 
 	t.Run("implemented actions and groups", func(t *testing.T) {
-		for _, action := range []string{"ListLabelsForResource", "LabelResource", "UnlabelResource", "LabelAdmin", "ListClusters", "DescribeCluster", "CreateCluster", "UpdateCluster", "UpdateClusterConfig", "UpdateClusterVersion", "DeleteCluster", "ListNodePools", "DescribeNodePool", "CreateNodePool", "UpdateNodePool", "ScaleNodePool", "UpdateNodePoolVersion", "DeleteNodePool", "ListOIDCConfigs", "DescribeOIDCConfig", "CreateOIDCConfig", "DeleteOIDCConfig", "ListDNSReservations", "DescribeDNSReservation", "CreateDNSReservation", "DeleteDNSReservation", "DescribeOperatorRoleDiscovery", "ManageAccountFeatureGate", "AllActions", "ReadOnly", "ClusterAdmin", "NodePoolAdmin", "OIDCConfigAdmin", "DNSReservationAdmin"} {
+		for _, action := range []string{"ListLabelsForResource", "LabelResource", "UnlabelResource", "LabelAdmin", "ListClusters", "DescribeCluster", "CreateCluster", "UpdateCluster", "UpdateClusterConfig", "UpdateClusterVersion", "DeleteCluster", "ListNodePools", "DescribeNodePool", "CreateNodePool", "UpdateNodePool", "ScaleNodePool", "UpdateNodePoolVersion", "DeleteNodePool", "ListOIDCConfigs", "DescribeOIDCConfig", "CreateOIDCConfig", "DeleteOIDCConfig", "ListDNSReservations", "DescribeDNSReservation", "CreateDNSReservation", "DeleteDNSReservation", "DescribeRoleDiscovery", "ManageAccountFeatureGate", "AllActions", "ReadOnly", "ClusterAdmin", "NodePoolAdmin", "OIDCConfigAdmin", "DNSReservationAdmin"} {
 			if _, err := checkedPolicy(`permit(principal, action in Seaplane::Action::"`+action+`", resource);`, action, v); err != nil {
 				t.Errorf("%s: %v", action, err)
 			}

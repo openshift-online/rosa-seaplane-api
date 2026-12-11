@@ -30,6 +30,4 @@ type NodePoolExpansion interface{}
 
 type OidcConfigExpansion interface{}
 
-type OperatorRoleDiscoveryExpansion interface{}
-
-type SeaplaneConfigExpansion interface{}
+type RoleDiscoveryExpansion interface{}

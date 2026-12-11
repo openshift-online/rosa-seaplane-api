@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/gorilla/mux"
 	accountv1 "github.com/openshift-online/rosa-seaplane-api/api/accountaccess/v1"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	public "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
@@ -113,29 +112,20 @@ func (h *AccountAccessHandler) Register(w http.ResponseWriter, r *http.Request) 
 	h.respond(w, r, status, record.Resource())
 }
 
-func (h *AccountAccessHandler) Configuration(w http.ResponseWriter, r *http.Request) {
-	r, cancel, ok := h.prepare(w, r, true)
-	defer cancel()
-	if !ok {
-		return
+func installerRoleConfigurationForAccount(
+	cfg config.InstallerRoleConfig,
+	accountID string,
+) public.InstallerRoleConfiguration {
+	return public.InstallerRoleConfiguration{
+		AccountID:                 accountID,
+		EnvironmentID:             cfg.EnvironmentID,
+		ExternalID:                accountID,
+		JumpRoleARN:               cfg.JumpRoleARN,
+		InstallerManagedPolicyARN: cfg.InstallerManagedPolicyARN,
+		TrustPolicy:               runtime.RawExtension{Raw: accountaccess.TrustPolicy(cfg.JumpRoleARN, accountID)},
+		RequiredTags:              accountaccess.RequiredTags(),
+		ConfigurationRevision:     accountaccess.ConfigurationRevision(cfg),
 	}
-	name := mux.Vars(r)["name"]
-	if name != "installer_role_config" && name != seaplanev1alpha1.InstallerRoleConfigName {
-		h.fail(w, r, accountaccess.ErrNotFound)
-		return
-	}
-	account := middleware.GetAccountID(r.Context())
-	revision := accountaccess.ConfigurationRevision(h.config)
-	h.respond(w, r, http.StatusOK, &public.SeaplaneConfig{
-		TypeMeta:   metav1.TypeMeta{APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(), Kind: "SeaplaneConfig"},
-		ObjectMeta: metav1.ObjectMeta{Name: seaplanev1alpha1.InstallerRoleConfigName, Namespace: "account-" + account, ResourceVersion: revision},
-		Spec: public.SeaplaneConfigSpec{InstallerRole: public.InstallerRoleConfiguration{
-			AccountID: account, EnvironmentID: h.config.EnvironmentID,
-			ExternalID: account, JumpRoleARN: h.config.JumpRoleARN, InstallerManagedPolicyARN: h.config.InstallerManagedPolicyARN,
-			TrustPolicy: runtime.RawExtension{Raw: accountaccess.TrustPolicy(h.config.JumpRoleARN, account)}, RequiredTags: accountaccess.RequiredTags(),
-			ConfigurationRevision: revision,
-		}},
-	})
 }
 
 func (h *AccountAccessHandler) ListVPCs(w http.ResponseWriter, r *http.Request) {

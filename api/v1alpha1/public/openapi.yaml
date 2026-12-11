@@ -51,38 +51,53 @@ paths:
                 $ref: "#/components/schemas/AWSAccountAssociation"
         default:
           $ref: "#/components/responses/AccountAccessError"
-  /seaplane_config/{name}:
+  /seaplane_discovery/role_policy_mapping:
     get:
-      operationId: getInstallerRoleConfig
+      operationId: listRolePolicyMapping
       description: |
-        Returns a SeaplaneConfig resource named installer-role-config with approved
-        configuration in spec.installerRole before an association exists,
-        without reading or writing DynamoDB or calling customer AWS services.
-        The CLI uses its fixed installer-role suffix, selected prefix and IAM path
-        to create the role in accountId. ExternalId equals that verified account ID.
-        For an existing shared role, merge the returned trust with its compatible
-        trust instead of replacing other environments' statements. Copy
-        configurationRevision into the registration POST after AWS setup succeeds.
-        metadata.resourceVersion identifies the configuration snapshot; it is not
-        a stored association version. No enrollment, Cedar grant, query parameters
-        or request body is accepted.
-        The previous installer_role_config spelling remains an alias.
+        Returns the role definitions for the authenticated account. The
+        InstallerRole entry includes the approved account-specific setup needed
+        before an association exists. No database or customer AWS calls are made.
+        Requires the DescribeRoleDiscovery Cedar action.
+      parameters:
+        - name: continue
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Role definitions including installer-role setup when configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleDiscoveryList"
+        default:
+          $ref: "#/components/responses/AuthzError"
+  /seaplane_discovery/role_policy_mapping/{name}:
+    get:
+      operationId: getRolePolicyMapping
+      description: |
+        Returns the singleton role mapping. Select the InstallerRole entry to
+        read the approved managed policy, trust policy, required tags, account
+        ExternalId, and configuration revision. Requires the
+        DescribeRoleDiscovery Cedar action.
       parameters:
         - name: name
           in: path
           required: true
           schema:
             type: string
-            enum: [installer-role-config, installer_role_config]
+            enum: [operator-roles]
       responses:
         "200":
-          description: Approved installer-role configuration for the authenticated account
+          description: Role definitions including installer-role setup when configured
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SeaplaneConfig"
+                $ref: "#/components/schemas/RoleDiscovery"
         default:
-          $ref: "#/components/responses/AccountAccessError"
+          $ref: "#/components/responses/AuthzError"
   /cloud_discovery/vpcs:
     get:
       operationId: listCustomerVPCs
@@ -13170,284 +13185,6 @@ components:
           - trustPolicy
       type: object
 
-    SeaplaneConfig:
-      description: |-
-          SeaplaneConfig is a read-only projection of approved deployment configuration.
-          It is assembled for the authenticated account without database or customer AWS calls.
-      properties:
-          apiVersion:
-              description: |-
-                  APIVersion defines the versioned schema of this representation of an object.
-                  Servers should convert recognized schemas to the latest internal value, and
-                  may reject unrecognized values.
-                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-              type: string
-          kind:
-              description: |-
-                  Kind is a string value representing the REST resource this object represents.
-                  Servers may infer this from the endpoint the client submits requests to.
-                  Cannot be updated.
-                  In CamelCase.
-                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-              type: string
-          metadata:
-              type: object
-          spec:
-              description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
-              properties:
-                  installerRole:
-                      description: InstallerRole contains the configuration needed before an association exists.
-                      properties:
-                          accountId:
-                              pattern: ^[0-9]{12}$
-                              type: string
-                          configurationRevision:
-                              description: ConfigurationRevision must be copied into the association spec after AWS setup.
-                              pattern: ^[a-f0-9]{64}$
-                              type: string
-                          environmentId:
-                              type: string
-                          externalId:
-                              description: ExternalID is the verified owning AWS account ID.
-                              type: string
-                          installerManagedPolicyArn:
-                              type: string
-                          jumpRoleArn:
-                              type: string
-                          requiredTags:
-                              additionalProperties:
-                                  type: string
-                              description: RequiredTags are shared management/access markers, not exclusive environment ownership.
-                              type: object
-                          trustPolicy:
-                              additionalProperties: true
-                              description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
-                              type: object
-                              x-kubernetes-preserve-unknown-fields: true
-                      required:
-                          - accountId
-                          - configurationRevision
-                          - environmentId
-                          - externalId
-                          - installerManagedPolicyArn
-                          - jumpRoleArn
-                          - requiredTags
-                          - trustPolicy
-                      type: object
-              required:
-                  - installerRole
-              type: object
-          status:
-              description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
-              type: object
-      required:
-          - spec
-      type: object
-
-    SeaplaneConfigList:
-      properties:
-          apiVersion:
-              description: |-
-                  APIVersion defines the versioned schema of this representation of an object.
-                  Servers should convert recognized schemas to the latest internal value, and
-                  may reject unrecognized values.
-                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-              type: string
-          items:
-              items:
-                  description: |-
-                      SeaplaneConfig is a read-only projection of approved deployment configuration.
-                      It is assembled for the authenticated account without database or customer AWS calls.
-                  properties:
-                      apiVersion:
-                          description: |-
-                              APIVersion defines the versioned schema of this representation of an object.
-                              Servers should convert recognized schemas to the latest internal value, and
-                              may reject unrecognized values.
-                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-                          type: string
-                      kind:
-                          description: |-
-                              Kind is a string value representing the REST resource this object represents.
-                              Servers may infer this from the endpoint the client submits requests to.
-                              Cannot be updated.
-                              In CamelCase.
-                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-                          type: string
-                      metadata:
-                          type: object
-                      spec:
-                          description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
-                          properties:
-                              installerRole:
-                                  description: InstallerRole contains the configuration needed before an association exists.
-                                  properties:
-                                      accountId:
-                                          pattern: ^[0-9]{12}$
-                                          type: string
-                                      configurationRevision:
-                                          description: ConfigurationRevision must be copied into the association spec after AWS setup.
-                                          pattern: ^[a-f0-9]{64}$
-                                          type: string
-                                      environmentId:
-                                          type: string
-                                      externalId:
-                                          description: ExternalID is the verified owning AWS account ID.
-                                          type: string
-                                      installerManagedPolicyArn:
-                                          type: string
-                                      jumpRoleArn:
-                                          type: string
-                                      requiredTags:
-                                          additionalProperties:
-                                              type: string
-                                          description: RequiredTags are shared management/access markers, not exclusive environment ownership.
-                                          type: object
-                                      trustPolicy:
-                                          additionalProperties: true
-                                          description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
-                                          type: object
-                                          x-kubernetes-preserve-unknown-fields: true
-                                  required:
-                                      - accountId
-                                      - configurationRevision
-                                      - environmentId
-                                      - externalId
-                                      - installerManagedPolicyArn
-                                      - jumpRoleArn
-                                      - requiredTags
-                                      - trustPolicy
-                                  type: object
-                          required:
-                              - installerRole
-                          type: object
-                      status:
-                          description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
-                          type: object
-                  required:
-                      - spec
-                  type: object
-              type: array
-          kind:
-              description: |-
-                  Kind is a string value representing the REST resource this object represents.
-                  Servers may infer this from the endpoint the client submits requests to.
-                  Cannot be updated.
-                  In CamelCase.
-                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-              type: string
-          metadata:
-              description: |-
-                  ListMeta describes metadata that synthetic resources must have, including lists and
-                  various status objects. A resource may have only one of {ObjectMeta, ListMeta}.
-              properties:
-                  continue:
-                      description: |-
-                          continue may be set if the user set a limit on the number of items returned, and indicates that
-                          the server has more data available. The value is opaque and may be used to issue another request
-                          to the endpoint that served this list to retrieve the next set of available objects. Continuing a
-                          consistent list may not be possible if the server configuration has changed or more than a few
-                          minutes have passed. The resourceVersion field returned when using this continue value will be
-                          identical to the value in the first response, unless you have received this token from an error
-                          message.
-                      type: string
-                  remainingItemCount:
-                      description: |-
-                          remainingItemCount is the number of subsequent items in the list which are not included in this
-                          list response. If the list request contained label or field selectors, then the number of
-                          remaining items is unknown and the field will be left unset and omitted during serialization.
-                          If the list is complete (either because it is not chunking or because this is the last chunk),
-                          then there are no more remaining items and this field will be left unset and omitted during
-                          serialization.
-                          Servers older than v1.15 do not set this field.
-                          The intended use of the remainingItemCount is *estimating* the size of a collection. Clients
-                          should not rely on the remainingItemCount to be set or to be exact.
-                      format: int64
-                      type: integer
-                  resourceVersion:
-                      description: |-
-                          String that identifies the server's internal version of this object that
-                          can be used by clients to determine when objects have changed.
-                          Value must be treated as opaque by clients and passed unmodified back to the server.
-                          Populated by the system.
-                          Read-only.
-                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
-                      type: string
-                  selfLink:
-                      description: 'Deprecated: selfLink is a legacy read-only field that is no longer populated by the system.'
-                      type: string
-                  shardInfo:
-                      description: |-
-                          shardInfo is set when the list is a filtered subset of the full collection,
-                          as selected by a shard selector on the request. It echoes back the selector
-                          so clients can verify which shard they received and merge sharded responses.
-                          Clients should not cache sharded list responses as a full representation
-                          of the collection.
-                          This is an alpha field and requires enabling the ShardedListAndWatch feature gate.
-                      properties:
-                          selector:
-                              description: |-
-                                  selector is the shard selector string from the request, echoed back so clients
-                                  can verify which shard they received and merge responses from multiple shards.
-                              type: string
-                      required:
-                          - selector
-                      type: object
-              type: object
-      required:
-          - items
-      type: object
-
-    SeaplaneConfigSpec:
-      description: SeaplaneConfigSpec contains platform-authored configuration, exposed through GET.
-      properties:
-          installerRole:
-              description: InstallerRole contains the configuration needed before an association exists.
-              properties:
-                  accountId:
-                      pattern: ^[0-9]{12}$
-                      type: string
-                  configurationRevision:
-                      description: ConfigurationRevision must be copied into the association spec after AWS setup.
-                      pattern: ^[a-f0-9]{64}$
-                      type: string
-                  environmentId:
-                      type: string
-                  externalId:
-                      description: ExternalID is the verified owning AWS account ID.
-                      type: string
-                  installerManagedPolicyArn:
-                      type: string
-                  jumpRoleArn:
-                      type: string
-                  requiredTags:
-                      additionalProperties:
-                          type: string
-                      description: RequiredTags are shared management/access markers, not exclusive environment ownership.
-                      type: object
-                  trustPolicy:
-                      additionalProperties: true
-                      description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
-                      type: object
-                      x-kubernetes-preserve-unknown-fields: true
-              required:
-                  - accountId
-                  - configurationRevision
-                  - environmentId
-                  - externalId
-                  - installerManagedPolicyArn
-                  - jumpRoleArn
-                  - requiredTags
-                  - trustPolicy
-              type: object
-      required:
-          - installerRole
-      type: object
-
-    SeaplaneConfigStatus:
-      description: SeaplaneConfigStatus is empty; configuration has no observed lifecycle state.
-      type: object
-
     PreflightCheckStatus:
       description: PreflightCheckStatus is the latest public result for one preflight check.
       properties:
@@ -13570,4 +13307,725 @@ components:
               type: boolean
       required:
           - condition
+      type: object
+
+    RoleDiscovery:
+      description: |-
+          RoleDiscovery is a cluster-scoped singleton that exposes the
+          versioned role definitions, including account-specific installer-role setup,
+          through the Cedar-gated role-policy-mapping endpoint.
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              type: object
+          spec:
+              description: |-
+                  RoleDiscoverySpec is the spec of the discovery object. It carries the
+                  versioned role definitions for rosa/tf/capa clients behind Cedar.
+              properties:
+                  roles:
+                      description: Roles is the ordered list of role definitions available to clients.
+                      items:
+                          description: |-
+                              RoleSpec defines a role that clients create for a Seaplane HCP cluster.
+                              Operator and worker role entries describe AWS-managed policies and trust
+                              subjects. The installer-role entry carries account-specific setup.
+                          properties:
+                              description:
+                                  description: Description is a human-readable summary of the role's purpose.
+                                  type: string
+                              installerRole:
+                                  description: |-
+                                      InstallerRole contains the approved setup for an installer-role entry.
+                                      It is omitted from all other role kinds.
+                                  properties:
+                                      accountId:
+                                          pattern: ^[0-9]{12}$
+                                          type: string
+                                      configurationRevision:
+                                          description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                                          pattern: ^[a-f0-9]{64}$
+                                          type: string
+                                      environmentId:
+                                          type: string
+                                      externalId:
+                                          description: ExternalID is the verified owning AWS account ID.
+                                          type: string
+                                      installerManagedPolicyArn:
+                                          type: string
+                                      jumpRoleArn:
+                                          type: string
+                                      requiredTags:
+                                          additionalProperties:
+                                              type: string
+                                          description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                                          type: object
+                                      trustPolicy:
+                                          additionalProperties: true
+                                          description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                                          type: object
+                                          x-kubernetes-preserve-unknown-fields: true
+                                  required:
+                                      - accountId
+                                      - configurationRevision
+                                      - environmentId
+                                      - externalId
+                                      - installerManagedPolicyArn
+                                      - jumpRoleArn
+                                      - requiredTags
+                                      - trustPolicy
+                                  type: object
+                              kind:
+                                  description: Kind identifies the role's purpose.
+                                  enum:
+                                      - OperatorRole
+                                      - WorkerRole
+                                      - InstallerRole
+                                  type: string
+                              managedPolicyArns:
+                                  description: |-
+                                      ManagedPolicyArns lists AWS-managed policy ARNs for this role, e.g.
+                                      "arn:aws:iam::aws:policy/service-role/ROSAIngressOperatorPolicy".
+                                  items:
+                                      type: string
+                                  type: array
+                              name:
+                                  description: |-
+                                      Name is the role name suffix appended to the user-chosen prefix,
+                                      e.g. "<prefix>-ingress".
+                                  type: string
+                              serviceAccounts:
+                                  description: |-
+                                      ServiceAccounts are the OIDC trust subjects
+                                      ("system:serviceaccount:<namespace>:<name>"). Empty for the worker
+                                      role, which uses an EC2 service trust.
+                                  items:
+                                      type: string
+                                  type: array
+                          required:
+                              - kind
+                              - name
+                          type: object
+                      type: array
+                  version:
+                      description: |-
+                          Version is the semver revision of the definition set served by this
+                          deployment (e.g. "0.3.1"). Clients use it for drift detection
+                          (definition_version tag) and to decide whether to reconcile.
+                      type: string
+              required:
+                  - roles
+                  - version
+              type: object
+          status:
+              description: |-
+                  RoleDiscoveryStatus is reserved for future validation conditions.
+                  Currently always empty; kept for kube-like shape and future drift signals.
+              properties:
+                  conditions:
+                      description: Conditions represent the latest validation state of the discovery data.
+                      items:
+                          description: Condition contains details for one aspect of the current state of this API Resource.
+                          properties:
+                              lastTransitionTime:
+                                  description: |-
+                                      lastTransitionTime is the last time the condition transitioned from one status to another.
+                                      This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                                  format: date-time
+                                  type: string
+                              message:
+                                  description: |-
+                                      message is a human readable message indicating details about the transition.
+                                      This may be an empty string.
+                                  maxLength: 32768
+                                  type: string
+                              observedGeneration:
+                                  description: |-
+                                      observedGeneration represents the .metadata.generation that the condition was set based upon.
+                                      For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                                      with respect to the current state of the instance.
+                                  format: int64
+                                  minimum: 0
+                                  type: integer
+                              reason:
+                                  description: |-
+                                      reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                                      Producers of specific condition types may define expected values and meanings for this field,
+                                      and whether the values are considered a guaranteed API.
+                                      The value should be a CamelCase string.
+                                      This field may not be empty.
+                                  maxLength: 1024
+                                  minLength: 1
+                                  pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                                  type: string
+                              status:
+                                  description: status of the condition, one of True, False, Unknown.
+                                  enum:
+                                      - "True"
+                                      - "False"
+                                      - Unknown
+                                  type: string
+                              type:
+                                  description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                                  maxLength: 316
+                                  pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                                  type: string
+                          required:
+                              - lastTransitionTime
+                              - message
+                              - reason
+                              - status
+                              - type
+                          type: object
+                      type: array
+                      x-kubernetes-list-map-keys:
+                          - type
+                      x-kubernetes-list-type: map
+              type: object
+      required:
+          - spec
+      type: object
+
+    RoleDiscoveryList:
+      properties:
+          apiVersion:
+              description: |-
+                  APIVersion defines the versioned schema of this representation of an object.
+                  Servers should convert recognized schemas to the latest internal value, and
+                  may reject unrecognized values.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+          items:
+              items:
+                  description: |-
+                      RoleDiscovery is a cluster-scoped singleton that exposes the
+                      versioned role definitions, including account-specific installer-role setup,
+                      through the Cedar-gated role-policy-mapping endpoint.
+                  properties:
+                      apiVersion:
+                          description: |-
+                              APIVersion defines the versioned schema of this representation of an object.
+                              Servers should convert recognized schemas to the latest internal value, and
+                              may reject unrecognized values.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+                          type: string
+                      kind:
+                          description: |-
+                              Kind is a string value representing the REST resource this object represents.
+                              Servers may infer this from the endpoint the client submits requests to.
+                              Cannot be updated.
+                              In CamelCase.
+                              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                          type: string
+                      metadata:
+                          type: object
+                      spec:
+                          description: |-
+                              RoleDiscoverySpec is the spec of the discovery object. It carries the
+                              versioned role definitions for rosa/tf/capa clients behind Cedar.
+                          properties:
+                              roles:
+                                  description: Roles is the ordered list of role definitions available to clients.
+                                  items:
+                                      description: |-
+                                          RoleSpec defines a role that clients create for a Seaplane HCP cluster.
+                                          Operator and worker role entries describe AWS-managed policies and trust
+                                          subjects. The installer-role entry carries account-specific setup.
+                                      properties:
+                                          description:
+                                              description: Description is a human-readable summary of the role's purpose.
+                                              type: string
+                                          installerRole:
+                                              description: |-
+                                                  InstallerRole contains the approved setup for an installer-role entry.
+                                                  It is omitted from all other role kinds.
+                                              properties:
+                                                  accountId:
+                                                      pattern: ^[0-9]{12}$
+                                                      type: string
+                                                  configurationRevision:
+                                                      description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                                                      pattern: ^[a-f0-9]{64}$
+                                                      type: string
+                                                  environmentId:
+                                                      type: string
+                                                  externalId:
+                                                      description: ExternalID is the verified owning AWS account ID.
+                                                      type: string
+                                                  installerManagedPolicyArn:
+                                                      type: string
+                                                  jumpRoleArn:
+                                                      type: string
+                                                  requiredTags:
+                                                      additionalProperties:
+                                                          type: string
+                                                      description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                                                      type: object
+                                                  trustPolicy:
+                                                      additionalProperties: true
+                                                      description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                                                      type: object
+                                                      x-kubernetes-preserve-unknown-fields: true
+                                              required:
+                                                  - accountId
+                                                  - configurationRevision
+                                                  - environmentId
+                                                  - externalId
+                                                  - installerManagedPolicyArn
+                                                  - jumpRoleArn
+                                                  - requiredTags
+                                                  - trustPolicy
+                                              type: object
+                                          kind:
+                                              description: Kind identifies the role's purpose.
+                                              enum:
+                                                  - OperatorRole
+                                                  - WorkerRole
+                                                  - InstallerRole
+                                              type: string
+                                          managedPolicyArns:
+                                              description: |-
+                                                  ManagedPolicyArns lists AWS-managed policy ARNs for this role, e.g.
+                                                  "arn:aws:iam::aws:policy/service-role/ROSAIngressOperatorPolicy".
+                                              items:
+                                                  type: string
+                                              type: array
+                                          name:
+                                              description: |-
+                                                  Name is the role name suffix appended to the user-chosen prefix,
+                                                  e.g. "<prefix>-ingress".
+                                              type: string
+                                          serviceAccounts:
+                                              description: |-
+                                                  ServiceAccounts are the OIDC trust subjects
+                                                  ("system:serviceaccount:<namespace>:<name>"). Empty for the worker
+                                                  role, which uses an EC2 service trust.
+                                              items:
+                                                  type: string
+                                              type: array
+                                      required:
+                                          - kind
+                                          - name
+                                      type: object
+                                  type: array
+                              version:
+                                  description: |-
+                                      Version is the semver revision of the definition set served by this
+                                      deployment (e.g. "0.3.1"). Clients use it for drift detection
+                                      (definition_version tag) and to decide whether to reconcile.
+                                  type: string
+                          required:
+                              - roles
+                              - version
+                          type: object
+                      status:
+                          description: |-
+                              RoleDiscoveryStatus is reserved for future validation conditions.
+                              Currently always empty; kept for kube-like shape and future drift signals.
+                          properties:
+                              conditions:
+                                  description: Conditions represent the latest validation state of the discovery data.
+                                  items:
+                                      description: Condition contains details for one aspect of the current state of this API Resource.
+                                      properties:
+                                          lastTransitionTime:
+                                              description: |-
+                                                  lastTransitionTime is the last time the condition transitioned from one status to another.
+                                                  This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                                              format: date-time
+                                              type: string
+                                          message:
+                                              description: |-
+                                                  message is a human readable message indicating details about the transition.
+                                                  This may be an empty string.
+                                              maxLength: 32768
+                                              type: string
+                                          observedGeneration:
+                                              description: |-
+                                                  observedGeneration represents the .metadata.generation that the condition was set based upon.
+                                                  For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                                                  with respect to the current state of the instance.
+                                              format: int64
+                                              minimum: 0
+                                              type: integer
+                                          reason:
+                                              description: |-
+                                                  reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                                                  Producers of specific condition types may define expected values and meanings for this field,
+                                                  and whether the values are considered a guaranteed API.
+                                                  The value should be a CamelCase string.
+                                                  This field may not be empty.
+                                              maxLength: 1024
+                                              minLength: 1
+                                              pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                                              type: string
+                                          status:
+                                              description: status of the condition, one of True, False, Unknown.
+                                              enum:
+                                                  - "True"
+                                                  - "False"
+                                                  - Unknown
+                                              type: string
+                                          type:
+                                              description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                                              maxLength: 316
+                                              pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                                              type: string
+                                      required:
+                                          - lastTransitionTime
+                                          - message
+                                          - reason
+                                          - status
+                                          - type
+                                      type: object
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                      - type
+                                  x-kubernetes-list-type: map
+                          type: object
+                  required:
+                      - spec
+                  type: object
+              type: array
+          kind:
+              description: |-
+                  Kind is a string value representing the REST resource this object represents.
+                  Servers may infer this from the endpoint the client submits requests to.
+                  Cannot be updated.
+                  In CamelCase.
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+          metadata:
+              description: |-
+                  ListMeta describes metadata that synthetic resources must have, including lists and
+                  various status objects. A resource may have only one of {ObjectMeta, ListMeta}.
+              properties:
+                  continue:
+                      description: |-
+                          continue may be set if the user set a limit on the number of items returned, and indicates that
+                          the server has more data available. The value is opaque and may be used to issue another request
+                          to the endpoint that served this list to retrieve the next set of available objects. Continuing a
+                          consistent list may not be possible if the server configuration has changed or more than a few
+                          minutes have passed. The resourceVersion field returned when using this continue value will be
+                          identical to the value in the first response, unless you have received this token from an error
+                          message.
+                      type: string
+                  remainingItemCount:
+                      description: |-
+                          remainingItemCount is the number of subsequent items in the list which are not included in this
+                          list response. If the list request contained label or field selectors, then the number of
+                          remaining items is unknown and the field will be left unset and omitted during serialization.
+                          If the list is complete (either because it is not chunking or because this is the last chunk),
+                          then there are no more remaining items and this field will be left unset and omitted during
+                          serialization.
+                          Servers older than v1.15 do not set this field.
+                          The intended use of the remainingItemCount is *estimating* the size of a collection. Clients
+                          should not rely on the remainingItemCount to be set or to be exact.
+                      format: int64
+                      type: integer
+                  resourceVersion:
+                      description: |-
+                          String that identifies the server's internal version of this object that
+                          can be used by clients to determine when objects have changed.
+                          Value must be treated as opaque by clients and passed unmodified back to the server.
+                          Populated by the system.
+                          Read-only.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                      type: string
+                  selfLink:
+                      description: 'Deprecated: selfLink is a legacy read-only field that is no longer populated by the system.'
+                      type: string
+                  shardInfo:
+                      description: |-
+                          shardInfo is set when the list is a filtered subset of the full collection,
+                          as selected by a shard selector on the request. It echoes back the selector
+                          so clients can verify which shard they received and merge sharded responses.
+                          Clients should not cache sharded list responses as a full representation
+                          of the collection.
+                          This is an alpha field and requires enabling the ShardedListAndWatch feature gate.
+                      properties:
+                          selector:
+                              description: |-
+                                  selector is the shard selector string from the request, echoed back so clients
+                                  can verify which shard they received and merge responses from multiple shards.
+                              type: string
+                      required:
+                          - selector
+                      type: object
+              type: object
+      required:
+          - items
+      type: object
+
+    RoleDiscoverySpec:
+      description: |-
+          RoleDiscoverySpec is the spec of the discovery object. It carries the
+          versioned role definitions for rosa/tf/capa clients behind Cedar.
+      properties:
+          roles:
+              description: Roles is the ordered list of role definitions available to clients.
+              items:
+                  description: |-
+                      RoleSpec defines a role that clients create for a Seaplane HCP cluster.
+                      Operator and worker role entries describe AWS-managed policies and trust
+                      subjects. The installer-role entry carries account-specific setup.
+                  properties:
+                      description:
+                          description: Description is a human-readable summary of the role's purpose.
+                          type: string
+                      installerRole:
+                          description: |-
+                              InstallerRole contains the approved setup for an installer-role entry.
+                              It is omitted from all other role kinds.
+                          properties:
+                              accountId:
+                                  pattern: ^[0-9]{12}$
+                                  type: string
+                              configurationRevision:
+                                  description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                                  pattern: ^[a-f0-9]{64}$
+                                  type: string
+                              environmentId:
+                                  type: string
+                              externalId:
+                                  description: ExternalID is the verified owning AWS account ID.
+                                  type: string
+                              installerManagedPolicyArn:
+                                  type: string
+                              jumpRoleArn:
+                                  type: string
+                              requiredTags:
+                                  additionalProperties:
+                                      type: string
+                                  description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                                  type: object
+                              trustPolicy:
+                                  additionalProperties: true
+                                  description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                                  type: object
+                                  x-kubernetes-preserve-unknown-fields: true
+                          required:
+                              - accountId
+                              - configurationRevision
+                              - environmentId
+                              - externalId
+                              - installerManagedPolicyArn
+                              - jumpRoleArn
+                              - requiredTags
+                              - trustPolicy
+                          type: object
+                      kind:
+                          description: Kind identifies the role's purpose.
+                          enum:
+                              - OperatorRole
+                              - WorkerRole
+                              - InstallerRole
+                          type: string
+                      managedPolicyArns:
+                          description: |-
+                              ManagedPolicyArns lists AWS-managed policy ARNs for this role, e.g.
+                              "arn:aws:iam::aws:policy/service-role/ROSAIngressOperatorPolicy".
+                          items:
+                              type: string
+                          type: array
+                      name:
+                          description: |-
+                              Name is the role name suffix appended to the user-chosen prefix,
+                              e.g. "<prefix>-ingress".
+                          type: string
+                      serviceAccounts:
+                          description: |-
+                              ServiceAccounts are the OIDC trust subjects
+                              ("system:serviceaccount:<namespace>:<name>"). Empty for the worker
+                              role, which uses an EC2 service trust.
+                          items:
+                              type: string
+                          type: array
+                  required:
+                      - kind
+                      - name
+                  type: object
+              type: array
+          version:
+              description: |-
+                  Version is the semver revision of the definition set served by this
+                  deployment (e.g. "0.3.1"). Clients use it for drift detection
+                  (definition_version tag) and to decide whether to reconcile.
+              type: string
+      required:
+          - roles
+          - version
+      type: object
+
+    RoleDiscoveryStatus:
+      description: |-
+          RoleDiscoveryStatus is reserved for future validation conditions.
+          Currently always empty; kept for kube-like shape and future drift signals.
+      properties:
+          conditions:
+              description: Conditions represent the latest validation state of the discovery data.
+              items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
+                  properties:
+                      lastTransitionTime:
+                          description: |-
+                              lastTransitionTime is the last time the condition transitioned from one status to another.
+                              This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                          format: date-time
+                          type: string
+                      message:
+                          description: |-
+                              message is a human readable message indicating details about the transition.
+                              This may be an empty string.
+                          maxLength: 32768
+                          type: string
+                      observedGeneration:
+                          description: |-
+                              observedGeneration represents the .metadata.generation that the condition was set based upon.
+                              For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                              with respect to the current state of the instance.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      reason:
+                          description: |-
+                              reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                              Producers of specific condition types may define expected values and meanings for this field,
+                              and whether the values are considered a guaranteed API.
+                              The value should be a CamelCase string.
+                              This field may not be empty.
+                          maxLength: 1024
+                          minLength: 1
+                          pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                          type: string
+                      status:
+                          description: status of the condition, one of True, False, Unknown.
+                          enum:
+                              - "True"
+                              - "False"
+                              - Unknown
+                          type: string
+                      type:
+                          description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                          maxLength: 316
+                          pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                          type: string
+                  required:
+                      - lastTransitionTime
+                      - message
+                      - reason
+                      - status
+                      - type
+                  type: object
+              type: array
+              x-kubernetes-list-map-keys:
+                  - type
+              x-kubernetes-list-type: map
+      type: object
+
+    RoleKind:
+      description: |-
+          RoleKind distinguishes the role types clients create for a Seaplane HCP
+          cluster. OperatorRole entries carry OIDC trust subjects (web-identity);
+          WorkerRole is trusted by EC2, while InstallerRole carries account setup.
+      enum:
+          - OperatorRole
+          - WorkerRole
+          - InstallerRole
+      type: string
+
+    RoleSpec:
+      description: |-
+          RoleSpec defines a role that clients create for a Seaplane HCP cluster.
+          Operator and worker role entries describe AWS-managed policies and trust
+          subjects. The installer-role entry carries account-specific setup.
+      properties:
+          description:
+              description: Description is a human-readable summary of the role's purpose.
+              type: string
+          installerRole:
+              description: |-
+                  InstallerRole contains the approved setup for an installer-role entry.
+                  It is omitted from all other role kinds.
+              properties:
+                  accountId:
+                      pattern: ^[0-9]{12}$
+                      type: string
+                  configurationRevision:
+                      description: ConfigurationRevision must be copied into the association spec after AWS setup.
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                  environmentId:
+                      type: string
+                  externalId:
+                      description: ExternalID is the verified owning AWS account ID.
+                      type: string
+                  installerManagedPolicyArn:
+                      type: string
+                  jumpRoleArn:
+                      type: string
+                  requiredTags:
+                      additionalProperties:
+                          type: string
+                      description: RequiredTags are shared management/access markers, not exclusive environment ownership.
+                      type: object
+                  trustPolicy:
+                      additionalProperties: true
+                      description: TrustPolicy is the initial trust document or required trust to merge into a shared role.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+              required:
+                  - accountId
+                  - configurationRevision
+                  - environmentId
+                  - externalId
+                  - installerManagedPolicyArn
+                  - jumpRoleArn
+                  - requiredTags
+                  - trustPolicy
+              type: object
+          kind:
+              description: Kind identifies the role's purpose.
+              enum:
+                  - OperatorRole
+                  - WorkerRole
+                  - InstallerRole
+              type: string
+          managedPolicyArns:
+              description: |-
+                  ManagedPolicyArns lists AWS-managed policy ARNs for this role, e.g.
+                  "arn:aws:iam::aws:policy/service-role/ROSAIngressOperatorPolicy".
+              items:
+                  type: string
+              type: array
+          name:
+              description: |-
+                  Name is the role name suffix appended to the user-chosen prefix,
+                  e.g. "<prefix>-ingress".
+              type: string
+          serviceAccounts:
+              description: |-
+                  ServiceAccounts are the OIDC trust subjects
+                  ("system:serviceaccount:<namespace>:<name>"). Empty for the worker
+                  role, which uses an EC2 service trust.
+              items:
+                  type: string
+              type: array
+      required:
+          - kind
+          - name
       type: object
