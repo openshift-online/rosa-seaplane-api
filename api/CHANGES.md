@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.32 Dec 11 2026
+
+- Update module golang.org/x/net to v0.64.0 [SECURITY] (#773)
+
+
 ## 0.1.31 Dec 10 2026
 
 - ROSAENG-75447: feat(api): add operator role discovery endpoint
