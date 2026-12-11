@@ -92,11 +92,11 @@ Cedar permission.
 
 | Method | Route | Behavior |
 | --- | --- | --- |
-| GET | `/api/v0/seaplane_discovery/role_policy_mapping/operator-roles` | Read the singleton role mapping. Its `InstallerRole` entry contains the approved setup needed before an association exists; no database or customer AWS calls. |
+| GET | `/api/v0/seaplane_discovery/role_policy_mapping` | List the role mapping. Select the `InstallerRole` entry in `spec.roles`; no database or customer AWS calls. |
 | POST | `/api/v0/cloud_discovery/aws-probe-role-association` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
 | GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
 
-ROSA first fetches the role mapping and selects the entry with
+ROSA first lists the role mapping and selects the entry with
 `spec.roles[].kind: InstallerRole`. The entry's `name` is the fixed installer-role
 suffix and `managedPolicyArns` contains the approved installer policy. Its
 `installerRole` pointer contains the owning account/environment, jump-role ARN,
@@ -115,7 +115,7 @@ The verified account, environment, and derived installer-role ARN are returned i
 responses use the account namespace `account-<accountID>`. POST accepts an omitted
 namespace or the caller's account namespace and rejects client-supplied server metadata
 and status. The generated SDK exposes `AWSAccountAssociations().Create` and
-`RoleDiscoveries().Get` through the existing client and platform wrappers.
+`RoleDiscoveries().List` through the existing client and platform wrappers.
 
 There is no PUT endpoint, provisioning state, or separate AWS validation step.
 An association means the role has been registered, not that the API has independently

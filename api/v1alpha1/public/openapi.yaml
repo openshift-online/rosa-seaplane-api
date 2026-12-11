@@ -75,30 +75,6 @@ paths:
                 $ref: "#/components/schemas/RoleDiscoveryList"
         default:
           $ref: "#/components/responses/AuthzError"
-  /seaplane_discovery/role_policy_mapping/{name}:
-    get:
-      operationId: getRolePolicyMapping
-      description: |
-        Returns the singleton role mapping. Select the InstallerRole entry to
-        read the approved managed policy, trust policy, required tags, account
-        ExternalId, and configuration revision. Requires the
-        DescribeRoleDiscovery Cedar action.
-      parameters:
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-            enum: [operator-roles]
-      responses:
-        "200":
-          description: Role definitions including installer-role setup when configured
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RoleDiscovery"
-        default:
-          $ref: "#/components/responses/AuthzError"
   /cloud_discovery/vpcs:
     get:
       operationId: listCustomerVPCs
