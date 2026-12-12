@@ -8847,6 +8847,10 @@ spec:
                 completedRelease:
                   description: CompletedRelease is the latest explicit HostedCluster completion.
                   properties:
+                    appliedClusterGeneration:
+                      description: AppliedClusterGeneration identifies the Cluster spec confirmed by kube-applier.
+                      format: int64
+                      type: integer
                     completedAt:
                       format: date-time
                       type: string

@@ -32,8 +32,10 @@ type labRun struct {
 	handler  http.Handler
 	manager  manager.Manager
 	stream   *statusstream.Manager
+	ctx      context.Context
 	cancel   context.CancelFunc
 	done     chan struct{}
+	activate chan struct{}
 }
 
 type runFailure struct {
@@ -44,7 +46,7 @@ type runFailure struct {
 func (h *labHost) base() string { return "http://" + h.address }
 
 func (h *labHost) prepare(ctx context.Context) (*labRun, error) {
-	services := &localServices{engine: h.engine}
+	services := &localServices{engine: h.engine, logger: h.logger}
 	if err := services.start(ctx); err != nil {
 		services.close()
 		return nil, err
@@ -62,27 +64,57 @@ func (h *labHost) prepare(ctx context.Context) (*labRun, error) {
 	return &labRun{services: services, lab: lab, handler: lab.routes(), manager: mgr, stream: stream}, nil
 }
 
-func (run *labRun) start(parent context.Context, failures chan<- runFailure) {
+func (run *labRun) start(parent, startup context.Context, failures chan<- runFailure) error {
+	ready := make(chan struct{})
+	if err := run.manager.Add(manager.RunnableFunc(func(context.Context) error {
+		close(ready)
+		return nil
+	})); err != nil {
+		return err
+	}
+	managerFailure := make(chan error, 1)
 	ctx, cancel := context.WithCancel(parent)
+	run.ctx = ctx
 	run.cancel = cancel
 	run.done = make(chan struct{})
+	run.activate = make(chan struct{})
 	go func() {
 		defer close(run.done)
 		var workers sync.WaitGroup
 		workers.Go(func() {
-			if err := run.manager.Start(ctx); err != nil && ctx.Err() == nil {
+			err := run.manager.Start(ctx)
+			if ctx.Err() == nil {
+				if err == nil {
+					err = fmt.Errorf("lab manager stopped unexpectedly")
+				}
+				managerFailure <- err
+				cancel()
 				select {
 				case failures <- runFailure{run: run, err: err}:
-				case <-ctx.Done():
+				case <-parent.Done():
 				}
 			}
 			cancel()
 		})
-		workers.Go(func() { run.stream.Run(ctx, time.Second) })
-		workers.Go(func() { run.lab.run(ctx) })
-		workers.Go(func() { run.lab.monitor.trackAlerts(ctx) })
+		// The catalog reads the host's fixture routes. Start its loop only
+		// once this run is serving those routes.
+		select {
+		case <-run.activate:
+			workers.Go(func() { run.stream.Run(ctx, time.Second) })
+			workers.Go(func() { run.lab.run(ctx) })
+			workers.Go(func() { run.lab.monitor.trackAlerts(ctx) })
+		case <-ctx.Done():
+		}
 		workers.Wait()
 	}()
+	select {
+	case <-ready:
+		return ctx.Err()
+	case err := <-managerFailure:
+		return err
+	case <-startup.Done():
+		return startup.Err()
+	}
 }
 
 func (run *labRun) close() {
@@ -162,18 +194,23 @@ func (h *labHost) reset(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusServiceUnavailable, fmt.Errorf("could not start a fresh run: %w", err))
 		return
 	}
+	if err := next.start(h.ctx, ctx, h.failures); err != nil {
+		next.close()
+		reject(w, http.StatusServiceUnavailable, fmt.Errorf("could not start a fresh run: %w", err))
+		return
+	}
 
 	h.requests.Lock()
 	old := h.active.Load()
-	if err := ctx.Err(); err != nil || old == nil {
+	if ctx.Err() != nil || next.ctx.Err() != nil || old == nil {
 		h.requests.Unlock()
 		next.close()
 		reject(w, http.StatusServiceUnavailable, fmt.Errorf("reset was interrupted"))
 		return
 	}
-	old.cancel()
 	h.active.Store(next)
-	next.start(h.ctx, h.failures)
+	close(next.activate)
+	old.cancel()
 	h.requests.Unlock()
 
 	old.close()

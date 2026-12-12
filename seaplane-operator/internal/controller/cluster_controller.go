@@ -1276,6 +1276,7 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 	var readStatus *dynamo.ReadDesireStatus
 	var readErr error
 	var syncedCond metav1.Condition
+	var appliedHostedGeneration int64
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
@@ -1284,7 +1285,7 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 
 	if len(applyEntries) > 0 {
 		wg.Go(func() {
-			syncedCond = CheckApplyDesireStatuses(ctx, r.Dynamo, statusPrefix, applyEntries, cluster.Generation)
+			syncedCond, appliedHostedGeneration = checkApplyDesireStatuses(ctx, r.Dynamo, statusPrefix, applyEntries, cluster.Generation)
 		})
 	}
 	wg.Wait()
@@ -1329,6 +1330,10 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 				latest.Status.ControlPlaneEndpoint = hc.Status.ControlPlaneEndpoint
 			}
 			observeClusterRelease(&latest.Status, hc)
+			if release := latest.Status.CompletedRelease; release != nil && appliedHostedGeneration != 0 &&
+				hc.Generation == appliedHostedGeneration && latest.Generation == cluster.Generation {
+				release.AppliedClusterGeneration = cluster.Generation
+			}
 		}
 
 		if meta.IsStatusConditionTrue(latest.Status.Conditions, "Available") &&
@@ -1358,6 +1363,7 @@ func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershif
 	}
 	head := observed.History[0]
 	if head.State != configv1.CompletedUpdate || head.Image == "" || head.CompletionTime == nil ||
+		(hc.Spec.Release.Image != "" && hc.Spec.Release.Image != head.Image) ||
 		(observed.ObservedGeneration != 0 && observed.ObservedGeneration != hc.Generation) {
 		status.CompletedRelease = nil
 		return
@@ -1366,10 +1372,11 @@ func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershif
 	degraded := meta.FindStatusCondition(hc.Status.Conditions, "Degraded")
 	release := &seaplanev1alpha1.CompletedRelease{
 		ChannelRelease:     seaplanev1alpha1.ChannelRelease{Version: head.Version, Image: head.Image},
-		ObservedGeneration: observed.ObservedGeneration,
+		ObservedGeneration: hc.Generation,
 		CompletedAt:        head.CompletionTime,
 	}
-	if available != nil && available.Status == metav1.ConditionTrue && (degraded == nil || degraded.Status == metav1.ConditionFalse) {
+	if available != nil && available.ObservedGeneration == hc.Generation && available.Status == metav1.ConditionTrue &&
+		(degraded == nil || degraded.ObservedGeneration == hc.Generation && degraded.Status == metav1.ConditionFalse) {
 		release.Healthy = true
 		healthySince := *head.CompletionTime
 		if available.LastTransitionTime.After(healthySince.Time) {

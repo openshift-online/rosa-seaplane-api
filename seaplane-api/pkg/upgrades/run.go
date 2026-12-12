@@ -105,7 +105,7 @@ func (r *Run) Record(at time.Time, results []TestResult) (*RevertRequest, error)
 		return nil, err
 	}
 	if before != RunPending {
-		return nil, nil
+		return nil, r.validateFinishTime()
 	}
 	if at.IsZero() || at.Before(r.StartedAt) {
 		return nil, fmt.Errorf("invalid CI result time for run %s", r.ID)
@@ -131,6 +131,13 @@ func (r *Run) Record(at time.Time, results []TestResult) (*RevertRequest, error)
 		return &RevertRequest{RunID: r.ID, Target: r.Target}, nil
 	}
 	return nil, nil
+}
+
+func (r Run) validateFinishTime() error {
+	if r.FinishedAt == nil || r.FinishedAt.Before(r.StartedAt) {
+		return fmt.Errorf("CI run %s has a result without a valid finish time", r.ID)
+	}
+	return nil
 }
 
 func payloadKey(release api.ChannelRelease) string {
@@ -162,8 +169,8 @@ func LatestEvidence(runs []Run) (map[string]PromotionEvidence, error) {
 		if state == RunPending {
 			continue
 		}
-		if run.FinishedAt == nil || run.FinishedAt.Before(run.StartedAt) {
-			return nil, fmt.Errorf("CI run %s has a result without a valid finish time", run.ID)
+		if err := run.validateFinishTime(); err != nil {
+			return nil, err
 		}
 		last, present := latest[run.Target]
 		if !present || run.StartedAt.After(last.run.StartedAt) ||

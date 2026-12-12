@@ -7,12 +7,79 @@ import (
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	configv1 "github.com/openshift/api/config/v1"
+	hypershift "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestStaleReservationCannotReplaceDeliveredTarget(t *testing.T) {
+	ctx := t.Context()
+	cluster := newExampleCluster("example", exampleChannel, "12")
+	stale := newUpgradeIntent(cluster, exampleRelease("13"), "", exampleEpoch)
+	current := newUpgradeIntent(cluster, exampleRelease("14"), "4.20.14", exampleEpoch.Add(time.Second))
+	cluster.Spec.HostedCluster.Release.Image = current.Target.Image
+	cluster.Status.Upgrade = &current
+	db := exampleClient(t, cluster)
+	r := UpgradeReconciler{Client: db}
+	if _, admitted, err := r.reserve(ctx, string(cluster.UID), current, 1); err != nil || !admitted {
+		t.Fatalf("reserve current target: admitted=%t, err=%v", admitted, err)
+	}
+	if err := r.processReservation(ctx, cluster, stale, exampleEpoch); !apierrors.IsConflict(err) {
+		t.Fatalf("process stale reservation returned %v, want conflict", err)
+	}
+	if err := db.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+		t.Fatal(err)
+	}
+	if cluster.Spec.HostedCluster.Release.Image != current.Target.Image || cluster.Status.Upgrade == nil || !sameUpgrade(*cluster.Status.Upgrade, current) {
+		t.Fatalf("stale reservation changed the delivered target: %+v", cluster.Status.Upgrade)
+	}
+}
+
+func TestHostedClusterHealthRequiresCurrentConditions(t *testing.T) {
+	at := metav1.NewTime(exampleEpoch)
+	for _, generations := range [][2]int64{{1, 2}, {2, 1}, {2, 2}} {
+		hc := &hypershift.HostedCluster{ObjectMeta: metav1.ObjectMeta{Generation: 2}}
+		hc.Status.Version = &hypershift.ClusterVersionStatus{
+			ObservedGeneration: 2,
+			History:            []configv1.UpdateHistory{{Version: "4.20.14", Image: "image", State: configv1.CompletedUpdate, CompletionTime: &at}},
+		}
+		hc.Status.Conditions = []metav1.Condition{
+			{Type: "Available", ObservedGeneration: generations[0], Status: metav1.ConditionTrue, LastTransitionTime: at},
+			{Type: "Degraded", ObservedGeneration: generations[1], Status: metav1.ConditionFalse, LastTransitionTime: at},
+		}
+		var status api.ClusterStatus
+		observeClusterRelease(&status, hc)
+		wantHealthy := generations[0] == 2 && generations[1] == 2
+		if status.CompletedRelease == nil || status.CompletedRelease.Healthy != wantHealthy {
+			t.Fatalf("condition generations %v: got %+v, want healthy=%t", generations, status.CompletedRelease, wantHealthy)
+		}
+	}
+}
+
+func TestPinBackToPriorReleaseRequiresApplyAcknowledgement(t *testing.T) {
+	target := exampleRelease("13")
+	targeted := metav1.NewTime(exampleEpoch)
+	previous := metav1.NewTime(exampleEpoch.Add(-time.Hour))
+	status := api.ClusterStatus{
+		Version: target.Version,
+		Upgrade: &api.ClusterUpgrade{Target: target, PinVersion: target.Version, TargetedAt: targeted},
+		CompletedRelease: &api.CompletedRelease{
+			ChannelRelease: target, ObservedGeneration: 2, Healthy: true, CompletedAt: &previous, HealthySince: &previous, AppliedClusterGeneration: 3,
+		},
+	}
+	if observeUpgrade(&status, 5, exampleEpoch.Add(time.Minute), time.Minute) || status.Upgrade.SuccessfulAt != nil {
+		t.Fatal("old completion started soaking the retargeted attempt")
+	}
+	status.CompletedRelease.AppliedClusterGeneration = 5
+	if !observeUpgrade(&status, 5, exampleEpoch, time.Minute) || !targeted.Equal(status.Upgrade.HealthySince) || status.Upgrade.SoakedAt != nil {
+		t.Fatalf("an acknowledged no-op apply should start the new soak: %+v", status.Upgrade)
+	}
+}
 
 func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
 	ctx := context.Background()
@@ -102,24 +169,24 @@ func TestUpgradeSoakRestartsOnHealthLoss(t *testing.T) {
 		Upgrade:          &api.ClusterUpgrade{Target: target, TargetedAt: targeted},
 		CompletedRelease: &api.CompletedRelease{ChannelRelease: target, Healthy: true, CompletedAt: &oldCompletion, HealthySince: &oldCompletion},
 	}
-	observeUpgrade(&status, now, time.Minute)
+	observeUpgrade(&status, 1, now, time.Minute)
 	if status.Upgrade.SuccessfulAt != nil {
 		t.Fatal("an earlier completion matched the new target")
 	}
 	status.CompletedRelease.CompletedAt = &targeted
 	status.CompletedRelease.HealthySince = &targeted
-	observeUpgrade(&status, now, time.Minute)
+	observeUpgrade(&status, 1, now, time.Minute)
 	status.CompletedRelease.Healthy = false
-	observeUpgrade(&status, now.Add(30*time.Second), time.Minute)
+	observeUpgrade(&status, 1, now.Add(30*time.Second), time.Minute)
 	status.CompletedRelease.Healthy = true
 	now = now.Add(time.Minute)
 	recoveredAt := metav1.NewTime(now.Add(-15 * time.Second))
 	status.CompletedRelease.HealthySince = &recoveredAt
-	observeUpgrade(&status, now, time.Minute)
+	observeUpgrade(&status, 1, now, time.Minute)
 	if status.Upgrade.SoakedAt != nil || !status.Upgrade.HealthySince.Equal(&recoveredAt) {
 		t.Fatalf("soak did not restart on recovery: %+v", status.Upgrade)
 	}
-	observeUpgrade(&status, now.Add(time.Minute), time.Minute)
+	observeUpgrade(&status, 1, now.Add(time.Minute), time.Minute)
 	if status.Upgrade.SoakedAt == nil || !status.Upgrade.SoakedAt.Equal(&metav1.Time{Time: recoveredAt.Add(time.Minute)}) {
 		t.Fatal("a full soak after recovery did not complete")
 	}

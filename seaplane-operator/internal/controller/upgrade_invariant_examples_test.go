@@ -233,7 +233,9 @@ func checkInvariantFleetClaims(t *testing.T, tick int, fleet []api.Cluster, befo
 					t.Fatalf("tick %d I3: %s left the rollout without soaking %s", tick, uid, old.Target.Version)
 				}
 			}
-			if reserved && claim.Target != old.Target && cluster.Labels[api.PinVersionLabel] == "" {
+			pin := cluster.Labels[api.PinVersionLabel]
+			replacedByPin := pin != "" && pin != old.PinVersion && claim.PinVersion == pin && claim.Target.Version == pin
+			if reserved && claim.Target != old.Target && !replacedByPin {
 				if soaked == nil || soaked.Message != old.Target.Version || !soaked.LastTransitionTime.After(old.TargetedAt.Time) {
 					t.Fatalf("tick %d I4: %s changed its active target without a pin or soak", tick, uid)
 				}

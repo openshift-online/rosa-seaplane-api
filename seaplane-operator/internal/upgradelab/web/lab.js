@@ -566,7 +566,11 @@ async function drawDetails() {
       item.append(el("time", displayTime(event.at)), document.createTextNode(event.message));
       return item;
     }));
-  } catch (error) { notify(error.message, true); }
+  } catch (error) {
+    if (selectedCluster !== row.name || !$("details").open || signature !== detailSignature) return;
+    detailSignature = "";
+    notify(error.message, true);
+  }
 }
 
 const timingForm = $("timing-form");

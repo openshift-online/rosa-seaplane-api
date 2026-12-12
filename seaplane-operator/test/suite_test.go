@@ -2,8 +2,10 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,19 +56,20 @@ var (
 	pgContainerName  = fmt.Sprintf("seaplane-test-postgres-%d", os.Getpid())
 	amContainerName  = fmt.Sprintf("seaplane-test-alertmanager-%d", os.Getpid())
 
-	ctx           context.Context
-	cancel        context.CancelFunc
-	mgr           manager.Manager
-	k8sClient     client.Client
-	dynamoDBCli   *dynamodb.Client
-	dynamoCli     *dynamo.Client
-	ddbPort       string
-	pgPort        string
-	postgresDSN   string
-	amPort        string
-	amBaseURL     string
-	silenceClient *silence.AlertmanagerClient
-	eventRouter   *controller.EventRouter
+	ctx              context.Context
+	cancel           context.CancelFunc
+	mgr              manager.Manager
+	k8sClient        client.Client
+	dynamoDBCli      *dynamodb.Client
+	dynamoCli        *dynamo.Client
+	ddbPort          string
+	pgPort           string
+	postgresDSN      string
+	postgresPassword string
+	amPort           string
+	amBaseURL        string
+	silenceClient    *silence.AlertmanagerClient
+	eventRouter      *controller.EventRouter
 )
 
 type preflightRunnerFunc func(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus
@@ -93,19 +96,20 @@ var _ = BeforeSuite(func() {
 
 	By("starting Postgres container")
 	pgPort = freePort()
+	postgresPassword = rand.Text()
 	cmd := exec.Command(
 		containerTool, "run", "-d", "--rm",
 		"--name", pgContainerName,
 		"-e", "POSTGRESQL_DATABASE=pgruntime_test",
 		"-e", "POSTGRESQL_USER=test",
-		"-e", "POSTGRESQL_PASSWORD=test",
+		"-e", "POSTGRESQL_PASSWORD="+postgresPassword,
 		"-p", fmt.Sprintf("%s:5432", pgPort),
 		postgresImage,
 	)
 	out, err := cmd.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "start postgres: %s", string(out))
 
-	postgresDSN = fmt.Sprintf("postgres://test:test@127.0.0.1:%s/pgruntime_test?sslmode=disable", pgPort)
+	postgresDSN = fmt.Sprintf("postgres://%s@127.0.0.1:%s/pgruntime_test?sslmode=disable", url.UserPassword("test", postgresPassword), pgPort)
 
 	By("waiting for Postgres to become ready")
 	// TCP port-open is insufficient: the sclorg image initializes the database
@@ -134,7 +138,7 @@ var _ = BeforeSuite(func() {
 
 	dynamoDBCli = dynamodb.NewFromConfig(aws.Config{
 		Region:       "us-east-1",
-		Credentials:  credentials.NewStaticCredentialsProvider("test", "test", "test"),
+		Credentials:  credentials.NewStaticCredentialsProvider(rand.Text(), rand.Text(), ""),
 		BaseEndpoint: aws.String(fmt.Sprintf("http://127.0.0.1:%s", ddbPort)),
 	})
 

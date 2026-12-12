@@ -136,8 +136,10 @@ type ChannelStatus struct {
 type Channel struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitzero"`
-	Spec              ChannelSpec   `json:"spec,omitzero"`
-	Status            ChannelStatus `json:"status,omitzero"`
+	// +optional
+	Spec ChannelSpec `json:"spec,omitzero"`
+	// +optional
+	Status ChannelStatus `json:"status,omitzero"`
 }
 
 // +kubebuilder:object:root=true

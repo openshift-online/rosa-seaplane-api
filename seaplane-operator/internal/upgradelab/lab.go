@@ -161,6 +161,7 @@ func (l *lab) applyReplay(ctx context.Context) {
 				l.replayWait += tickSize
 				return
 			}
+			l.recordPartialProvision(entry.Action, err)
 			l.replayError = "replay stopped: " + err.Error()
 			l.replay = nil
 			return

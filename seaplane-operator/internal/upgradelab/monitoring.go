@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -64,12 +65,19 @@ func startMonitoring(ctx context.Context, services *localServices, metrics http.
 	router := http.NewServeMux()
 	router.HandleFunc("GET /metrics", metrics)
 	server := &http.Server{Handler: router, ReadHeaderTimeout: time.Second, WriteTimeout: 5 * time.Second}
-	go func() { _ = server.Serve(listener) }()
+	startup, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
+	go func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fail(fmt.Errorf("serve Prometheus scrape endpoint: %w", err))
+			services.logger.Error("Prometheus scrape endpoint stopped", "error", err)
+		}
+	}()
 	m := &labMonitor{client: &http.Client{Timeout: 3 * time.Second}, scraper: server}
-	if err := m.startPrometheus(ctx, services, listener.Addr().String()); err != nil {
+	if err := m.startPrometheus(startup, services, listener.Addr().String()); err != nil {
 		_ = server.Close()
 		_ = listener.Close()
-		return nil, err
+		return nil, errors.Join(err, context.Cause(startup))
 	}
 	return m, nil
 }

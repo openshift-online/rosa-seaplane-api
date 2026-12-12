@@ -83,15 +83,21 @@ var _ = Describe("CheckApplyDesireStatuses", func() {
 		fd := &fakeDynamo{
 			applyStatuses: map[string]*dynamo.ApplyDesireStatus{
 				"doc-a": {
-					Conditions:               []metav1.Condition{{Type: dynamo.DesireConditionSuccessful, Status: metav1.ConditionTrue, Reason: "NoErrors"}},
-					ObservedDesireUpdateTime: staleTime,
+					Conditions:                []metav1.Condition{{Type: dynamo.DesireConditionSuccessful, Status: metav1.ConditionTrue, Reason: "NoErrors"}},
+					ObservedDesireUpdateTime:  staleTime,
+					AppliedResourceGeneration: 7,
 				},
 			},
 		}
-		e := []DesireStatusEntry{{DocID: "doc-a", Resource: "configmaps", Name: "doc-a", DesireUpdateTime: freshTime}}
-		cond := CheckApplyDesireStatuses(ctx, fd, "status-prefix", e, 1)
+		e := []DesireStatusEntry{{DocID: "doc-a", Resource: "hostedclusters", Name: "doc-a", DesireUpdateTime: freshTime}}
+		cond, generation := checkApplyDesireStatuses(ctx, fd, "status-prefix", e, 1)
 		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
 		Expect(cond.Reason).To(Equal("AwaitingSync"))
+		Expect(generation).To(BeZero())
+		fd.applyStatuses["doc-a"].ObservedDesireUpdateTime = freshTime
+		cond, generation = checkApplyDesireStatuses(ctx, fd, "status-prefix", e, 1)
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(generation).To(Equal(int64(7)))
 	})
 
 	It("should set ObservedGeneration on the returned condition", func() {

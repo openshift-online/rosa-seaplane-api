@@ -34,6 +34,7 @@ var _ = It("installs and upgrades through the API pin while automatic upgrades a
 
 	response := patchWalkthroughPin(ctx, handler, template, "")
 	Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+	Expect(s.readCluster().Labels).NotTo(HaveKey(api.PinVersionLabel))
 	s.reconcile()
 	s.expectSlot("")
 	s.expectCluster("No automatic upgrade without a pin", initialFleetVersion, initialFleetVersion, "", 0)

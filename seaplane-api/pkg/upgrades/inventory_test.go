@@ -27,6 +27,10 @@ func TestMatrixAndPromotionUseAllRegionsAndExactImage(t *testing.T) {
 	if proof, err := Promotion(pairs, results, time.Now()); err != nil || !proof.Passed || proof.Image != target.Image {
 		t.Fatalf("unexpected evidence %+v: %v", proof, err)
 	}
+	extra := TestResult{TestPair: TestPair{FromVersion: "4.21.99", To: target}, Passed: false}
+	if _, err := Promotion(pairs, append(results, extra), time.Now()); err == nil {
+		t.Fatal("accepted an unexpected failing pairing alongside a complete passing matrix")
+	}
 	results[1].Passed = false
 	if proof, err := Promotion(pairs, results, time.Now()); err != nil || proof.Passed {
 		t.Fatalf("failure should withhold promotion: %+v %v", proof, err)
@@ -34,5 +38,20 @@ func TestMatrixAndPromotionUseAllRegionsAndExactImage(t *testing.T) {
 	results[1].To.Image = "other"
 	if _, err := Promotion(pairs, results, time.Now()); err == nil {
 		t.Fatal("accepted evidence for a different image")
+	}
+}
+
+func TestRecordRejectsInvalidTerminalFinishTime(t *testing.T) {
+	now := time.Now()
+	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
+	pair := TestPair{To: target}
+	run := Run{ID: "failed", Kind: NightlyRun, Target: target, StartedAt: now, Pairs: []TestPair{pair}, Results: []TestResult{{TestPair: pair}}}
+	if _, err := run.Record(now, nil); err == nil {
+		t.Fatal("accepted a failed run with no finish time")
+	}
+	beforeStart := now.Add(-time.Second)
+	run.FinishedAt = &beforeStart
+	if _, err := run.Record(now, nil); err == nil {
+		t.Fatal("accepted a failed run that ended before it started")
 	}
 }

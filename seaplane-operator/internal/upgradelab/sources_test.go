@@ -41,7 +41,7 @@ func TestSeedAndEvidence(t *testing.T) {
 	if err := s.publish(); err != nil {
 		t.Fatal(err)
 	}
-	if evidence := s.current.Load().evidence[evidenceKey(newest)]; evidence.Passed || s.pending[evidenceKey(newest)] {
+	if evidence, found := s.current.Load().evidence[evidenceKey(newest)]; !found || evidence.Image != newest.Image || evidence.Passed || s.pending[evidenceKey(newest)] {
 		t.Fatal("the latest finished failure did not replace the pass")
 	}
 }

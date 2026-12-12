@@ -275,6 +275,15 @@ func completedEUSIntermediate(cluster *api.Cluster) bool {
 
 func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, now time.Time) error {
 	uid := string(cluster.UID)
+	// Recheck after reading the Cluster. A concurrent scheduler may have
+	// replaced the claim before we took the Cluster's resource version.
+	_, claims, err := r.readCapacity(ctx)
+	if err != nil {
+		return err
+	}
+	if active, present := claims[uid]; !present || !sameUpgrade(active, intent) {
+		return apierrors.NewConflict(api.GroupVersion.WithResource("clusters").GroupResource(), cluster.Name, fmt.Errorf("upgrade reservation changed"))
+	}
 	if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
 		return err
 	}
@@ -302,7 +311,7 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 			return err
 		}
 	}
-	if observeUpgrade(&cluster.Status, now, r.MinReady) {
+	if observeUpgrade(&cluster.Status, cluster.Generation, now, r.MinReady) {
 		if err := r.Client.Status().Update(ctx, cluster); err != nil {
 			return err
 		}
@@ -313,14 +322,15 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 	return nil
 }
 
-func observeUpgrade(status *api.ClusterStatus, now time.Time, minReady time.Duration) bool {
+func observeUpgrade(status *api.ClusterStatus, clusterGeneration int64, now time.Time, minReady time.Duration) bool {
 	upgrade := status.Upgrade
 	observed := status.CompletedRelease
-	// A pin may return to the exact payload the cluster never left. Its
-	// current health is valid for the new attempt starting at TargetedAt.
-	stillRunning := upgrade.PinVersion != "" && status.Version == upgrade.Target.Version
+	// A pin may return to a release that never stopped running. Reuse its
+	// completion only after kube-applier confirms the new desired spec.
+	reconfirmed := upgrade.PinVersion != "" && status.Version == upgrade.Target.Version && observed != nil &&
+		clusterGeneration > 0 && observed.AppliedClusterGeneration == clusterGeneration
 	if observed == nil || observed.ChannelRelease != upgrade.Target || !observed.Healthy || observed.CompletedAt == nil || observed.HealthySince == nil ||
-		(observed.CompletedAt.Before(&upgrade.TargetedAt) && !stillRunning) {
+		(observed.CompletedAt.Before(&upgrade.TargetedAt) && !reconfirmed) {
 		if upgrade.HealthySince == nil {
 			return false
 		}

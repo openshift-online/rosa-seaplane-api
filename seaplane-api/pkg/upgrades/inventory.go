@@ -63,8 +63,18 @@ func Promotion(expected []TestPair, results []TestResult, releasedAt time.Time) 
 		return PromotionEvidence{}, fmt.Errorf("no expected install or upgrade pairs")
 	}
 	proof := PromotionEvidence{Image: expected[0].To.Image, ReleasedAt: releasedAt, Passed: true}
+	matrix := make(map[TestPair]struct{}, len(expected))
+	for _, pair := range expected {
+		if _, present := matrix[pair]; present || pair.To != expected[0].To || pair.To.Image == "" {
+			return PromotionEvidence{}, fmt.Errorf("invalid expected pairing from %q to %q", pair.FromVersion, pair.To.Version)
+		}
+		matrix[pair] = struct{}{}
+	}
 	byPair := make(map[TestPair]bool, len(results))
 	for _, result := range results {
+		if _, present := matrix[result.TestPair]; !present {
+			return PromotionEvidence{}, fmt.Errorf("unexpected test result for %q to %q", result.FromVersion, result.To.Version)
+		}
 		if _, present := byPair[result.TestPair]; present {
 			return PromotionEvidence{}, fmt.Errorf("duplicate test result for %q to %q", result.FromVersion, result.To.Version)
 		}

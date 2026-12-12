@@ -66,8 +66,15 @@ func Run(ctx context.Context, listener net.Listener, engine string, logger *slog
 	if err != nil {
 		return err
 	}
+	startup, finish := context.WithTimeout(ctx, 45*time.Second)
+	err = run.start(ctx, startup, host.failures)
+	finish()
+	if err != nil {
+		run.close()
+		return fmt.Errorf("start upgrade lab: %w", err)
+	}
 	host.active.Store(run)
-	run.start(ctx, host.failures)
+	close(run.activate)
 	server := &http.Server{
 		Handler: host, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 80 * time.Second,
 	}
@@ -88,7 +95,10 @@ func Run(ctx context.Context, listener net.Listener, engine string, logger *slog
 		case <-ctx.Done():
 			return nil
 		case failure := <-host.failures:
-			if host.active.Load() == failure.run {
+			host.requests.RLock()
+			active := host.active.Load() == failure.run
+			host.requests.RUnlock()
+			if active {
 				return failure.err
 			}
 		case err := <-serverResult:

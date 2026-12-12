@@ -350,7 +350,7 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 
 func newFleetDB(run string) client.Client {
 	schema := "fleet_sim_" + run
-	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD=test", pgContainerName,
+	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD="+postgresPassword, pgContainerName,
 		"psql", "-h", "127.0.0.1", "-U", "test", "-d", "pgruntime_test", "-v", "ON_ERROR_STOP=1", "-c", "CREATE SCHEMA "+schema)
 	Expect(err).NotTo(HaveOccurred(), "%s", output)
 	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: postgresDSN + "&search_path=" + schema})
@@ -429,11 +429,14 @@ func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulat
 		Expect(mock.Hosted).NotTo(BeNil(), "%s: no HostedCluster attempt for %s", step, cluster.Name)
 		status := meta.FindStatusCondition(cluster.Status.Conditions, "Available")
 		Expect(status).NotTo(BeNil(), "%s: missing HostedCluster feedback for %s", step, cluster.Name)
+		wantStatus := meta.FindStatusCondition(mock.Hosted.Status.Conditions, "Available")
+		Expect(wantStatus).NotTo(BeNil(), "%s: missing simulated health for %s", step, cluster.Name)
+		Expect(status.Reason).To(Equal(wantStatus.Reason), "%s: reason of %s", step, cluster.Name)
 		observed := mock.Hosted.Status.Version.History[0]
 		if observed.State == configv1.CompletedUpdate {
 			Expect(cluster.Status.Version).To(Equal(observed.Version), "%s: version of %s", step, cluster.Name)
 		}
-		wantDegraded := status.Reason == string(hostedFailed) || status.Reason == string(hostedUnhealthy)
+		wantDegraded := meta.IsStatusConditionTrue(mock.Hosted.Status.Conditions, "Degraded")
 		Expect(meta.IsStatusConditionTrue(cluster.Status.Conditions, "Degraded")).To(Equal(wantDegraded), "%s: health of %s", step, cluster.Name)
 		counts[hostedPhase(status.Reason)]++
 	}

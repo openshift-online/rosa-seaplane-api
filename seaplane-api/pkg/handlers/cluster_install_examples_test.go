@@ -60,7 +60,7 @@ func readUpgradeExampleTables(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(document)
+	return strings.ReplaceAll(string(document), "\r\n", "\n")
 }
 
 func runInstallExample(t *testing.T, cells []string) {

@@ -1,6 +1,7 @@
 package upgradelab
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -60,7 +61,7 @@ func decode(w http.ResponseWriter, r *http.Request, data any) error {
 	if err != nil || media != "application/json" {
 		return fmt.Errorf("expected an application/json request")
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(data); err != nil {
@@ -110,17 +111,21 @@ func (l *lab) serveAction(w http.ResponseWriter, r *http.Request) {
 
 	message, err := l.perform(r.Context(), a)
 	if err != nil {
-		var batch *batchError
-		if errors.As(err, &batch) && batch.created > 0 {
-			a.Count = batch.created
-			l.record(a)
-		}
+		l.recordPartialProvision(a, err)
 		reject(w, http.StatusUnprocessableEntity, err)
 		return
 	}
 	l.replayError = ""
 	l.record(a)
 	respond(w, http.StatusOK, map[string]string{"message": message})
+}
+
+func (l *lab) recordPartialProvision(a action, err error) {
+	var batch *batchError
+	if errors.As(err, &batch) && batch.created > 0 {
+		a.Count = batch.created
+		l.record(a)
+	}
 }
 
 func (l *lab) record(a action) {
@@ -156,8 +161,23 @@ func (l *lab) serveClock(w http.ResponseWriter, r *http.Request) {
 func (l *lab) exportScenario(w http.ResponseWriter, _ *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	saved := scenario{Version: scenarioVersion, Seed: l.source.capturedAt.Format(time.RFC3339), Actions: slices.Clone(l.actions)}
+	if err := validateScenarioActions(saved.Actions); err != nil {
+		reject(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	encoded, err := json.Marshal(saved)
+	if err != nil {
+		reject(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(encoded) > maxRequestBytes {
+		reject(w, http.StatusUnprocessableEntity, fmt.Errorf("scenario exceeds the replay upload size limit"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="upgrade-lab-scenario.json"`)
-	respond(w, http.StatusOK, scenario{Version: scenarioVersion, Seed: l.source.capturedAt.Format(time.RFC3339), Actions: slices.Clone(l.actions)})
+	_, _ = w.Write(encoded)
 }
 
 func (l *lab) importScenario(w http.ResponseWriter, r *http.Request) {
@@ -172,21 +192,12 @@ func (l *lab) importScenario(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusConflict, fmt.Errorf("start a fresh lab to replay a scenario"))
 		return
 	}
-	if saved.Version != scenarioVersion || saved.Seed != l.source.capturedAt.Format(time.RFC3339) || len(saved.Actions) == 0 || len(saved.Actions) > 1000 {
+	if saved.Version != scenarioVersion || saved.Seed != l.source.capturedAt.Format(time.RFC3339) {
 		reject(w, http.StatusBadRequest, fmt.Errorf("choose a scenario recorded with this lab seed"))
 		return
 	}
-	if saved.Actions[0].AfterMS < 0 || saved.Actions[len(saved.Actions)-1].AfterMS > (7*24*time.Hour).Milliseconds() || !slices.IsSortedFunc(saved.Actions, func(a, b recordedAction) int {
-		switch {
-		case a.AfterMS < b.AfterMS:
-			return -1
-		case a.AfterMS > b.AfterMS:
-			return 1
-		default:
-			return 0
-		}
-	}) {
-		reject(w, http.StatusBadRequest, fmt.Errorf("scenario actions must be ordered within seven days"))
+	if err := validateScenarioActions(saved.Actions); err != nil {
+		reject(w, http.StatusBadRequest, err)
 		return
 	}
 	l.started = l.sim.Clock.Now()
@@ -194,4 +205,18 @@ func (l *lab) importScenario(w http.ResponseWriter, r *http.Request) {
 	l.replay = saved.Actions
 	l.paused = false
 	respond(w, http.StatusAccepted, map[string]string{"message": "Scenario replay started"})
+}
+
+const maxRequestBytes = 1 << 20
+
+func validateScenarioActions(actions []recordedAction) error {
+	if len(actions) == 0 || len(actions) > 1000 {
+		return fmt.Errorf("scenario must contain between 1 and 1000 actions")
+	}
+	if actions[0].AfterMS < 0 || actions[len(actions)-1].AfterMS > (7*24*time.Hour).Milliseconds() || !slices.IsSortedFunc(actions, func(a, b recordedAction) int {
+		return cmp.Compare(a.AfterMS, b.AfterMS)
+	}) {
+		return fmt.Errorf("scenario actions must be ordered within seven days")
+	}
+	return nil
 }

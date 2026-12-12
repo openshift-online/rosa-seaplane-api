@@ -91,7 +91,7 @@ func (l *lab) perform(ctx context.Context, a action) (string, error) {
 	case "cluster":
 		return l.patchCluster(ctx, a)
 	case "delete":
-		if err := l.platform(ctx, http.MethodDelete, clusterPath(a.Name), nil); err != nil {
+		if err := l.platform(ctx, http.MethodDelete, clusterPath(a.Name), nil, nil); err != nil {
 			return "", err
 		}
 		return "Deletion requested for " + a.Name, nil
@@ -337,15 +337,14 @@ func (l *lab) createCluster(ctx context.Context, channel string) error {
 	cluster.Spec.Channel = channel
 	cluster.Spec.HostedCluster.Release.Image = ""
 	cluster.Spec.HostedCluster.IssuerURL = ""
-	if err := l.platform(ctx, http.MethodPost, "/api/v0/clusters", cluster); err != nil {
+	if err := l.platform(ctx, http.MethodPost, "/api/v0/clusters", cluster, cluster); err != nil {
 		return err
 	}
 	l.nextName++
-	stored, err := l.lookup(ctx, name)
-	if err != nil {
-		return fmt.Errorf("created %s but could not read it: %w", name, err)
+	if cluster.UID == "" {
+		return fmt.Errorf("created %s without a UID in the API response", name)
 	}
-	l.sim.AddCluster(string(stored.UID), fleetsim.Behavior{
+	l.sim.AddCluster(string(cluster.UID), fleetsim.Behavior{
 		InstallAfter: seconds(l.settings.InstallSeconds), UpgradeAfter: seconds(l.settings.UpgradeSeconds),
 	})
 	return nil
@@ -368,13 +367,13 @@ func (l *lab) patchCluster(ctx context.Context, a action) (string, error) {
 	if len(spec) == 0 {
 		return "", fmt.Errorf("choose a cluster change")
 	}
-	if err := l.platform(ctx, http.MethodPatch, clusterPath(a.Name), map[string]any{"spec": spec}); err != nil {
+	if err := l.platform(ctx, http.MethodPatch, clusterPath(a.Name), map[string]any{"spec": spec}, nil); err != nil {
 		return "", err
 	}
 	return "Updated " + a.Name + " through the Platform API", nil
 }
 
-func (l *lab) platform(ctx context.Context, method, path string, body any) error {
+func (l *lab) platform(ctx context.Context, method, path string, body, result any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -389,6 +388,9 @@ func (l *lab) platform(ctx context.Context, method, path string, body any) error
 	response := httptest.NewRecorder()
 	l.api.ServeHTTP(response, request)
 	if response.Code >= 200 && response.Code < 300 {
+		if result != nil {
+			return json.Unmarshal(response.Body.Bytes(), result)
+		}
 		return nil
 	}
 	var status metav1.Status

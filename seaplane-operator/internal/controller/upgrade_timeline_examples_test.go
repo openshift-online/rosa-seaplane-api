@@ -11,6 +11,7 @@ import (
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/prometheus/client_golang/prometheus"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -131,6 +132,10 @@ func (s *upgradeTimeline) action(t *testing.T, action string) {
 			t.Fatal(err)
 		}
 		if name == "finish deletion" {
+			var remaining api.Cluster
+			if err := s.db.Get(ctx, client.ObjectKeyFromObject(s.cluster), &remaining); !apierrors.IsNotFound(err) {
+				t.Fatalf("expected the cluster to be deleted after clearing finalizers, got %v", err)
+			}
 			s.cluster = nil
 		}
 	case "delete":
@@ -257,6 +262,22 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 		if action, ok := timelineActions[key]; ok {
 			used[key] = true
 			s.action(t, action)
+		}
+		if key == "T13@60s" || key == "T18@45s" {
+			// These checkpoints include fresh confirmation that the cluster
+			// is still healthy on the payload it just pinned back to.
+			s.reconcile(t)
+			if s.cluster.Status.Upgrade.SuccessfulAt != nil {
+				t.Fatal("the prior release report started the new soak")
+			}
+			s.cluster.Generation++
+			if err := s.db.Update(t.Context(), s.cluster); err != nil {
+				t.Fatal(err)
+			}
+			s.cluster.Status.CompletedRelease.AppliedClusterGeneration = s.cluster.Generation
+			if err := s.db.Status().Update(t.Context(), s.cluster); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if capBranch && at == "90s" {
 			s.addTimelineCompetitor(t)

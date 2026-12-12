@@ -170,6 +170,9 @@ type CompletedRelease struct {
 	CompletedAt        *metav1.Time `json:"completedAt,omitempty"`
 	Healthy            bool         `json:"healthy"`
 	HealthySince       *metav1.Time `json:"healthySince,omitempty"`
+	// AppliedClusterGeneration identifies the Cluster spec confirmed by kube-applier.
+	// +optional
+	AppliedClusterGeneration int64 `json:"appliedClusterGeneration,omitempty"`
 }
 
 type ClusterUpgrade struct {

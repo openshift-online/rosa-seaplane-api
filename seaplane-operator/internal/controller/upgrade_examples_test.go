@@ -43,7 +43,7 @@ func upgradeExampleDocument(t *testing.T) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(doc)
+		return strings.ReplaceAll(string(doc), "\r\n", "\n")
 	}
 	// Prefer the working design when the two worktrees are siblings.
 	doc, err := os.ReadFile(workingUpgradeExamples)
@@ -53,7 +53,7 @@ func upgradeExampleDocument(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(doc)
+	return strings.ReplaceAll(string(doc), "\r\n", "\n")
 }
 
 type upgradeExampleRow struct {
@@ -551,6 +551,7 @@ func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 		{name: "exactly 24 hours", elapsed: 24 * time.Hour, runs: []upgrades.Run{original}, wantDefault: true},
 		{name: "pending retest preserves the old pass", elapsed: 25 * time.Hour, runs: []upgrades.Run{retest, original}, wantDefault: true},
 		{name: "CI outage preserves the default", elapsed: 26 * time.Hour, unavailable: true, wantDefault: true},
+		{name: "version-keyed pass for a different image is ineligible", elapsed: 26*time.Hour + time.Second, runs: []upgrades.Run{unrelated}},
 		{name: "newer failure blocks the exact payload", elapsed: 27 * time.Hour, runs: []upgrades.Run{failed, unrelated, original}},
 		{name: "a new pass restores the default", elapsed: 28 * time.Hour, runs: []upgrades.Run{recovered, original, unrelated, failed}, wantDefault: true},
 	} {

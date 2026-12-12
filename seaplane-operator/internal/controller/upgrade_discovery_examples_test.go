@@ -365,6 +365,14 @@ func runPrereleaseExample(t *testing.T, cells []string) {
 		if err := r.Reconcile(t.Context()); err == nil {
 			t.Fatal("unreadable Sippy returned no error")
 		}
+		reg := prometheus.NewRegistry()
+		metrics := UpgradeReconciler{Client: db, Metrics: NewUpgradeMetrics(reg)}
+		if err := metrics.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !exampleSeries(t, reg, "seaplane_channel_release_source_unreadable", map[string]string{"channel": name}) {
+			t.Fatal("expected a warning for the unreadable nightly source")
+		}
 	}
 	var channel api.Channel
 	if err := db.Get(t.Context(), api.ChannelKey(name), &channel); err != nil {
