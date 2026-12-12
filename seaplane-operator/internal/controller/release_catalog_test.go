@@ -40,7 +40,7 @@ func TestDefaultReleaseUsesOffsetsAndHotfixFloor(t *testing.T) {
 		{name: "excluded floor keeps normal candidate", floor: "4.20.11", excluded: []string{"4.20.11"}, want: "4.20.10"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			target, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases, ExcludedVersions: tc.excluded, ListedSince: listed}, evidence, tc.z, tc.days, tc.floor, now)
+			target, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases, ExcludedVersions: tc.excluded, ListedSince: listed}, evidence, tc.z, tc.days, tc.floor, now, false)
 			if tc.want == "" {
 				if target != nil {
 					t.Fatalf("unexpected target %+v", target)
@@ -55,7 +55,7 @@ func TestDefaultReleaseUsesOffsetsAndHotfixFloor(t *testing.T) {
 	wrongImage := evidence["4.20.11"]
 	wrongImage.Image = "different-digest"
 	evidence["4.20.11"] = wrongImage
-	if got, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases}, evidence, 0, 0, "", now); got == nil || got.Version != "4.20.10" {
+	if got, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases}, evidence, 0, 0, "", now, false); got == nil || got.Version != "4.20.10" {
 		t.Fatalf("used evidence for a different payload: %+v", got)
 	}
 }
@@ -134,7 +134,7 @@ func TestSippyNightlySkipsRejectedPayloadAndRequiresEvidence(t *testing.T) {
 		t.Fatalf("before accepted evidence: %v, %v", channels, err)
 	}
 	proof[accepted] = PromotionEvidence{Image: "accepted-image", Passed: true}
-	channels, err = source.Channels(context.Background(), now, nil)
+	channels, err = source.Channels(context.Background(), now.Add(48*time.Hour), channels)
 	if err != nil || len(channels) != 1 || channels[0].Status.Default == nil || channels[0].Status.Default.Version != accepted {
 		t.Fatalf("after accepted evidence: %v, %v", channels, err)
 	}

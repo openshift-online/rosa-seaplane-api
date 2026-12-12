@@ -1,0 +1,221 @@
+package upgrades
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+)
+
+var ciExampleStart = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+
+func ciExampleRows(t *testing.T, prefix string) [][]string {
+	t.Helper()
+	path := os.Getenv("SEAPLANE_UPGRADE_EXAMPLES")
+	var content []byte
+	var err error
+	if path == "" {
+		content, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md")
+		if os.IsNotExist(err) {
+			content, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
+		}
+	} else {
+		content, err = os.ReadFile(path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for line := range strings.SplitSeq(string(content), "\n") {
+		suffix, found := strings.CutPrefix(line, "| "+prefix)
+		if !found || len(suffix) == 0 || suffix[0] < '0' || suffix[0] > '9' {
+			continue
+		}
+		fields := strings.SplitN(strings.Trim(line, "|"), "|", 4)
+		if len(fields) != 4 {
+			t.Fatalf("malformed CI example %q", line)
+		}
+		for i := range fields {
+			fields[i] = strings.TrimSpace(fields[i])
+		}
+		rows = append(rows, fields)
+	}
+	return rows
+}
+
+func TestUpgradeDesignMatrix(t *testing.T) {
+	rows := ciExampleRows(t, "X")
+	if len(rows) != 4 {
+		t.Fatalf("got %d matrix rows, want X1–X4", len(rows))
+	}
+	for _, row := range rows {
+		t.Run(row[0], func(t *testing.T) {
+			regions := []string{"east", "west"}
+			inventory := []Inventory{
+				{Region: "east", Running: []string{"4.20.13", "4.21.3"}},
+				{Region: "west", Running: []string{"4.21.5"}, Pinned: []string{"4.21.1"}},
+			}
+			target := api.ChannelRelease{Version: "4.21.6", Image: "example.test/release:target"}
+			kind, yPlusOne := CandidateRun, false
+			switch row[0] {
+			case "X1":
+				kind = NightlyRun
+				target.Version = "4.21.0-0.nightly-2026-12-12-120000"
+			case "X2", "X4":
+			case "X3":
+				target.Version, yPlusOne = "4.22.0-rc.1", true
+			default:
+				t.Fatalf("missing fixture for %s", row[0])
+			}
+			run, err := StartRun(row[0], kind, ciExampleStart, regions, inventory, target, yPlusOne)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.Split(strings.SplitN(row[2], ". The run's result", 2)[0], ", ")
+			if got := matrixSources(t, run, target); !slices.Equal(got, want) {
+				t.Fatalf("%s sources = %v, want %v", row[1], got, want)
+			}
+
+			finished := func(r *Run) {
+				t.Helper()
+				results := make([]TestResult, 0, len(r.Pairs))
+				for _, pair := range r.Pairs {
+					results = append(results, TestResult{TestPair: pair, Passed: true})
+				}
+				if _, err := r.Record(ciExampleStart.Add(time.Hour), results); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if row[0] == "X4" {
+				inventory[1].Running = append(inventory[1].Running, "4.21.4")
+				finished(&run)
+				proof, err := LatestEvidence([]Run{run})
+				if err != nil || !proof[target.Version].Passed {
+					t.Fatalf("updated fleet invalidated a finished run: %v, %v", proof, err)
+				}
+				next, err := StartRun("next", kind, ciExampleStart.Add(2*time.Hour), regions, inventory, target, yPlusOne)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := matrixSources(t, next, target); !slices.Equal(got, []string{"4.21.1", "4.21.3", "4.21.4", "4.21.5"}) {
+					t.Fatalf("new run did not capture the changed fleet: %v", got)
+				}
+			}
+		})
+	}
+}
+
+func matrixSources(t *testing.T, run Run, target api.ChannelRelease) []string {
+	t.Helper()
+	var got []string
+	installs := 0
+	for _, pair := range run.Pairs {
+		if pair.To != target {
+			t.Fatalf("pair lost its exact target: %+v", pair)
+		}
+		if pair.FromVersion == "" {
+			installs++
+		} else {
+			got = append(got, pair.FromVersion)
+		}
+	}
+	if installs != 1 {
+		t.Fatalf("direct installs = %d, want 1", installs)
+	}
+	return got
+}
+
+func TestUpgradeDesignCIResults(t *testing.T) {
+	rows := ciExampleRows(t, "R")
+	if len(rows) != 8 {
+		t.Fatalf("got %d CI results rows, want R1–R8", len(rows))
+	}
+	target := api.ChannelRelease{Version: "4.21.6", Image: "example.test/release:exact"}
+	for _, row := range rows {
+		t.Run(row[0], func(t *testing.T) {
+			runCount := 0
+			makeRun := func(kind RunKind, size, observed int, pass bool, started time.Time) Run {
+				t.Helper()
+				regions := []string{"east"}
+				inventory := []Inventory{{Region: "east"}}
+				for i := 0; i < size-1; i++ {
+					inventory[0].Running = append(inventory[0].Running, fmt.Sprintf("4.21.%d", 20+i))
+				}
+				runCount++
+				run, err := StartRun(fmt.Sprint(runCount), kind, started, regions, inventory, target, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var results []TestResult
+				for _, pair := range run.Pairs[:observed] {
+					results = append(results, TestResult{TestPair: pair, Passed: pass})
+				}
+				revert, err := run.Record(started.Add(time.Minute), results)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (revert != nil) != (observed > 0 && !pass && kind == NightlyRun) {
+					t.Fatalf("revert = %+v, kind = %s, passed = %t", revert, kind, pass)
+				}
+				if revert != nil && (revert.RunID != run.ID || revert.Target != run.Target) {
+					t.Fatal("nightly revert was not bound to the failed run and payload")
+				}
+				return run
+			}
+			old := func(pass bool) Run { return makeRun(CandidateRun, 2, 2, pass, ciExampleStart.Add(-time.Hour)) }
+			newRun := func(pass bool) Run { return makeRun(CandidateRun, 2, 2, pass, ciExampleStart) }
+			var runs []Run
+			switch row[0] {
+			case "R1":
+				runs = []Run{newRun(true)}
+			case "R2":
+				runs = []Run{makeRun(CandidateRun, 2, 0, true, ciExampleStart)}
+			case "R3":
+				runs = []Run{makeRun(CandidateRun, 2, 1, true, ciExampleStart), old(true)}
+			case "R4":
+				runs = []Run{newRun(false), old(true)}
+			case "R5":
+				runs = []Run{newRun(true), old(false)}
+			case "R6":
+				runs = []Run{makeRun(CandidateRun, 2, 2, true, ciExampleStart.Add(-90*24*time.Hour))}
+			case "R7":
+				run := makeRun(CandidateRun, 12, 11, true, ciExampleStart)
+				state, err := run.State()
+				if err != nil || state != RunPending || run.FinishedAt != nil {
+					t.Fatalf("11/12 pairings = %s, err=%v, finished=%v", state, err, run.FinishedAt)
+				}
+				runs = []Run{old(true), run}
+			case "R8":
+				run := makeRun(NightlyRun, 4, 1, false, ciExampleStart)
+				state, err := run.State()
+				if err != nil || state != RunFailed || run.FinishedAt == nil || len(run.Results) != 1 {
+					t.Fatalf("1 failed pairing = %s, err=%v", state, err)
+				}
+				more := TestResult{TestPair: run.Pairs[1], Passed: true}
+				if revert, err := run.Record(ciExampleStart.Add(time.Hour), []TestResult{more}); err != nil || revert != nil || len(run.Results) != 1 {
+					t.Fatalf("late pairing changed a terminal run or repeated its revert: %v, %v", revert, err)
+				}
+				runs = []Run{run}
+			default:
+				t.Fatalf("missing fixture for %s", row[0])
+			}
+			proof, err := LatestEvidence(runs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, present := EvidenceFor(proof, target)
+			wantPresent := row[0] != "R2"
+			wantPassed := row[0] != "R4" && row[0] != "R8"
+			if present != wantPresent || present && got.Passed != wantPassed {
+				t.Fatalf("%s: evidence = %+v, present=%t (%s)", row[1], got, present, row[2])
+			}
+			if _, other := EvidenceFor(proof, api.ChannelRelease{Version: target.Version, Image: "other-image"}); other {
+				t.Fatal("evidence was applied to a different payload with the same version")
+			}
+		})
+	}
+}

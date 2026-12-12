@@ -43,6 +43,7 @@ spec:
             {{- if or .Values.upgradeChannels .Values.upgradeReleaseCatalog }}
             - --upgrade-min-ready-duration={{ .Values.upgrades.minReadyDuration }}
             - --upgrade-successful-timeout={{ .Values.upgrades.successfulTimeout }}
+            - --unhealthy-upgrade-warn-after={{ .Values.upgrades.unhealthyUpgradeWarnAfter }}
             {{- end }}
           env:
             - name: POSTGRES_DSN

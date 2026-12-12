@@ -43,7 +43,7 @@ func TestUpgradeDesignDefaultInvariants(t *testing.T) {
 			floor = exampleRelease(strconv.Itoa(10 + rng.IntN(10))).Version
 		}
 		status := api.ChannelStatus{Releases: releases, ExcludedVersions: excluded, ListedSince: listed}
-		target, page := chooseDefaultRelease(status, proof, z, days, floor, exampleEpoch)
+		target, page := chooseDefaultRelease(status, proof, z, days, floor, exampleEpoch, false)
 		if want := floor != "" && (target == nil || target.Version < floor); page != want {
 			t.Fatalf("trial %d I12: floor %s, selected %+v, page = %t, want %t", trial, floor, target, page, want)
 		}
@@ -65,7 +65,7 @@ func TestUpgradeDesignDefaultInvariants(t *testing.T) {
 			}
 		}
 		// All generated patches are two digits, so lexical order is numeric.
-		later, _ := chooseDefaultRelease(status, proof, z, days+1, floor, exampleEpoch)
+		later, _ := chooseDefaultRelease(status, proof, z, days+1, floor, exampleEpoch, false)
 		if later != nil && (target == nil || later.Version > target.Version) {
 			t.Fatalf("trial %d I15: increasing day-offset selected %v after %v", trial, later, target)
 		}
@@ -112,6 +112,7 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 		}
 		for i := range fleet.Items {
 			c := &fleet.Items[i]
+			specChanged := false
 			if rng.IntN(12) == 0 {
 				if c.Labels == nil {
 					c.Labels = make(map[string]string)
@@ -121,12 +122,25 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 				} else {
 					c.Labels[api.PinVersionLabel] = exampleVersions()[rng.IntN(3)].Version
 				}
+				specChanged = true
+			}
+			if rng.IntN(10) == 0 {
+				c.Spec.DisableUpgrades = !c.Spec.DisableUpgrades
+				specChanged = true
+			}
+			if specChanged {
 				if err := s.db.Update(ctx, c); err != nil {
 					t.Fatal(err)
 				}
 			}
 			active, reserved := claims[string(c.UID)]
 			if !reserved {
+				if rng.IntN(7) == 0 {
+					c.Status.CompletedRelease.Healthy = !c.Status.CompletedRelease.Healthy
+					if err := s.db.Status().Update(ctx, c); err != nil {
+						t.Fatal(err)
+					}
+				}
 				continue
 			}
 			at := metav1.NewTime(s.now)
@@ -145,6 +159,10 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 			}
 		}
 		previous := claims
+		before := make(map[string]api.Cluster, len(fleet.Items))
+		for _, cluster := range fleet.Items {
+			before[string(cluster.UID)] = cluster
+		}
 		claims, _ = s.reconcile(t)
 		if len(claims) > s.r.MaxConcurrent {
 			t.Fatalf("tick %d I1: %d reservations at cap %d", tick, len(claims), s.r.MaxConcurrent)
@@ -176,6 +194,23 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 			}
 			if reserved && claim.PinVersion == "" && claim.Target.Version < cluster.Status.Version {
 				t.Fatalf("tick %d I5: %s targeted a downgrade from %s to %s", tick, uid, cluster.Status.Version, claim.Target.Version)
+			}
+			if _, wasReserved := previous[uid]; !wasReserved && reserved && claim.PinVersion == "" {
+				input := before[uid]
+				if !input.Status.CompletedRelease.Healthy {
+					t.Fatalf("tick %d I25: unhealthy cluster %s started an automatic upgrade", tick, uid)
+				}
+				if input.Spec.DisableUpgrades {
+					t.Fatalf("tick %d I28: cluster %s started an automatic upgrade while disabled", tick, uid)
+				}
+				for other, waiting := range before {
+					_, alreadyHeld := previous[other]
+					_, gotSlot := claims[other]
+					pin := waiting.Labels[api.PinVersionLabel]
+					if !alreadyHeld && !gotSlot && pin != "" && waiting.Status.Version != pin {
+						t.Fatalf("tick %d I26: automatic upgrade passed over waiting pin on %s", tick, other)
+					}
+				}
 			}
 		}
 		stalls := exampleStallSeries(t, s.reg)

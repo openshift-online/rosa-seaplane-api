@@ -100,4 +100,10 @@ Run the M1–M21 channel change examples from `seaplane-api`.
 go test -race -count=1 -v ./pkg/handlers -run '^TestUpgradeDesignChannelMoves$'
 ```
 
-The operator suite also runs the EUS walk, F1–F12 flip decisions, and EOL timelines with an injected notifier. The SRE override examples exercise the admission policy with acknowledgements skipped.
+The operator suite also checks channel discovery, nightly and candidate defaults, slot ordering, and the EUS walk. The SRE override examples exercise the admission policy with acknowledgements skipped.
+
+The same API module runs the install and pin examples (A1–A14) and the CI examples (X1–X4 and R1–R8).
+
+```bash
+go test -race -count=1 -v ./pkg/handlers ./pkg/upgrades ./cmd/upgrade-matrix -run '^TestUpgrade'
+```

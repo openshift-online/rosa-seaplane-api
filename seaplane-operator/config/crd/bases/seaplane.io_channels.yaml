@@ -63,6 +63,7 @@ spec:
           status:
             properties:
               conditions:
+                description: Conditions report channel discovery and selectability.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -140,6 +141,8 @@ spec:
                 additionalProperties:
                   format: date-time
                   type: string
+                description: ListedSince records when the catalog first observed each
+                  release in this channel.
                 type: object
               releases:
                 description: Releases are known payloads, including explicit pin targets.

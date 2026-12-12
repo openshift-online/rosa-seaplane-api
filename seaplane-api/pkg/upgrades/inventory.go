@@ -49,8 +49,8 @@ type TestResult struct {
 	Passed bool `json:"passed"`
 }
 
-// PromotionEvidence is keyed by version and binds proof to the release image
-// that was tested. ReleasedAt is the time the payload entered the channel.
+// PromotionEvidence binds proof to the release image that was tested.
+// ReleasedAt is retained for compatibility with the original evidence format.
 type PromotionEvidence struct {
 	Image      string    `json:"image"`
 	Passed     bool      `json:"passed"`

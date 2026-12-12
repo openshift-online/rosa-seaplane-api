@@ -51,36 +51,18 @@ func (r *ChannelReconciler) Reconcile(ctx context.Context) error {
 		for i := range discovered {
 			desiredByName[discovered[i].Name] = &discovered[i]
 		}
-		for i := range published.Items {
-			channel := &published.Items[i]
-			if desiredByName[channel.Name] == nil && channel.Labels[channelCatalogLabel] == "true" {
-				// Withhold the default until GitOps permits the stream again.
-				if err == nil {
-					channel.Status.Default = nil
-				}
-				desiredByName[channel.Name] = channel
-			}
-		}
-		if err != nil {
-			for _, name := range r.Catalog.config.DiscoveryChannels {
-				if desiredByName[name] == nil {
-					if rule := r.Catalog.rule(name); rule != nil {
-						desiredByName[name] = &api.Channel{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{channelCatalogLabel: "true"}}, Spec: rule.ChannelSpec}
-					}
-				}
-			}
-		}
+
 	}
 	reconcileErr := sourceErr
 	for _, desired := range desiredByName {
-		if err := r.publish(ctx, desired, sourceErr != nil, now); err != nil {
+		if err := r.publish(ctx, desired, now); err != nil {
 			reconcileErr = errors.Join(reconcileErr, fmt.Errorf("publish channel %s: %w", desired.Name, err))
 		}
 	}
 	return reconcileErr
 }
 
-func (r *ChannelReconciler) publish(ctx context.Context, desired *api.Channel, sourceUnavailable bool, now time.Time) error {
+func (r *ChannelReconciler) publish(ctx context.Context, desired *api.Channel, now time.Time) error {
 	return retry.OnError(retry.DefaultRetry, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 	}, func() error {
@@ -113,19 +95,18 @@ func (r *ChannelReconciler) publish(ctx context.Context, desired *api.Channel, s
 			}
 		}
 		status := *desired.Status.DeepCopy()
-		if sourceUnavailable && desired.Labels[channelCatalogLabel] == "true" {
+		if meta.IsStatusConditionPresentAndEqual(status.Conditions, api.ChannelCatalogReady, metav1.ConditionFalse) {
 			status = *current.Status.DeepCopy()
 		}
 		status.Conditions = append([]metav1.Condition(nil), current.Status.Conditions...)
-		if desired.Labels[channelCatalogLabel] == "true" {
-			catalogReady := metav1.Condition{Type: api.ChannelCatalogReady, Status: metav1.ConditionTrue, Reason: "SourcesReadable"}
-			if sourceUnavailable {
-				catalogReady.Status, catalogReady.Reason = metav1.ConditionFalse, "SourceUnreadable"
-			}
-			meta.SetStatusCondition(&status.Conditions, catalogReady)
+		for _, condition := range desired.Status.Conditions {
+			meta.SetStatusCondition(&status.Conditions, condition)
 		}
 		selectable := metav1.Condition{Type: api.ChannelSelectable, Status: metav1.ConditionTrue, Reason: "DefaultAvailable"}
-		if status.Default == nil {
+		if meta.IsStatusConditionPresentAndEqual(status.Conditions, api.ChannelListed, metav1.ConditionFalse) ||
+			meta.IsStatusConditionPresentAndEqual(status.Conditions, api.ChannelAllowed, metav1.ConditionFalse) {
+			selectable.Status, selectable.Reason = metav1.ConditionFalse, "Disabled"
+		} else if status.Default == nil {
 			selectable.Status, selectable.Reason = metav1.ConditionFalse, "NoDefault"
 		} else if current.Spec.InstallsClosedDate != nil && !now.Before(current.Spec.InstallsClosedDate.Time) {
 			selectable.Status, selectable.Reason = metav1.ConditionFalse, "InstallsClosed"

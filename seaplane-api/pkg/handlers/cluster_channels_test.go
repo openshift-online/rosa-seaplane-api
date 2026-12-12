@@ -85,8 +85,8 @@ func TestClusterInstallPinRequiresBothControls(t *testing.T) {
 	logger := slog.Default()
 	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 	ctx := testContext(testAccountID)
-	cluster := &v1.Cluster{Spec: v1.ClusterSpec{Channel: channel.Name, InstallPinVersion: "4.20.13"}}
-	allowed := validation.NewFeatureGateContext(featuregate.Default, map[string]bool{clusterUpgradeTestControls: true})
+	cluster := &v1.Cluster{Spec: v1.ClusterSpec{Channel: channel.Name, PinVersion: "4.20.13"}}
+	allowed := validation.NewFeatureGateContext(featuregate.Default, map[string]bool{clusterUpgradeVersionPin: true})
 	if err := h.resolveInstallRelease(ctx, cluster, allowed, false); err == nil {
 		t.Fatal("an entitled account bypassed the deployment gate")
 	}
@@ -114,7 +114,7 @@ func TestEligibleChannelsChecksTheEUSIntermediate(t *testing.T) {
 	now := time.Now()
 	check := func(size int) {
 		t.Helper()
-		targets := eligibleChannelTargets(cluster, channels, gates, pools, now)
+		targets := eligibleChannelTargets(cluster, channels, gates, pools, false, now)
 		if len(targets) != size {
 			t.Fatalf("eligible = %v, want %d channels", targets, size)
 		}

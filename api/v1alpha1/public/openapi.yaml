@@ -1534,7 +1534,7 @@ components:
               description: DeleteProtection prevents accidental deletion when enabled.
               type: boolean
           disableUpgrades:
-              description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+              description: DisableUpgrades suspends automatic upgrades for an entitled test cluster.
               type: boolean
           dnsReservationId:
               description: |-
@@ -1548,13 +1548,15 @@ components:
               type: string
           hostedCluster:
               $ref: '#/components/schemas/HostedClusterSpecPassthrough'
-          installPinVersion:
-              description: InstallPinVersion pins the initial release for an entitled test cluster.
-              type: string
           oidcConfigId:
               description: |-
                   OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
                   identity. Empty selects the legacy managed issuer flow. Immutable after creation.
+              type: string
+          pinVersion:
+              description: |-
+                  PinVersion selects an exact OpenShift release for an entitled test cluster.
+                  An empty pin resumes automatic target selection.
               type: string
           properties:
               additionalProperties:
@@ -1799,7 +1801,7 @@ components:
                       description: DeleteProtection prevents accidental deletion when enabled.
                       type: boolean
                   disableUpgrades:
-                      description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+                      description: DisableUpgrades suspends automatic upgrades for an entitled test cluster.
                       type: boolean
                   dnsReservationId:
                       description: |-
@@ -4299,13 +4301,15 @@ components:
                           - platform
                           - release
                       type: object
-                  installPinVersion:
-                      description: InstallPinVersion pins the initial release for an entitled test cluster.
-                      type: string
                   oidcConfigId:
                       description: |-
                           OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
                           identity. Empty selects the legacy managed issuer flow. Immutable after creation.
+                      type: string
+                  pinVersion:
+                      description: |-
+                          PinVersion selects an exact OpenShift release for an entitled test cluster.
+                          An empty pin resumes automatic target selection.
                       type: string
                   properties:
                       additionalProperties:
@@ -4721,7 +4725,7 @@ components:
                                   description: DeleteProtection prevents accidental deletion when enabled.
                                   type: boolean
                               disableUpgrades:
-                                  description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+                                  description: DisableUpgrades suspends automatic upgrades for an entitled test cluster.
                                   type: boolean
                               dnsReservationId:
                                   description: |-
@@ -7221,13 +7225,15 @@ components:
                                       - platform
                                       - release
                                   type: object
-                              installPinVersion:
-                                  description: InstallPinVersion pins the initial release for an entitled test cluster.
-                                  type: string
                               oidcConfigId:
                                   description: |-
                                       OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
                                       identity. Empty selects the legacy managed issuer flow. Immutable after creation.
+                                  type: string
+                              pinVersion:
+                                  description: |-
+                                      PinVersion selects an exact OpenShift release for an entitled test cluster.
+                                      An empty pin resumes automatic target selection.
                                   type: string
                               properties:
                                   additionalProperties:

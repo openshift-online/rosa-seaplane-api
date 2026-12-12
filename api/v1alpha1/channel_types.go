@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -22,6 +23,8 @@ const (
 	UpgradeSuccessfulSoak = "UpgradeSuccessfulSoak"
 	ChannelSelectable     = "Selectable"
 	ChannelCatalogReady   = "CatalogReady"
+	ChannelListed         = "Listed"
+	ChannelAllowed        = "Allowed"
 )
 
 // ChannelKey identifies a regional release stream by name. A Cluster selects
@@ -103,8 +106,40 @@ type ChannelRelease struct {
 	Image   string `json:"image"`
 }
 
+// RegionalChannelReleases contains unambiguous payloads known to an enabled channel.
+func RegionalChannelReleases(channels []Channel) map[string]ChannelRelease {
+	releases := make(map[string]ChannelRelease)
+	add := func(release ChannelRelease) {
+		if release.Image == "" {
+			return
+		}
+		if previous, found := releases[release.Version]; found && previous.Image != release.Image {
+			release.Image = ""
+		}
+		releases[release.Version] = release
+	}
+	for i := range channels {
+		channel := &channels[i]
+		if !channel.DeletionTimestamp.IsZero() || channel.Disabled() {
+			continue
+		}
+		for _, release := range channel.Status.Releases {
+			add(release)
+		}
+		if release := channel.Status.Default; release != nil {
+			add(*release)
+		}
+	}
+	return releases
+}
+
+func (c *Channel) Disabled() bool {
+	return meta.IsStatusConditionPresentAndEqual(c.Status.Conditions, ChannelListed, metav1.ConditionFalse) ||
+		meta.IsStatusConditionPresentAndEqual(c.Status.Conditions, ChannelAllowed, metav1.ConditionFalse)
+}
+
 func (c *Channel) HasUsableDefault() bool {
-	if c == nil || !c.DeletionTimestamp.IsZero() || c.Status.Default == nil {
+	if c == nil || !c.DeletionTimestamp.IsZero() || c.Disabled() || c.Status.Default == nil {
 		return false
 	}
 	release := c.Status.Default
@@ -132,6 +167,13 @@ type ClusterUpgrade struct {
 	SoakInterrupted bool           `json:"soakInterrupted,omitempty"`
 	SoakedAt        *metav1.Time   `json:"soakedAt,omitempty"`
 	PinVersion      string         `json:"pinVersion,omitempty"`
+}
+
+type UpgradeQueue struct {
+	Channel        string       `json:"channel"`
+	PinVersion     string       `json:"pinVersion,omitempty"`
+	WaitingSince   *metav1.Time `json:"waitingSince,omitempty"`
+	UnhealthySince *metav1.Time `json:"unhealthySince,omitempty"`
 }
 
 type UpgradeStart struct {
@@ -168,10 +210,17 @@ type ChannelStatus struct {
 	// +optional
 	Releases []ChannelRelease `json:"releases,omitempty"`
 	// +optional
-	ExcludedVersions []string               `json:"excludedVersions,omitempty"`
-	ListedSince      map[string]metav1.Time `json:"listedSince,omitempty"`
-	Conditions       []metav1.Condition     `json:"conditions,omitempty"`
-	FloorUnavailable bool                   `json:"floorUnavailable,omitempty"`
+	ExcludedVersions []string `json:"excludedVersions,omitempty"`
+	// ListedSince records when the catalog first observed each release in this channel.
+	// +k8s:openapi-gen=false
+	// +optional
+	ListedSince map[string]metav1.Time `json:"listedSince,omitempty"`
+	// Conditions report channel discovery and selectability.
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// +k8s:openapi-gen=false
+	// +optional
+	FloorUnavailable bool `json:"floorUnavailable,omitempty"`
 }
 
 // +kubebuilder:object:root=true

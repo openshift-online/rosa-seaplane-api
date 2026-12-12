@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,7 +68,16 @@ func newClusterTestClientBuilderWithDNSReservation(scheme *runtime.Scheme, reser
 				return c.Create(ctx, obj, opts...)
 			},
 		}).
-		WithObjects(reservation)
+		WithObjects(reservation, testInstallChannel())
+}
+
+const testDefaultChannel = "stable-4.99"
+
+func testInstallChannel() *seaplanev1alpha1.Channel {
+	return &seaplanev1alpha1.Channel{
+		ObjectMeta: metav1.ObjectMeta{Name: testDefaultChannel, Namespace: seaplanev1alpha1.ChannelNamespace},
+		Status:     seaplanev1alpha1.ChannelStatus{Default: &seaplanev1alpha1.ChannelRelease{Version: "4.99.1", Image: "example.test/release:4.99.1"}},
+	}
 }
 
 func testDNSReservationCR(accountID string) *seaplanev1alpha1.DNSReservation {
@@ -185,6 +195,10 @@ func clusterBody(name string, spec map[string]any) []byte {
 	s := spec
 	if s == nil {
 		s = minSpec
+	}
+	if _, supplied := s["channel"]; !supplied {
+		s = maps.Clone(s)
+		s["channel"] = testDefaultChannel
 	}
 	b, _ := json.Marshal(map[string]any{
 		"metadata": map[string]any{"name": name},
@@ -314,7 +328,7 @@ func TestClusterHandler_Create_Success(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	handler := NewClusterHandler(seaplanedb.NewClientFrom(fc, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 
-	spec := map[string]any{"accountId": "999999999999"}
+	spec := map[string]any{"accountId": "999999999999", "channel": testDefaultChannel}
 	for key, value := range minSpec {
 		spec[key] = value
 	}
@@ -541,7 +555,7 @@ func TestClusterHandler_Create_MissingFields(t *testing.T) {
 		{"empty metadata", []byte(`{}`)},
 		{"missing spec key", []byte(`{"metadata":{"name":"my-cluster"}}`)},
 		{"null spec", []byte(`{"metadata":{"name":"my-cluster"},"spec":null}`)},
-		{"empty spec object", clusterBody("my-cluster", map[string]any{})},
+		{"empty spec object", []byte(`{"metadata":{"name":"my-cluster"},"spec":{}}`)},
 		{"whitespace spec", []byte(`{"metadata":{"name":"my-cluster"},"spec":{ }}`)},
 		{"whitespace with newline spec", []byte(`{"metadata":{"name":"my-cluster"},"spec":{
 }}`)},
@@ -1884,7 +1898,7 @@ func TestClusterHandler_Create_NetworkCIDRValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
-			fc := fake.NewClientBuilder().WithScheme(scheme).Build()
+			fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(testInstallChannel()).Build()
 			logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 			handler := NewClusterHandler(seaplanedb.NewClientFrom(fc, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 
@@ -1953,7 +1967,7 @@ func TestClusterHandler_Create_ValidatesEtcdBackupKMSKeyARN(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
-			fc := fake.NewClientBuilder().WithScheme(scheme).Build()
+			fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(testInstallChannel()).Build()
 			logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 			handler := NewClusterHandler(seaplanedb.NewClientFrom(fc, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 

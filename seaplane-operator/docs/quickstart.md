@@ -135,8 +135,16 @@ upgrades:
 
 Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, start on a lower Z and then update the seeded default. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
 
-Use `upgradeReleaseCatalog` to calculate defaults from Cincinnati and Sippy. Set the discovery streams, per-channel `rules`, regional day offset, and `evidenceURL`. The evidence endpoint returns a map from version to `image`, `passed`, and `releasedAt`. Use the same payload pullspec in the release catalog and CI evidence.
+Use `upgradeReleaseCatalog` to calculate defaults from Cincinnati and Sippy. Set the discovery streams, per-channel `rules`, regional day offset, and `evidenceURL`. CI evidence binds each result to the tested image. The catalog records when it first sees a version in each channel for the day-offset.
+
+Every install needs a selectable channel. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
+
+Set `upgrades.unhealthyUpgradeWarnAfter` to control how long an unhealthy cluster can be blocked from automatic upgrades before SRE is warned. It defaults to `168h`.
 
 ## Build a CI release matrix
 
-From `seaplane-api`, run `go run ./cmd/upgrade-matrix < input.json`. Pass `regions`, `inventory`, `target` with `version` and `image`, and `includePriorMinor` for candidate runs. Each regional inventory document contains `region`, `running`, and `pinned`. Supply `results` and `releasedAt` on the second invocation to produce promotion evidence for the catalog.
+From `seaplane-api`, run `go run ./cmd/upgrade-matrix < input.json`.
+
+1. Start a run with `runId`, `kind` (`nightly` or `candidate`), `at` (RFC 3339), `regions`, `inventory`, and `target` with `version` and `image`. Set `includePriorMinor` for a Y+1 candidate. Each regional inventory document contains `region`, `running`, and `pinned`. Keep the returned run so its matrix stays fixed.
+2. Record pairing results with `run`, `at`, and `results`. Keep the updated `run` from the response. A failed nightly also returns an OCP `revertRequest` with the run ID for deduplication.
+3. Supply the saved `runs` to produce the evidence document for `evidenceURL`. Only finished runs contribute evidence. The latest finished run for each payload replaces its previous result.

@@ -1,7 +1,7 @@
 <!-- Tables from rosa-seaplane docs/design/cluster-upgrades-examples.md for standalone Go test runs. -->
 
 
-## Part 1: Default Z
+## Part 1: Channels and Default Z
 
 
 ### Examples
@@ -59,10 +59,35 @@
 | 49 | 15 _(no cluster uses the channel)_ | 1 | 0 | – | none, blocked (warn) | D4, D8: a new stable channel with one release does not page |
 | 50 | 13 _(excluded)_, 14 _(excluded)_, 15 _(excluded)_; _the channel requires a feature gate_ | 0 | 0 | – | none, blocked (warn) | D5, D8 |
 
+### Channel discovery
+
+| # | Situation | Channel object | Rules |
+| 51 | Cincinnati lists stable-4.21 | exists and is enabled; Z-offset 1, from `stable-4\..*` | G1, G2 |
+| 52 | Cincinnati lists candidate-4.22 | none: no entry matches | G2 |
+| 53 | Cincinnati lists stable-4.20 | exists and is enabled; Z-offset 0, because `stable-4\.20` comes first | G1 |
+| 54 | Cincinnati stops listing stable-4.19 | `Listed` is False, so it is disabled: no default, not selectable (`Disabled`); clusters on it stay; SRE paged if clusters use it | G3, D8 |
+| 55 | GitOps drops `fast-4\..*` while Cincinnati still lists fast-4.21 | `Allowed` is False, so it is disabled | G3 |
+| 56 | Both of the above happen to one channel | both conditions are False; it is disabled | G3 |
+| 57 | Cincinnati lists stable-4.19 again | `Listed` is True; it is enabled and its default is computed again | G3 |
+| 58 | Cincinnati cannot be read | conditions and default unchanged | G3, D1 |
+| 59 | The allowlist holds only `stable-4\.2`; Cincinnati lists stable-4.20 | none: a pattern must match the whole name | G1 |
+| 60 | stable-4.19 is disabled, has no default, and its installs have closed | `Selectable` is False with reason `Disabled` | G4 |
+
+### Nightly and candidate examples
+
+| # | Channel and releases, oldest → newest | Z-offset | Default | Rules |
+| --- | ------------------------------------------------------------------- | -------- | ----------- | -------------------------------------------- |
+| 61 | nightly-4.21: n1, n2, n3 | 0 | n3 | G2, D4 |
+| 62 | nightly-4.21: n1, n2, n3 _(CI failed)_ | 0 | n2 | D2, D5 |
+| 63 | nightly-4.21: n1, n2, n3 _(no CI result yet)_ | 0 | n2 | D2: our nightly run has not finished |
+| 64 | nightly-4.21: n1, n2, n3; Sippy also reports n4, which OCP rejected | 0 | n3 | G2: only accepted nightlies are listed |
+| 65 | candidate-4.22: 4.22.0-ec.1, 4.22.0-ec.2, 4.22.0-rc.1 | 0 | 4.22.0-rc.1 | D4: version order |
+| 66 | candidate-4.22: 4.22.0-ec.1, 4.22.0-ec.2, 4.22.0-rc.1 | 1 | 4.22.0-ec.2 | D4: the Z-offset counts listed releases here |
+| 67 | nightly-4.21 while Sippy cannot be read; the default was n2 | 0 | n2 (warn) | D1 |
+
 ## Part 2: Upgrade lifecycle
 
 **Illustrative config:** `minReadyDuration` = 60s, `upgradeSuccessfulTimeout` = 45s. `MAX_CONCURRENT_UPGRADES` has a free slot unless a row says otherwise.
-
 
 #### T1: Happy path
 
@@ -226,15 +251,16 @@
 | 120s | Cluster gone | – | free | 0 | 0 | 1 | L5: started still counts the deleted cluster |
 | 150s | Controller restarts | – | free | 0 | 0 | 1 | L5: started is stored |
 
-#### T17: Upgrades disabled while in flight
+#### T17: Upgrades disabled while in flight, then a pin
 
 | Time | Event | Conditions | Slot | stuck | soak_stuck | started | Rules |
-| ---- | --------------------------------- | ---------------------------------------- | ---- | ----- | ---------- | --------- | ----------------------------------------------- |
+| ---- | ------------------------------------------------------------------- | ---------------------------------------- | ---- | ----- | ---------- | --------- | ---------------------------------------------------------------------- |
 | 0s | Targeted | Targeted(14) | held | 0 | 0 | 14:1 15:0 | L1 |
 | 20s | Upgrades disabled for the cluster | Targeted(14) | held | 0 | 0 | 14:1 15:0 | L7: the attempt continues |
 | 30s | Healthy on 14 | Targeted(14), Successful(14) | held | 0 | 0 | 14:1 15:0 | L3: Upgrading → Soaking |
 | 90s | Healthy for 60s | Targeted(14), Successful(14), Soaked(14) | free | 0 | 0 | 14:1 15:0 | L3: Soaking → Soaked |
-| 100s | `.status.default` becomes 15 | Targeted(14), Successful(14), Soaked(14) | free | 0 | 0 | 14:1 15:0 | L10: no new attempt while upgrades are disabled |
+| 100s | `.status.default` becomes 15 | Targeted(14), Successful(14), Soaked(14) | free | 0 | 0 | 14:1 15:0 | L10: no attempt towards the channel target while upgrades are disabled |
+| 120s | The account sets `seaplane.io/pin-version: 4.20.15` through the API | Targeted(15), Successful(14), Soaked(14) | held | 0 | 0 | 14:1 15:1 | L10: a pin-driven attempt still starts; N3 |
 
 #### T18: The same release targeted twice
 
@@ -257,8 +283,40 @@
 | 90s | Healthy for 60s | Targeted(14), Successful(14), Soaked(14) | free | 0 | 0 | 1 | L3: Soaking → Soaked |
 | 100s | Pin still names 4.20.99 | Targeted(14), Successful(14), Soaked(14) | free | 0 | 0 | 1 | L10: no new attempt; the warning continues (L6) |
 
-## Part 3: Channel changes and end of life
+### Slot order examples
 
+**Illustrative setting:** `unhealthyUpgradeWarnAfter` = 7 days. Each row has one free slot. Cluster IDs sort as a < b < c < d < e.
+| # | Waiting clusters, with time waited | Gets the slot | Rules |
+| --- | ------------------------------------------------------------------------ | ----------------------------------------------- | ------------------------------- |
+| O1 | a (3h), b (1h) | a | L12: longest waiting first |
+| O2 | a (3h), b (1h, pinned) | b | L12: pins first |
+| O3 | a (3h), c (1h, EUS walk in progress) | c | L12: EUS walks before the rest |
+| O4 | b (1h, pinned), c (5h, EUS walk in progress) | b | L12: pins before EUS walks |
+| O5 | a (2h), d (2h) | a | L12: a tie goes to the lower ID |
+| O6 | a (3h); e is behind its channel target but has been unhealthy for 9 days | a; e is not waiting, and SRE is warned about it | L11 |
+| O7 | a (3h), e (1h, pinned, unhealthy) | e | L11: a pin needs no health; L12 |
+
+## Part 3: Installs, channel changes and end of life
+
+
+### Install examples
+
+| # | Request | Result | Rules |
+| --- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------- |
+| A1 | channel stable-4.20 | installs 4.20.15 | N1, N2 |
+| A2 | no channel | rejected | N1 |
+| A3 | channel stable-4.20 and a raw image; the account has the raw-image gate | installs the raw image | N1, N3 |
+| A4 | a raw image and no channel; the account has the raw-image gate | rejected | N1 |
+| A5 | channel stable-4.20 and a raw image | rejected: no raw-image gate | N3 |
+| A6 | channel stable-4.20 and pin 4.20.13; the account has the pin gate | installs 4.20.13 with the pin label | N3 |
+| A7 | channel stable-4.20 and pin 4.20.99; the account has the pin gate | rejected: unknown release | N3 |
+| A8 | channel stable-4.20, a raw image and a pin; the account has both gates | rejected | N4 |
+| A9 | channel stable-4.20 and a raw image; stable-4.20 has no Default Z; the account has the raw-image gate | rejected: the channel is not selectable | N1, C1, D8 |
+| A10 | channel stable-4.20 with upgrades disabled; the account has that gate | installs 4.20.15 and is never upgraded automatically | N2, N3, L10 |
+| A11 | channel fast-4.21, which requires a feature gate the account lacks | rejected | N1, C1 |
+| A12 | after install, the account changes the pin to 4.20.15 through the API; it has the pin gate | the cluster is upgraded to 4.20.15 | N3, L6, L10 |
+| A13 | after install, a customer account tries to set the pin through the API | rejected: no pin gate. Only SRE can pin the cluster, through a ZOA TA | N3 |
+| A14 | after install, the account pins 4.20.99 through the API; it has the pin gate | rejected: unknown release | N3 |
 
 ### Channel change examples
 
@@ -343,3 +401,25 @@
 | D − 10d | Flip time; pinned, so not moved | stable-4.20 | 4.20.13 | delivered | page | E5, E7 |
 | D − 5d | SRE removes the pin; targeted at 4.20.15 | stable-4.20 | 4.20.13 | delivered | – | L10; E7: upgrading towards the dying Default Z does not page |
 | D − 4d | Soaked on 4.20.15; flipped | stable-4.21 | 4.20.15 | delivered | – | E5 |
+
+## Part 4: CI results
+
+
+### Examples
+
+| # | Run | Sources | Rules |
+| --- | --------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| X1 | nightly for 4.21 | 4.21.1, 4.21.3, 4.21.5 | V1 |
+| X2 | candidate 4.21.6 | 4.21.1, 4.21.3, 4.21.5 | V1 |
+| X3 | candidate 4.22.0-rc.1, a Y+1 target | 4.21.1, 4.21.3, 4.21.5 | V1: no fleet release is on 4.22 yet; 4.20.13 is two minors below |
+| X4 | candidate 4.21.6; a cluster reaches 4.21.4 after the run starts | 4.21.1, 4.21.3, 4.21.5. The run's result stands; 4.21.4 joins the next run | V1, V3 |
+| # | Runs for the payload, oldest → newest | CI result | Rules |
+| --- | -------------------------------------------------- | --------------------------------------------------- | ------------------------------------------- |
+| R1 | passed | passed | V3 |
+| R2 | pending | none, which is not a pass | V2, V3 |
+| R3 | passed, then pending | passed | V3: a pending run changes nothing |
+| R4 | passed, then failed | failed | V3: the newer result replaces the older one |
+| R5 | failed, then passed | passed | V3 |
+| R6 | passed 90 days ago, nothing since | passed | V3: results never expire |
+| R7 | one run: 11 of 12 pairings passed, 1 still running | the run is pending; the payload result is unchanged | V2 |
+| R8 | one run: 1 pairing failed, 3 still running | the run has failed | V2 |

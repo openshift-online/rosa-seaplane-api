@@ -136,7 +136,7 @@ func TestNodePoolListSkipsParentLookups(t *testing.T) {
 
 func TestCreatesUseValidatedCandidateLabelsAndOwnership(t *testing.T) {
 	for _, tc := range []struct{ action, path, body string }{
-		{"CreateCluster", "clusters", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"properties":{"team":"new"}}}`},
+		{"CreateCluster", "clusters", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"channel":"stable-4.20","properties":{"team":"new"}}}`},
 		{"CreateNodePool", "nodepools?clusterId=foreign", `{"metadata":{"name":"parent.new","annotations":LABELS},"spec":{"nodePool":{"clusterName":"parent"}}}`},
 		{"CreateOIDCConfig", "oidc_configs", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"secret","installerRoleArn":"role"}}`},
 		{"CreateDNSReservation", "dns_reservations", `{"metadata":{"name":"new","annotations":LABELS}}`},
@@ -209,7 +209,7 @@ func TestClusterCreateAuthorizesReferences(t *testing.T) {
 		{"no create grant hides reference existence", `{"dnsReservationId":"missing"}`, nil, 403},
 		{"create alone cannot claim OIDC config", `{"oidcConfigId":"config-uid"}`, []string{actionPermit("CreateCluster")}, 403},
 		{"create alone cannot claim DNS reservation", `{"dnsReservationId":"zone-uid"}`, []string{actionPermit("CreateCluster")}, 403},
-		{"describe on the OIDC config allows the claim", `{"oidcConfigId":"config-uid"}`, []string{actionPermit("CreateCluster"), actionPermit("DescribeOIDCConfig")}, 201},
+		{"describe on the OIDC config allows the claim", `{"channel":"stable-4.20","oidcConfigId":"config-uid"}`, []string{actionPermit("CreateCluster"), actionPermit("DescribeOIDCConfig")}, 201},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			objects := resourceFixtures()

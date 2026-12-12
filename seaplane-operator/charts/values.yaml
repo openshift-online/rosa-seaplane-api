@@ -21,6 +21,7 @@ upgrades:
   maxConcurrent: 1
   minReadyDuration: 15m
   successfulTimeout: 1h
+  unhealthyUpgradeWarnAfter: 168h
 
 # Optional regional Alertmanager base URL for lifecycle silence reconciliation.
 # When unset, the silence reconciler is not started.

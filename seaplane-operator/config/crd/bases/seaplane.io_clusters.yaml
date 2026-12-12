@@ -152,7 +152,7 @@ spec:
                   description: DeleteProtection prevents accidental deletion when enabled.
                   type: boolean
                 disableUpgrades:
-                  description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+                  description: DisableUpgrades suspends automatic upgrades for an entitled test cluster.
                   type: boolean
                 dnsReservationId:
                   description: |-
@@ -8788,13 +8788,15 @@ spec:
                       - source
                     type: object
                   type: array
-                installPinVersion:
-                  description: InstallPinVersion pins the initial release for an entitled test cluster.
-                  type: string
                 oidcConfigId:
                   description: |-
                     OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
                     identity. Empty selects the legacy managed issuer flow. Immutable after creation.
+                  type: string
+                pinVersion:
+                  description: |-
+                    PinVersion selects an exact OpenShift release for an entitled test cluster.
+                    An empty pin resumes automatic target selection.
                   type: string
                 properties:
                   additionalProperties:
@@ -9128,6 +9130,22 @@ spec:
                     - channel
                     - target
                     - targetedAt
+                  type: object
+                upgradeQueue:
+                  description: UpgradeQueue tracks how long the cluster has qualified for its next attempt.
+                  properties:
+                    channel:
+                      type: string
+                    pinVersion:
+                      type: string
+                    unhealthySince:
+                      format: date-time
+                      type: string
+                    waitingSince:
+                      format: date-time
+                      type: string
+                  required:
+                    - channel
                   type: object
                 upgradeStarts:
                   description: UpgradeStarts records the releases this cluster has been targeted for.

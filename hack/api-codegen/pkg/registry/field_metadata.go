@@ -209,6 +209,20 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "",
 		},
 	},
+	"Channel": {
+		"status.floorUnavailable": {
+			FieldPath: "status.floorUnavailable",
+			Hidden:    true,
+			OwnerType: "Channel",
+			OwnerGVK:  "seaplane.io/v1alpha1.Channel",
+		},
+		"status.listedSince": {
+			FieldPath: "status.listedSince",
+			Hidden:    true,
+			OwnerType: "Channel",
+			OwnerGVK:  "seaplane.io/v1alpha1.Channel",
+		},
+	},
 	"Cluster": {
 		"spec.accountId": {
 			FieldPath: "spec.accountId",
@@ -245,7 +259,7 @@ var FieldRegistry = TypedFieldRegistry{
 		"spec.disableUpgrades": {
 			FieldPath:   "spec.disableUpgrades",
 			WriteMode:   Mutable,
-			FeatureGate: "ClusterUpgradeTestControls",
+			FeatureGate: "DisableAutomaticUpgrades",
 			OwnerType:   "Cluster",
 			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
 		},
@@ -866,18 +880,18 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
-		"spec.installPinVersion": {
-			FieldPath:   "spec.installPinVersion",
-			WriteMode:   Immutable,
-			FeatureGate: "ClusterUpgradeTestControls",
-			OwnerType:   "Cluster",
-			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
-		},
 		"spec.oidcConfigId": {
 			FieldPath: "spec.oidcConfigId",
 			WriteMode: Immutable,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.pinVersion": {
+			FieldPath:   "spec.pinVersion",
+			WriteMode:   Mutable,
+			FeatureGate: "ClusterUpgradeVersionPin",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
 		},
 		"spec.properties": {
 			FieldPath: "spec.properties",
@@ -918,6 +932,12 @@ var FieldRegistry = TypedFieldRegistry{
 		},
 		"status.upgrade": {
 			FieldPath: "status.upgrade",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.upgradeQueue": {
+			FieldPath: "status.upgradeQueue",
 			Hidden:    true,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",

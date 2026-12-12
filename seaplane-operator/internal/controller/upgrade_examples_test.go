@@ -64,12 +64,22 @@ func upgradeExampleRows(t *testing.T, document string) []upgradeExampleRow {
 	var rows []upgradeExampleRow
 	var table string
 	var columns int
+	defaultPart := false
 	for line := range strings.SplitSeq(document, "\n") {
 		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") || strings.HasPrefix(line, "#### ") {
 			table = ""
+			if strings.HasPrefix(line, "## ") {
+				defaultPart = strings.HasPrefix(line, "## Part 1:")
+			}
 			switch {
-			case line == "### Examples":
+			case line == "### Examples" && defaultPart:
 				table, columns = "default", 7
+			case line == "### Channel discovery":
+				table, columns = "discovery", 4
+			case line == "### Nightly and candidate examples":
+				table, columns = "prerelease", 5
+			case line == "### Slot order examples":
+				table, columns = "order", 4
 			case line == "### Channel change examples":
 				table, columns = "moves", 7
 			case line == "#### Flip decisions":
@@ -95,7 +105,7 @@ func upgradeExampleRows(t *testing.T, document string) []upgradeExampleRow {
 		for i := range cells {
 			cells[i] = strings.TrimSpace(cells[i])
 		}
-		if cells[0] == "#" || cells[0] == "Time" || strings.Trim(cells[0], "-") == "" {
+		if cells[0] == "#" || cells[0] == "Time" || strings.Trim(cells[0], "-") == "" || (table == "discovery" && len(cells[0]) > 2) {
 			continue
 		}
 		rows = append(rows, upgradeExampleRow{table: table, cells: cells})

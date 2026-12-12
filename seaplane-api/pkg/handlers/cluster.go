@@ -666,11 +666,16 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 		writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
 		return nil, errResponded
 	}
+	// The label is also writable by SRE, so it is the live pin when merging.
+	cr.Spec.PinVersion = cr.Labels[seaplanev1alpha1.PinVersionLabel]
 	candidate := cr.DeepCopy()
 	if err := seaplanedb.MergeSpecJSON(&candidate.Spec, spec); err != nil {
 		h.logger.Error("failed to merge cluster spec", "error", err)
 		writeAPIError(w, ErrClusterUpdateInvalidSpec, h.logger)
 		return nil, errResponded
+	}
+	if value, supplied := rawSpec["pinVersion"]; supplied && value == nil {
+		candidate.Spec.PinVersion = ""
 	}
 	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featureGateContext); err != nil {
 		h.logger.Error("failed to preserve service-set fields", "error", err, "account_id", accountID, "cluster_name", clusterName)
@@ -684,6 +689,14 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	// Authorize the stored snapshot and every changed-field action before its CAS write.
 	if !authorizeResource(w, r, h.authorizer, h.logger, authz.UpdateCluster, h.clusterResource(cr), clusterUpdateActions(&cr.Spec, &candidate.Spec)...) {
 		return nil, errResponded
+	}
+	for _, control := range []struct{ field, gate string }{
+		{"pinVersion", clusterUpgradeVersionPin}, {"disableUpgrades", disableAutomaticUpgrades},
+	} {
+		if _, supplied := rawSpec[control.field]; supplied && !h.internalUpgradeControl(featureGateContext, control.gate) {
+			writeAPIError(w, *channelInputError("spec."+control.field, "this upgrade control requires a non-production account grant"), h.logger)
+			return nil, errResponded
+		}
 	}
 	if apiErr := h.validateChannelUpdate(ctx, cr, candidate, featureGateContext); apiErr != nil {
 		writeAPIError(w, *apiErr, h.logger)

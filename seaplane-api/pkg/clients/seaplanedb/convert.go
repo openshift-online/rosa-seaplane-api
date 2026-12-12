@@ -108,7 +108,9 @@ func InternalToPublicCluster(cr *seaplanev1alpha1.Cluster) *public.Cluster {
 	if cr == nil {
 		return nil
 	}
-	return v1alpha1conv.ProjectCluster(cr)
+	result := v1alpha1conv.ProjectCluster(cr)
+	result.Spec.PinVersion = cr.Labels[seaplanev1alpha1.PinVersionLabel]
+	return result
 }
 
 // --- NodePool conversions ---

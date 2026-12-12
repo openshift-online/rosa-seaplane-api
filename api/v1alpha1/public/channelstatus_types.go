@@ -2,6 +2,10 @@
 
 package public
 
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
 // ChannelStatus is the REST representation of ChannelStatus (visible fields only)
 type ChannelStatus struct {
 	// Default is the release currently offered for installs and upgrades.
@@ -12,4 +16,7 @@ type ChannelStatus struct {
 	Releases []ChannelRelease `json:"releases,omitempty"`
 	// +optional
 	ExcludedVersions []string `json:"excludedVersions,omitempty"`
+	// Conditions report channel discovery and selectability.
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }

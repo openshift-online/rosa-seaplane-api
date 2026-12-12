@@ -177,6 +177,18 @@
     "ownerGVK": ""
   },
   {
+    "fieldPath": "status.floorUnavailable",
+    "hidden": true,
+    "ownerType": "Channel",
+    "ownerGVK": "seaplane.io/v1alpha1.Channel"
+  },
+  {
+    "fieldPath": "status.listedSince",
+    "hidden": true,
+    "ownerType": "Channel",
+    "ownerGVK": "seaplane.io/v1alpha1.Channel"
+  },
+  {
     "fieldPath": "spec.accountId",
     "writeMode": "service-set",
     "hidden": true,
@@ -211,7 +223,7 @@
   {
     "fieldPath": "spec.disableUpgrades",
     "writeMode": "mutable",
-    "featureGate": "ClusterUpgradeTestControls",
+    "featureGate": "DisableAutomaticUpgrades",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
@@ -833,15 +845,15 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
-    "fieldPath": "spec.installPinVersion",
+    "fieldPath": "spec.oidcConfigId",
     "writeMode": "immutable",
-    "featureGate": "ClusterUpgradeTestControls",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
-    "fieldPath": "spec.oidcConfigId",
-    "writeMode": "immutable",
+    "fieldPath": "spec.pinVersion",
+    "writeMode": "mutable",
+    "featureGate": "ClusterUpgradeVersionPin",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
@@ -884,6 +896,12 @@
   },
   {
     "fieldPath": "status.upgrade",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.upgradeQueue",
     "hidden": true,
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"

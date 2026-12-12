@@ -4,9 +4,17 @@ import "sort"
 
 // SeaplaneFeatureGates is the canonical registry of Seaplane feature gates.
 var SeaplaneFeatureGates = map[string]FeatureGateInfo{
-	"ClusterUpgradeTestControls": {
+	"RawInstallReleaseImage": {
 		Stage:       DevPreview,
-		Description: "Allow internal cluster release overrides, install pins, and suspended upgrades.",
+		Description: "Allow an internal account to supply a raw release image at install.",
+	},
+	"ClusterUpgradeVersionPin": {
+		Stage:       DevPreview,
+		Description: "Allow an internal account to set and change a version pin.",
+	},
+	"DisableAutomaticUpgrades": {
+		Stage:       DevPreview,
+		Description: "Allow an internal account to suspend automatic upgrades.",
 	},
 	"PrivateUpgradeChannels": {
 		Stage:       DevPreview,

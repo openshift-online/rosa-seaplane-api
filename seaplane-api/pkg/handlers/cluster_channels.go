@@ -15,7 +15,12 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
 )
 
-const clusterUpgradeTestControls = "ClusterUpgradeTestControls"
+const (
+	rawInstallReleaseImage   = "RawInstallReleaseImage"
+	clusterUpgradeVersionPin = "ClusterUpgradeVersionPin"
+	disableAutomaticUpgrades = "DisableAutomaticUpgrades"
+	privateUpgradeChannels   = "PrivateUpgradeChannels"
+)
 
 func (h *ClusterHandler) ListChannels(w http.ResponseWriter, r *http.Request) {
 	r, finish := withAuthzOutcome(r)
@@ -45,7 +50,7 @@ func (h *ClusterHandler) ListChannels(w http.ResponseWriter, r *http.Request) {
 	items := make([]public.ChannelSummary, 0, len(channels))
 	for i := range channels {
 		channel := &channels[i]
-		if channel.HasUsableDefault() && channelSelectable(channel, gates, time.Now()) {
+		if channel.HasUsableDefault() && channelSelectable(channel, gates, h.upgradeTestControls, time.Now()) {
 			items = append(items, public.ChannelSummary{
 				Name:    channel.Name,
 				Default: &public.ChannelRelease{Version: channel.Status.Default.Version, Image: channel.Status.Default.Image},
@@ -58,11 +63,13 @@ func (h *ClusterHandler) ListChannels(w http.ResponseWriter, r *http.Request) {
 	outcome.Finish(authz.OutcomeAllow, authz.StageNone)
 }
 
-func channelSelectable(channel *v1.Channel, gates validation.FeatureGateContext, now time.Time) bool {
-	if !channel.DeletionTimestamp.IsZero() || (channel.Spec.InstallsClosedDate != nil && !now.Before(channel.Spec.InstallsClosedDate.Time)) {
+func channelSelectable(channel *v1.Channel, gates validation.FeatureGateContext, internal bool, now time.Time) bool {
+	if channel.Disabled() || !channel.DeletionTimestamp.IsZero() || (channel.Spec.InstallsClosedDate != nil && !now.Before(channel.Spec.InstallsClosedDate.Time)) {
 		return false
 	}
-	if strings.HasPrefix(channel.Name, "private-") && !gates.IsGateEnabled("PrivateUpgradeChannels") {
+	group, _, _, _ := v1.ChannelMinor(channel.Name)
+	private := group == "nightly" || group == "candidate" || strings.HasPrefix(channel.Name, "private-")
+	if private && (!internal || !gates.IsGateGranted(privateUpgradeChannels)) {
 		return false
 	}
 	for _, gate := range channel.Spec.FeatureGates {
@@ -80,7 +87,7 @@ func channelInputError(field, reason string) *APIError {
 
 func (h *ClusterHandler) selectableChannel(ctx context.Context, name string, gates validation.FeatureGateContext) (*v1.Channel, *APIError) {
 	channel, err := h.db.GetChannel(ctx, name)
-	if seaplanedb.IsNotFound(err) || (err == nil && !channelSelectable(channel, gates, time.Now())) {
+	if seaplanedb.IsNotFound(err) || (err == nil && !channelSelectable(channel, gates, h.upgradeTestControls, time.Now())) {
 		return nil, channelInputError("spec.channel", "channel is unavailable")
 	}
 	if err != nil {
@@ -90,72 +97,88 @@ func (h *ClusterHandler) selectableChannel(ctx context.Context, name string, gat
 	return channel, nil
 }
 
+func (h *ClusterHandler) internalUpgradeControl(gates validation.FeatureGateContext, gate string) bool {
+	return h.upgradeTestControls && gates.IsGateGranted(gate)
+}
+
 func (h *ClusterHandler) resolveInstallRelease(ctx context.Context, cluster *v1.Cluster, gates validation.FeatureGateContext, imageProvided bool) *APIError {
-	internal := h.upgradeTestControls && gates.IsGateEnabled(clusterUpgradeTestControls)
-	if (cluster.Spec.DisableUpgrades || cluster.Spec.InstallPinVersion != "") && !internal {
-		return channelInputError("spec.channel", "upgrade test controls require a non-production entitlement")
-	}
 	if cluster.Spec.Channel == "" {
-		if cluster.Spec.InstallPinVersion != "" {
-			return channelInputError("spec.installPinVersion", "select a channel to install with a pin")
-		}
-		return nil
+		return channelInputError("spec.channel", "select an upgrade channel")
 	}
 	channel, apiErr := h.selectableChannel(ctx, cluster.Spec.Channel, gates)
 	if apiErr != nil {
 		return apiErr
 	}
-	if imageProvided && !internal {
-		return channelInputError("spec.hostedCluster.release.image", "a managed release image is selected from the channel")
-	}
-	if pin := cluster.Spec.InstallPinVersion; pin != "" {
-		if !imageProvided {
-			cluster.Spec.HostedCluster.Release.Image = ""
-			channels, err := h.db.ListChannels(ctx)
-			if err != nil {
-				return &ErrClusterCreateFailed
-			}
-			for i := range channels {
-				candidate := &channels[i]
-				if !channelSelectable(candidate, gates, time.Now()) {
-					continue
-				}
-				for _, release := range candidate.Status.Releases {
-					if release.Version == pin && release.Image != "" {
-						cluster.Spec.HostedCluster.Release.Image = release.Image
-					}
-				}
-				if release := candidate.Status.Default; release != nil && release.Version == pin {
-					cluster.Spec.HostedCluster.Release.Image = release.Image
-				}
-			}
-		}
-		if cluster.Spec.HostedCluster.Release.Image == "" {
-			return channelInputError("spec.installPinVersion", "pin does not resolve to a release image")
-		}
-		if cluster.Labels == nil {
-			cluster.Labels = make(map[string]string)
-		}
-		cluster.Labels[v1.PinVersionLabel] = pin
-		return nil
-	}
-	if imageProvided {
-		return nil
-	}
 	if !channel.HasUsableDefault() {
 		return channelInputError("spec.channel", "channel has no installable default release")
+	}
+	if cluster.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
+		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant")
+	}
+	if imageProvided {
+		if cluster.Spec.PinVersion != "" {
+			return channelInputError("spec.pinVersion", "a raw release image and a version pin are mutually exclusive")
+		}
+		if !h.internalUpgradeControl(gates, rawInstallReleaseImage) {
+			return channelInputError("spec.hostedCluster.release.image", "a raw release image requires a non-production account grant")
+		}
+		return nil
+	}
+	if cluster.Spec.PinVersion != "" {
+		pinned, apiErr := h.resolveVersionPin(ctx, cluster.Spec.PinVersion, gates)
+		if apiErr != nil {
+			return apiErr
+		}
+		setVersionPin(cluster, pinned.Version)
+		cluster.Spec.HostedCluster.Release.Image = pinned.Image
+		return nil
 	}
 	cluster.Spec.HostedCluster.Release.Image = channel.Status.Default.Image
 	return nil
 }
 
-func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated *v1.Cluster, gates validation.FeatureGateContext) *APIError {
-	internal := h.upgradeTestControls && gates.IsGateEnabled(clusterUpgradeTestControls)
-	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades && !internal {
-		return channelInputError("spec.disableUpgrades", "upgrade test controls require a non-production entitlement")
+func (h *ClusterHandler) resolveVersionPin(ctx context.Context, pin string, gates validation.FeatureGateContext) (v1.ChannelRelease, *APIError) {
+	if !h.internalUpgradeControl(gates, clusterUpgradeVersionPin) {
+		return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "a version pin requires a non-production account grant")
 	}
-	if updated.Spec.Channel != "" && old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image && !internal {
-		return channelInputError("spec.hostedCluster.release.image", "a managed release image is selected from the channel")
+	if pin == "" {
+		return v1.ChannelRelease{}, nil
+	}
+	channels, err := h.db.ListChannels(ctx)
+	if err != nil {
+		h.logger.Error("read regional release inventory for a version pin", "error", err)
+		return v1.ChannelRelease{}, &ErrClusterUpdateFailed
+	}
+	if release := v1.RegionalChannelReleases(channels)[pin]; release.Image != "" {
+		return release, nil
+	}
+	return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "pin does not resolve to a known release image")
+}
+
+func setVersionPin(cluster *v1.Cluster, version string) {
+	if version == "" {
+		delete(cluster.Labels, v1.PinVersionLabel)
+		return
+	}
+	if cluster.Labels == nil {
+		cluster.Labels = make(map[string]string)
+	}
+	cluster.Labels[v1.PinVersionLabel] = version
+}
+
+func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated *v1.Cluster, gates validation.FeatureGateContext) *APIError {
+	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
+		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant")
+	}
+	if old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image {
+		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install")
+	}
+	if updated.Spec.PinVersion != old.Labels[v1.PinVersionLabel] {
+		pinned, apiErr := h.resolveVersionPin(ctx, updated.Spec.PinVersion, gates)
+		if apiErr != nil {
+			return apiErr
+		}
+		setVersionPin(updated, pinned.Version)
 	}
 	return h.validateChannelChange(ctx, old, updated.Spec.Channel, updated.Spec.UpgradeAcknowledgements, gates, false)
 }
@@ -221,10 +244,10 @@ func (h *ClusterHandler) eligibleChannels(ctx context.Context, cluster *v1.Clust
 		h.logger.Error("get node pools for eligible channels", "error", err)
 		return nil
 	}
-	return eligibleChannelTargets(cluster, channels, gates, pools.Items, time.Now())
+	return eligibleChannelTargets(cluster, channels, gates, pools.Items, h.upgradeTestControls, time.Now())
 }
 
-func eligibleChannelTargets(cluster *v1.Cluster, channels []v1.Channel, gates validation.FeatureGateContext, pools []v1.NodePool, now time.Time) map[string]string {
+func eligibleChannelTargets(cluster *v1.Cluster, channels []v1.Channel, gates validation.FeatureGateContext, pools []v1.NodePool, internal bool, now time.Time) map[string]string {
 	listed := make(map[string]*v1.Channel, len(channels))
 	for i := range channels {
 		channel := &channels[i]
@@ -232,7 +255,7 @@ func eligibleChannelTargets(cluster *v1.Cluster, channels []v1.Channel, gates va
 	}
 	eligible := make(map[string]string)
 	for name, channel := range listed {
-		if name == cluster.Spec.Channel || !channel.HasUsableDefault() || !channelSelectable(channel, gates, now) {
+		if name == cluster.Spec.Channel || !channel.HasUsableDefault() || !channelSelectable(channel, gates, internal, now) {
 			continue
 		}
 		distance, intermediate, err := v1.ChannelHop(cluster.Status.Version, name)

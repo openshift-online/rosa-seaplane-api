@@ -75,6 +75,7 @@ func main() {
 	var hcpSlotCount int
 	var upgradeSoak time.Duration
 	var upgradeSuccessfulTimeout time.Duration
+	var unhealthyWarnAfter time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -92,6 +93,7 @@ func main() {
 		"HCP slots on every management cluster, and so the most Clusters one holds (required, 1 to 99).")
 	flag.DurationVar(&upgradeSoak, "upgrade-min-ready-duration", 15*time.Minute, "Continuous healthy time to hold an upgrade slot after completion.")
 	flag.DurationVar(&upgradeSuccessfulTimeout, "upgrade-successful-timeout", time.Hour, "Elapsed time to report an upgrade stuck before its first healthy result.")
+	flag.DurationVar(&unhealthyWarnAfter, "unhealthy-upgrade-warn-after", 7*24*time.Hour, "How long unhealthy clusters can be blocked from an automatic upgrade before warning.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -210,7 +212,7 @@ func main() {
 			if err := mgr.Add(&controller.UpgradeReconciler{
 				Client: mgr.GetClient(), MaxConcurrent: envInt("MAX_CONCURRENT_UPGRADES", 1),
 				Interval: time.Minute, MinReady: upgradeSoak, SuccessfulTimeout: upgradeSuccessfulTimeout,
-				Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
+				UnhealthyWarnAfter: unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
 			}); err != nil {
 				setupLog.Error(err, "register upgrade controller")
 				os.Exit(1)

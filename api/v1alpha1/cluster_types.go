@@ -49,16 +49,17 @@ type ClusterSpec struct {
 	// +seaplane:write-mode=mutable
 	// +optional
 	UpgradeAcknowledgements []string `json:"upgradeAcknowledgements,omitempty"`
-	// DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+	// DisableUpgrades suspends automatic upgrades for an entitled test cluster.
 	// +seaplane:write-mode=mutable
-	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// +openshift:enable:FeatureGate=DisableAutomaticUpgrades
 	// +optional
 	DisableUpgrades bool `json:"disableUpgrades,omitempty"`
-	// InstallPinVersion pins the initial release for an entitled test cluster.
-	// +seaplane:write-mode=immutable
-	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// PinVersion selects an exact OpenShift release for an entitled test cluster.
+	// An empty pin resumes automatic target selection.
+	// +seaplane:write-mode=mutable
+	// +openshift:enable:FeatureGate=ClusterUpgradeVersionPin
 	// +optional
-	InstallPinVersion string `json:"installPinVersion,omitempty"`
+	PinVersion string `json:"pinVersion,omitempty"`
 
 	// DeleteProtection prevents accidental deletion when enabled.
 	// +seaplane:write-mode=mutable
@@ -196,6 +197,11 @@ type ClusterStatus struct {
 	// +k8s:openapi-gen=false
 	// +optional
 	Upgrade *ClusterUpgrade `json:"upgrade,omitempty"`
+
+	// UpgradeQueue tracks how long the cluster has qualified for its next attempt.
+	// +k8s:openapi-gen=false
+	// +optional
+	UpgradeQueue *UpgradeQueue `json:"upgradeQueue,omitempty"`
 
 	// UpgradeStarts records the releases this cluster has been targeted for.
 	// +k8s:openapi-gen=false

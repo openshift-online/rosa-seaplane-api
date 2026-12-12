@@ -384,14 +384,15 @@ resources:
               operations:
                 - create
                 - update
-            - path: spec.installPinVersion
-              goType: string
-              operations:
-                - create
             - path: spec.oidcConfigId
               goType: string
               operations:
                 - create
+            - path: spec.pinVersion
+              goType: string
+              operations:
+                - create
+                - update
             - path: spec.properties
               goType: map
               operations:

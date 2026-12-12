@@ -3,7 +3,6 @@ package handlers
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,22 +15,9 @@ import (
 )
 
 func TestUpgradeDesignChannelMoves(t *testing.T) {
-	path := os.Getenv("SEAPLANE_UPGRADE_EXAMPLES")
-	var document []byte
-	var err error
-	if path == "" {
-		document, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md")
-		if os.IsNotExist(err) {
-			document, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
-		}
-	} else {
-		document, err = os.ReadFile(path)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	document := readUpgradeExampleTables(t)
 	count := 0
-	for line := range strings.SplitSeq(string(document), "\n") {
+	for line := range strings.SplitSeq(document, "\n") {
 		if !strings.HasPrefix(line, "| M") {
 			continue
 		}

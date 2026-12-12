@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"time"
@@ -169,6 +170,10 @@ func (s *upgradeScenario) readCluster() api.Cluster {
 
 func (s *upgradeScenario) install(profile string) {
 	response := postWalkthroughCluster(s.ctx, newTestCluster(s.cluster.Name), s.stream.Name)
+	s.finishInstall(response, profile)
+}
+
+func (s *upgradeScenario) finishInstall(response *httptest.ResponseRecorder, profile string) {
 	Expect(response.Code).To(Equal(http.StatusCreated), response.Body.String())
 	cluster := s.readCluster()
 	Expect(cluster.Spec.Channel).To(Equal(s.stream.Name))
