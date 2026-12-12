@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("./fonts/barlow-condensed-black-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 900;
+  font-display: swap;
+}
+
 :root {
   font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --bg: #fff;
@@ -28,7 +36,14 @@ button, select, summary { cursor: pointer; }
 button:disabled, select:disabled, input:disabled { opacity: .46; cursor: not-allowed; }
 .topbar { background: #fff; border-bottom: 1px solid var(--line); }
 .topbar-inner { max-width: 1440px; margin: auto; padding: 0 42px; min-height: 64px; display: flex; align-items: center; gap: 20px; }
-.brand { display: flex; align-items: center; gap: 11px; font-size: 17px; font-weight: 690; text-decoration: none; white-space: nowrap; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font: italic 900 clamp(22px, 2.2vw, 28px)/1 "Helvetica Ultracompressed", "Helvetica Ultra Compressed", "Barlow Condensed", "Arial Narrow", sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+}
 .mark { width: 30px; height: 30px; display: flex; align-items: end; justify-content: center; gap: 3px; padding: 7px 5px; background: var(--accent-soft); border: 1px solid #b2d8d0; }
 .mark i { width: 4px; background: var(--accent); }
 .mark i:nth-child(1) { height: 5px; opacity: .5; } .mark i:nth-child(2) { height: 9px; opacity: .8; } .mark i:nth-child(3) { height: 14px; }
