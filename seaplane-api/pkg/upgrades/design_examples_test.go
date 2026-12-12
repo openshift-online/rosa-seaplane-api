@@ -61,15 +61,16 @@ func TestUpgradeDesignMatrix(t *testing.T) {
 			}
 			target := api.ChannelRelease{Version: "4.21.6", Image: "example.test/release:target"}
 			kind, yPlusOne := CandidateRun, false
-			switch row[0] {
-			case "X1":
+			const newSource = "candidate 4.21.6; a cluster reaches 4.21.4 after the run starts"
+			switch row[1] {
+			case "nightly for 4.21":
 				kind = NightlyRun
 				target.Version = "4.21.0-0.nightly-2026-12-12-120000"
-			case "X2", "X4":
-			case "X3":
+			case "candidate 4.21.6", newSource:
+			case "candidate 4.22.0-rc.1, a Y+1 target":
 				target.Version, yPlusOne = "4.22.0-rc.1", true
 			default:
-				t.Fatalf("missing fixture for %s", row[0])
+				t.Fatalf("unsupported matrix fixture %q", row[1])
 			}
 			run, err := StartRun(row[0], kind, ciExampleStart, regions, inventory, target, yPlusOne)
 			if err != nil {
@@ -90,7 +91,7 @@ func TestUpgradeDesignMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if row[0] == "X4" {
+			if row[1] == newSource {
 				inventory[1].Running = append(inventory[1].Running, "4.21.4")
 				finished(&run)
 				proof, err := LatestEvidence([]Run{run})
@@ -169,47 +170,67 @@ func TestUpgradeDesignCIResults(t *testing.T) {
 			old := func(pass bool) Run { return makeRun(CandidateRun, 2, 2, pass, ciExampleStart.Add(-time.Hour)) }
 			newRun := func(pass bool) Run { return makeRun(CandidateRun, 2, 2, pass, ciExampleStart) }
 			var runs []Run
-			switch row[0] {
-			case "R1":
+			switch row[1] {
+			case "passed":
 				runs = []Run{newRun(true)}
-			case "R2":
+			case "pending":
 				runs = []Run{makeRun(CandidateRun, 2, 0, true, ciExampleStart)}
-			case "R3":
+			case "passed, then pending":
 				runs = []Run{makeRun(CandidateRun, 2, 1, true, ciExampleStart), old(true)}
-			case "R4":
+			case "passed, then failed":
 				runs = []Run{newRun(false), old(true)}
-			case "R5":
+			case "failed, then passed":
 				runs = []Run{newRun(true), old(false)}
-			case "R6":
+			case "passed 90 days ago, nothing since":
 				runs = []Run{makeRun(CandidateRun, 2, 2, true, ciExampleStart.Add(-90*24*time.Hour))}
-			case "R7":
-				run := makeRun(CandidateRun, 12, 11, true, ciExampleStart)
-				state, err := run.State()
-				if err != nil || state != RunPending || run.FinishedAt != nil {
-					t.Fatalf("11/12 pairings = %s, err=%v, finished=%v", state, err, run.FinishedAt)
-				}
-				runs = []Run{old(true), run}
-			case "R8":
-				run := makeRun(NightlyRun, 4, 1, false, ciExampleStart)
-				state, err := run.State()
-				if err != nil || state != RunFailed || run.FinishedAt == nil || len(run.Results) != 1 {
-					t.Fatalf("1 failed pairing = %s, err=%v", state, err)
-				}
-				more := TestResult{TestPair: run.Pairs[1], Passed: true}
-				if revert, err := run.Record(ciExampleStart.Add(time.Hour), []TestResult{more}); err != nil || revert != nil || len(run.Results) != 1 {
-					t.Fatalf("late pairing changed a terminal run or repeated its revert: %v, %v", revert, err)
-				}
-				runs = []Run{run}
+			case "one run: 11 of 12 pairings passed, 1 still running":
+				runs = []Run{old(true), makeRun(CandidateRun, 12, 11, true, ciExampleStart)}
+			case "one run: 1 pairing failed, 3 still running":
+				runs = []Run{makeRun(NightlyRun, 4, 1, false, ciExampleStart)}
 			default:
-				t.Fatalf("missing fixture for %s", row[0])
+				t.Fatalf("unsupported CI fixture %q", row[1])
 			}
 			proof, err := LatestEvidence(runs)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, present := EvidenceFor(proof, target)
-			wantPresent := row[0] != "R2"
-			wantPassed := row[0] != "R4" && row[0] != "R8"
+			wantPresent, wantPassed := true, true
+			switch row[2] {
+			case "passed":
+			case "none, which is not a pass":
+				wantPresent = false
+			case "failed":
+				wantPassed = false
+			case "the run is pending; the payload result is unchanged":
+				run := runs[len(runs)-1]
+				state, err := run.State()
+				if err != nil || state != RunPending || run.FinishedAt != nil {
+					t.Fatalf("last run state = %s, err=%v, finished=%v", state, err, run.FinishedAt)
+				}
+				previous, err := LatestEvidence(runs[:len(runs)-1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				prior, ok := EvidenceFor(previous, target)
+				if present != ok || got != prior {
+					t.Fatalf("pending run changed evidence from %+v to %+v", prior, got)
+				}
+				wantPresent, wantPassed = ok, prior.Passed
+			case "the run has failed":
+				wantPassed = false
+				run := runs[len(runs)-1]
+				state, err := run.State()
+				if err != nil || state != RunFailed || run.FinishedAt == nil || len(run.Results) != 1 || len(run.Pairs) < 2 {
+					t.Fatalf("run with unfinished pairings = %s, err=%v", state, err)
+				}
+				more := TestResult{TestPair: run.Pairs[1], Passed: true}
+				if revert, err := run.Record(ciExampleStart.Add(time.Hour), []TestResult{more}); err != nil || revert != nil || len(run.Results) != 1 {
+					t.Fatalf("late pairing changed a terminal run or repeated its revert: %v, %v", revert, err)
+				}
+			default:
+				t.Fatalf("unsupported CI outcome %q", row[2])
+			}
 			if present != wantPresent || present && got.Passed != wantPassed {
 				t.Fatalf("%s: evidence = %+v, present=%t (%s)", row[1], got, present, row[2])
 			}

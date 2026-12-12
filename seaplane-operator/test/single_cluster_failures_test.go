@@ -126,7 +126,6 @@ var _ = Describe("Single-cluster non-happy paths", func() {
 		s.advance(30 * time.Second)
 		s.awaitStatus(targetFleetVersion, hostedUnhealthy, s.mock.hosted.Generation)
 		s.reconcile()
-		s.reconcile()
 		s.expectCluster("Soak interrupted", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
 		s.expectGauge("seaplane_channel_upgrades_soak_stuck", 1)
 		s.expectSlot(targetFleetVersion)

@@ -68,7 +68,7 @@ func runInstallExample(t *testing.T, cells []string) {
 	const raw = "registry.example/unvalidated:nightly"
 	const name = "example"
 	ctx := testContext(testAccountID)
-	id, outcome := cells[0], cells[2]
+	request, outcome := cells[1], cells[2]
 	accountNamespace := "account-" + testAccountID
 	initial := v1.ChannelRelease{Version: "4.20.13", Image: "example.test/release:4.20.13"}
 	selected := v1.ChannelRelease{Version: "4.20.15", Image: "example.test/release:4.20.15"}
@@ -82,42 +82,76 @@ func runInstallExample(t *testing.T, cells []string) {
 		"hostedCluster": map[string]any{"release": release, "networking": map[string]any{}},
 	}
 	grants := make(map[string]bool)
-	wantImage, patch := selected.Image, ""
-	switch id {
-	case "A1":
-	case "A2":
+	patch := ""
+	switch request {
+	case "channel stable-4.20":
+	case "no channel":
 		delete(spec, "channel")
-	case "A3":
-		release["image"], grants[rawInstallReleaseImage], wantImage = raw, true, raw
-	case "A4":
+	case "channel stable-4.20 and a raw image; the account has the raw-image gate":
+		release["image"], grants[rawInstallReleaseImage] = raw, true
+	case "a raw image and no channel; the account has the raw-image gate":
 		delete(spec, "channel")
 		release["image"], grants[rawInstallReleaseImage] = raw, true
-	case "A5":
+	case "channel stable-4.20 and a raw image":
 		release["image"] = raw
-	case "A6":
-		spec["pinVersion"], grants[clusterUpgradeVersionPin], wantImage = initial.Version, true, initial.Image
-	case "A7":
+	case "channel stable-4.20 and pin 4.20.13; the account has the pin gate":
+		spec["pinVersion"], grants[clusterUpgradeVersionPin] = initial.Version, true
+	case "channel stable-4.20 and pin 4.20.99; the account has the pin gate":
 		spec["pinVersion"], grants[clusterUpgradeVersionPin] = "4.20.99", true
-	case "A8":
+	case "channel stable-4.20, a raw image and a pin; the account has both gates":
 		release["image"], spec["pinVersion"] = raw, initial.Version
 		grants[rawInstallReleaseImage], grants[clusterUpgradeVersionPin] = true, true
-	case "A9":
+	case "channel stable-4.20 and a raw image; stable-4.20 has no Default Z; the account has the raw-image gate":
 		release["image"], grants[rawInstallReleaseImage], channel.Status.Default = raw, true, nil
-	case "A10":
+	case "channel stable-4.20 with upgrades disabled; the account has that gate":
 		spec["disableUpgrades"], grants[disableAutomaticUpgrades] = true, true
-	case "A11":
+	case "channel fast-4.21, which requires a feature gate the account lacks":
 		channel.Name, spec["channel"] = "fast-4.21", "fast-4.21"
 		channel.Spec.FeatureGates = []string{privateUpgradeChannels}
 		channel.Status.Default = &v1.ChannelRelease{Version: "4.21.15", Image: "example.test/release:4.21.15"}
-	case "A12":
-		spec["pinVersion"], grants[clusterUpgradeVersionPin], wantImage = initial.Version, true, initial.Image
+	case "after install, the account changes the pin to 4.20.15 through the API; it has the pin gate":
+		spec["pinVersion"], grants[clusterUpgradeVersionPin] = initial.Version, true
 		patch = selected.Version
-	case "A13":
+	case "after install, a customer account tries to set the pin through the API":
 		patch = selected.Version
-	case "A14":
+	case "after install, the account pins 4.20.99 through the API; it has the pin gate":
 		grants[clusterUpgradeVersionPin], patch = true, "4.20.99"
 	default:
-		t.Fatalf("unhandled install example %s", id)
+		t.Fatalf("unsupported install request %q", request)
+	}
+	var cause metav1.CauseType
+	var field, rule, initialPin, message string
+	wantImage, disabled := selected.Image, false
+	switch outcome {
+	case "installs 4.20.15":
+	case "installs the raw image":
+		wantImage = raw
+	case "installs 4.20.13 with the pin label", "the cluster is upgraded to 4.20.15":
+		wantImage, initialPin = initial.Image, initial.Version
+	case "installs 4.20.15 and is never upgraded automatically":
+		disabled = true
+	case "rejected: no raw-image gate":
+		field, cause, rule = "spec.hostedCluster.release.image", "UpgradeControlGrantRequired", "N3"
+	case "rejected: unknown release":
+		field, cause, rule = "spec.pinVersion", "PinReleaseUnknown", "N3"
+	case "rejected: the channel is not selectable":
+		field, cause, rule = "spec.channel", "ChannelNoDefault", "N1"
+	case "rejected: no pin gate. Only SRE can pin the cluster, through a ZOA TA":
+		field, cause, rule = "spec.pinVersion", metav1.CauseTypeFieldValueInvalid, "N3"
+		message = "requires feature gate ClusterUpgradeVersionPin which is not enabled in Default feature set"
+	case "rejected":
+		field, cause, rule = "spec.channel", "ChannelRequired", "N1"
+		switch request {
+		case "channel stable-4.20, a raw image and a pin; the account has both gates":
+			field, cause, rule = "spec.pinVersion", "ReleaseInputsConflict", "N4"
+		case "channel fast-4.21, which requires a feature gate the account lacks":
+			cause = "ChannelGrantRequired"
+		}
+	default:
+		t.Fatalf("unsupported install result %q", outcome)
+	}
+	if cause != "" && firstExampleRule(cells[3]) != rule {
+		t.Fatalf("fixture expects rejection under %s, documented rules are %s", rule, cells[3])
 	}
 	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel, &v1.AccountFeatureGate{
 		ObjectMeta: metav1.ObjectMeta{Name: "features", Namespace: accountNamespace},
@@ -132,13 +166,14 @@ func runInstallExample(t *testing.T, cells []string) {
 	w := httptest.NewRecorder()
 	h.Create(w, httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body)).WithContext(ctx))
 	wantStatus := http.StatusCreated
-	if patch == "" && strings.HasPrefix(outcome, "rejected") {
+	if patch == "" && cause != "" {
 		wantStatus = http.StatusUnprocessableEntity
 	}
 	if w.Code != wantStatus {
 		t.Fatalf("%s: create returned %d, want %d: %s", cells[1], w.Code, wantStatus, w.Body)
 	}
 	if wantStatus != http.StatusCreated {
+		assertUpgradeRejection(t, w, field, cause)
 		return
 	}
 	read := func() v1.Cluster {
@@ -150,9 +185,8 @@ func runInstallExample(t *testing.T, cells []string) {
 		return cluster
 	}
 	cluster := read()
-	initialPin, _ := spec["pinVersion"].(string)
 	if cluster.Spec.Channel != channel.Name || cluster.Spec.HostedCluster.Release.Image != wantImage ||
-		cluster.Labels[v1.PinVersionLabel] != initialPin || cluster.Spec.DisableUpgrades != (id == "A10") {
+		cluster.Labels[v1.PinVersionLabel] != initialPin || cluster.Spec.DisableUpgrades != disabled {
 		t.Fatalf("%s: wrong stored installation: %+v", outcome, cluster)
 	}
 	if patch == "" {
@@ -168,17 +202,25 @@ func runInstallExample(t *testing.T, cells []string) {
 	}
 	patched := patchPin(fmt.Sprintf("%q", patch))
 	wantStatus, wantPin := http.StatusOK, patch
-	if strings.HasPrefix(outcome, "rejected") {
+	if cause != "" {
 		wantStatus, wantPin = http.StatusUnprocessableEntity, initialPin
 	}
 	if patched.Code != wantStatus {
 		t.Fatalf("%s: patch returned %d, want %d: %s", cells[1], patched.Code, wantStatus, patched.Body)
 	}
+	if cause != "" {
+		if got := assertUpgradeRejection(t, patched, field, cause); message != "" && got.Message != message {
+			t.Fatalf("pin rejected for %q, want %q", got.Message, message)
+		}
+	}
 	cluster = read()
 	if cluster.Labels[v1.PinVersionLabel] != wantPin || cluster.Spec.HostedCluster.Release.Image != wantImage {
 		t.Fatal("patch did not update only the pin for the operator")
 	}
-	if id == "A12" {
+	if outcome == "the cluster is upgraded to 4.20.15" {
+		if wantPin != selected.Version {
+			t.Fatalf("documented patch must pin %s, got %s", selected.Version, wantPin)
+		}
 		if cleared := patchPin(`""`); cleared.Code != http.StatusOK {
 			t.Fatalf("clear pin: %d %s", cleared.Code, cleared.Body)
 		}
@@ -186,4 +228,23 @@ func runInstallExample(t *testing.T, cells []string) {
 			t.Fatal("clearing the pin left the SRE pin label")
 		}
 	}
+}
+
+func firstExampleRule(rules string) string {
+	first, _, _ := strings.Cut(rules, ",")
+	first, _, _ = strings.Cut(first, ":")
+	return first
+}
+
+func assertUpgradeRejection(t *testing.T, response *httptest.ResponseRecorder, field string, cause metav1.CauseType) metav1.StatusCause {
+	t.Helper()
+	var status metav1.Status
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Details == nil || len(status.Details.Causes) != 1 ||
+		status.Details.Causes[0].Field != field || status.Details.Causes[0].Type != cause {
+		t.Fatalf("want rejection %s on %s, got %s", cause, field, response.Body)
+	}
+	return status.Details.Causes[0]
 }

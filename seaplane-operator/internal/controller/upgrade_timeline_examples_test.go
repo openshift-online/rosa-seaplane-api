@@ -276,6 +276,18 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 			}
 		}
 		reservations, metrics := s.reconcile(t)
+		if s.cluster != nil {
+			seen := make(map[string]bool)
+			for _, condition := range s.cluster.Status.Conditions {
+				switch condition.Type {
+				case api.TargetedForUpgrade, api.UpgradeSuccessful, api.UpgradeSuccessfulSoak:
+					if seen[condition.Type] {
+						t.Errorf("%s L4: duplicate condition %s", key, condition.Type)
+					}
+					seen[condition.Type] = true
+				}
+			}
+		}
 		if got := exampleConditions(s.cluster); got != conditions {
 			t.Errorf("%s conditions = %s, want %s (%s)", key, got, conditions, row.cells[7])
 		}

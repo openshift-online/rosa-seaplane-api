@@ -694,7 +694,7 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 		{"pinVersion", clusterUpgradeVersionPin}, {"disableUpgrades", disableAutomaticUpgrades},
 	} {
 		if _, supplied := rawSpec[control.field]; supplied && !h.internalUpgradeControl(featureGateContext, control.gate) {
-			writeAPIError(w, *channelInputError("spec."+control.field, "this upgrade control requires a non-production account grant"), h.logger)
+			writeAPIError(w, *channelInputError("spec."+control.field, "this upgrade control requires a non-production account grant", upgradeControlGrantRequired), h.logger)
 			return nil, errResponded
 		}
 	}

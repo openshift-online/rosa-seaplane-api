@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,6 +12,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/version"
+)
+
+var (
+	ErrUpgradeLegUnavailable     = errors.New("intermediate channel is unavailable")
+	ErrUpgradeLegNoDefault       = errors.New("has no eligible default release")
+	ErrUpgradeLegAcknowledgement = errors.New("requires acknowledgement")
+	ErrUpgradeLegWorkerSkew      = errors.New("would have unknown or N-3 version skew")
 )
 
 const ChannelNamespace = "seaplane-channels"
@@ -69,15 +77,15 @@ func ChannelHop(running, target string) (uint, string, error) {
 
 func ValidateUpgradeLeg(channel *Channel, acknowledgements []string, pools []NodePool, skipAcknowledgements bool) error {
 	if channel == nil {
-		return fmt.Errorf("intermediate channel is unavailable")
+		return ErrUpgradeLegUnavailable
 	}
 	if !channel.HasUsableDefault() {
-		return fmt.Errorf("%s has no eligible default release", channel.Name)
+		return fmt.Errorf("%s %w", channel.Name, ErrUpgradeLegNoDefault)
 	}
 	if !skipAcknowledgements {
 		for _, acknowledgement := range channel.Spec.RequiredAcknowledgements {
 			if !slices.Contains(acknowledgements, acknowledgement) {
-				return fmt.Errorf("%s requires acknowledgement %q", channel.Name, acknowledgement)
+				return fmt.Errorf("%s %w %q", channel.Name, ErrUpgradeLegAcknowledgement, acknowledgement)
 			}
 		}
 	}
@@ -95,7 +103,7 @@ func ValidateUpgradeSkew(channel string, pools []NodePool) error {
 		}
 		running, err := version.ParseSemantic(pool.Status.Version)
 		if err != nil || running.Major() != uint(major) || uint(minor) >= running.Minor()+3 {
-			return fmt.Errorf("%s cannot upgrade while node pool %s would have unknown or N-3 version skew", channel, pool.Name)
+			return fmt.Errorf("%s cannot upgrade while node pool %s %w", channel, pool.Name, ErrUpgradeLegWorkerSkew)
 		}
 	}
 	return nil

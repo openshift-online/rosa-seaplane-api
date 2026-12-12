@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -34,28 +35,41 @@ func TestUpgradeDesignDiscovery(t *testing.T) {
 
 func runDiscoveryExample(t *testing.T, cells []string) {
 	t.Helper()
-	id, detail := cells[0], cells[2]
+	situation, outcome := cells[1], cells[2]
+	const (
+		unlisted   = "Cincinnati stops listing stable-4.19"
+		disallowed = "GitOps drops `fast-4\\..*` while Cincinnati still lists fast-4.21"
+		both       = "Both of the above happen to one channel"
+		relisted   = "Cincinnati lists stable-4.19 again"
+		unreadable = "Cincinnati cannot be read"
+		partial    = "The allowlist holds only `stable-4\\.2`; Cincinnati lists stable-4.20"
+		closed     = "stable-4.19 is disabled, has no default, and its installs have closed"
+	)
 	name := "stable-4.19"
-	switch id {
-	case "51":
-		name = "stable-4.21"
-	case "52":
-		name = "candidate-4.22"
-	case "53", "59":
+	switch {
+	case strings.HasPrefix(situation, "Cincinnati lists ") && situation != relisted:
+		name = strings.TrimPrefix(situation, "Cincinnati lists ")
+	case situation == partial:
 		name = "stable-4.20"
-	case "55", "56":
+	case situation == disallowed || situation == both:
 		name = "fast-4.21"
+	case situation == unlisted || situation == relisted || situation == unreadable || situation == closed:
+	default:
+		t.Fatalf("unsupported discovery situation %q", situation)
 	}
-	_, major, minor, _ := api.ChannelMinor(name)
+	_, major, minor, ok := api.ChannelMinor(name)
+	if !ok {
+		t.Fatalf("invalid channel %q in discovery situation %q", name, situation)
+	}
 	rules := []ReleaseChannelRule{
 		{Match: `stable-4\.20`},
 		{Match: `stable-4\..*`, ZOffset: 1},
 		{Match: `fast-4\..*`, ChannelSpec: api.ChannelSpec{FeatureGates: []string{"fast-gate"}}},
 	}
-	if id == "59" {
+	if situation == partial {
 		rules = []ReleaseChannelRule{{Match: `stable-4\.2`}}
 	}
-	if id == "60" {
+	if situation == closed {
 		closed := metav1.NewTime(exampleEpoch.Add(-time.Hour))
 		rules[1].InstallsClosedDate = &closed
 	}
@@ -103,27 +117,59 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 		return channel
 	}
 	initial := reconcile(rules)
-	wantListed, wantAllowed := true, true
-	switch id {
-	case "52", "59":
-		if initial.Name != "" {
-			t.Errorf("%s unexpectedly created %s", detail, initial.Name)
-		}
-		return
-	case "54", "57", "60":
-		listed, wantListed = false, false
-	case "55":
-		rules, wantAllowed = rules[:2], false
-	case "56":
-		listed, wantListed, rules, wantAllowed = false, false, rules[:2], false
-	case "58":
+	switch situation {
+	case unlisted, relisted, closed:
+		listed = false
+	case disallowed:
+		rules = rules[:2]
+	case both:
+		listed, rules = false, rules[:2]
+	case unreadable:
 		reachable = false
 	}
 	channel := reconcile(rules)
-	if id == "57" {
+	if situation == relisted {
 		assertChannelCondition(t, channel, api.ChannelListed, metav1.ConditionFalse, "RemovedFromReleaseSource")
-		listed, wantListed = true, true
+		listed = true
 		channel = reconcile(rules)
+	}
+	wantListed, wantAllowed := true, true
+	wantPatch := 14
+	wantPage := false
+	switch outcome {
+	case "none: no entry matches", "none: a pattern must match the whole name":
+		if channel.Name != "" {
+			t.Fatalf("%s unexpectedly created %s", outcome, channel.Name)
+		}
+		return
+	case "exists and is enabled; Z-offset 1, from `stable-4\\..*`",
+		"`Listed` is True; it is enabled and its default is computed again":
+	case "exists and is enabled; Z-offset 0, because `stable-4\\.20` comes first":
+		wantPatch = 15
+	case "`Listed` is False, so it is disabled: no default, not selectable (`Disabled`); clusters on it stay; SRE paged if clusters use it":
+		wantListed, wantPage = false, true
+	case "`Allowed` is False, so it is disabled":
+		wantAllowed = false
+	case "both conditions are False; it is disabled":
+		wantListed, wantAllowed = false, false
+	case "`Selectable` is False with reason `Disabled`":
+		wantListed = false
+		if channel.Spec.InstallsClosedDate == nil || exampleEpoch.Before(channel.Spec.InstallsClosedDate.Time) {
+			t.Fatal("disabled must take precedence over closed installs")
+		}
+	case "conditions and default unchanged":
+		assertChannelCondition(t, channel, api.ChannelCatalogReady, metav1.ConditionFalse, "SourceUnreadable")
+		for _, kind := range []string{api.ChannelListed, api.ChannelAllowed, api.ChannelSelectable} {
+			if before, after := meta.FindStatusCondition(initial.Status.Conditions, kind), meta.FindStatusCondition(channel.Status.Conditions, kind); before == nil || !reflect.DeepEqual(before, after) {
+				t.Errorf("outage changed %s: before %+v, after %+v", kind, before, after)
+			}
+		}
+		if initial.Status.Default == nil || !reflect.DeepEqual(initial.Status.Default, channel.Status.Default) {
+			t.Fatal("outage changed the previous default")
+		}
+		return
+	default:
+		t.Fatalf("unsupported discovery outcome %q", outcome)
 	}
 	for kind, want := range map[string]bool{api.ChannelListed: wantListed, api.ChannelAllowed: wantAllowed} {
 		status := metav1.ConditionFalse
@@ -134,7 +180,7 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 	}
 	disabled := !wantListed || !wantAllowed
 	if channel.Disabled() != disabled || channel.Name != name {
-		t.Fatalf("%s: wrong existence or disabled status: %+v", detail, channel)
+		t.Fatalf("%s: wrong existence or disabled status: %+v", outcome, channel)
 	}
 	if disabled {
 		assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionFalse, "Disabled")
@@ -142,23 +188,13 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 			t.Fatalf("disabled channel retained a default: %+v", channel.Status.Default)
 		}
 	} else {
-		patch := 14
-		if id == "53" {
-			patch = 15
-		}
-		expected := fmt.Sprintf("%d.%d.%d", major, minor, patch)
+		expected := fmt.Sprintf("%d.%d.%d", major, minor, wantPatch)
 		assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionTrue, "DefaultAvailable")
 		if channel.Status.Default == nil || channel.Status.Default.Version != expected {
-			t.Errorf("%s: default = %+v, want %s", detail, channel.Status.Default, expected)
+			t.Errorf("%s: default = %+v, want %s", outcome, channel.Status.Default, expected)
 		}
 	}
-	if id == "58" {
-		assertChannelCondition(t, channel, api.ChannelCatalogReady, metav1.ConditionFalse, "SourceUnreadable")
-		if initial.Status.Default == nil || channel.Status.Default == nil || *initial.Status.Default != *channel.Status.Default {
-			t.Fatal("outage changed the previous default")
-		}
-	}
-	if id == "54" {
+	if wantPage {
 		cluster := newExampleCluster("example", name, "12")
 		status := cluster.Status
 		if err := db.Create(t.Context(), cluster); err != nil {

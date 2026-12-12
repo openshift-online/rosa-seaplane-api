@@ -27,8 +27,11 @@ func TestUpgradeDesignSlotOrder(t *testing.T) {
 
 func runSlotOrderExample(t *testing.T, cells []string) {
 	t.Helper()
-	id, outcome := cells[0], cells[2]
-	winner := strings.SplitN(outcome, ";", 2)[0]
+	winner, extra, _ := strings.Cut(cells[2], "; ")
+	warn := extra == "e is not waiting, and SRE is warned about it"
+	if extra != "" && !warn {
+		t.Fatalf("unsupported slot-order outcome %q", cells[2])
+	}
 	now := exampleEpoch
 	channel := newExampleChannel(exampleChannel, "15", exampleVersions())
 	destination := moveExampleChannel("eus-4.22", "4.22.1")
@@ -64,30 +67,30 @@ func runSlotOrderExample(t *testing.T, cells []string) {
 		cluster.Status.UpgradeQueue = queue
 		objects = append(objects, cluster)
 	}
-	switch id {
-	case "O1":
+	switch cells[1] {
+	case "a (3h), b (1h)":
 		addWaiting("a", 3*time.Hour, false, false, false)
 		addWaiting("b", time.Hour, false, false, false)
-	case "O2":
+	case "a (3h), b (1h, pinned)":
 		addWaiting("a", 3*time.Hour, false, false, false)
 		addWaiting("b", time.Hour, true, false, false)
-	case "O3":
+	case "a (3h), c (1h, EUS walk in progress)":
 		addWaiting("a", 3*time.Hour, false, false, false)
 		addWaiting("c", time.Hour, false, true, false)
-	case "O4":
+	case "b (1h, pinned), c (5h, EUS walk in progress)":
 		addWaiting("b", time.Hour, true, false, false)
 		addWaiting("c", 5*time.Hour, false, true, false)
-	case "O5":
+	case "a (2h), d (2h)":
 		addWaiting("d", 2*time.Hour, false, false, false)
 		addWaiting("a", 2*time.Hour, false, false, false)
-	case "O6":
+	case "a (3h); e is behind its channel target but has been unhealthy for 9 days":
 		addWaiting("a", 3*time.Hour, false, false, false)
 		addWaiting("e", 9*24*time.Hour, false, false, true)
-	case "O7":
+	case "a (3h), e (1h, pinned, unhealthy)":
 		addWaiting("a", 3*time.Hour, false, false, false)
 		addWaiting("e", time.Hour, true, false, true)
 	default:
-		t.Fatalf("unhandled slot-order row %s", id)
+		t.Fatalf("unsupported slot-order setup %q", cells[1])
 	}
 	db := exampleClient(t, objects...)
 	registry := prometheus.NewRegistry()
@@ -103,18 +106,18 @@ func runSlotOrderExample(t *testing.T, cells []string) {
 	if _, gotSlot := claims[winner]; !gotSlot || len(claims) != 1 {
 		t.Fatalf("%s: reservations = %+v, want %s (%s)", cells[1], claims, winner, cells[3])
 	}
-	if warned := exampleSeries(t, registry, "seaplane_cluster_upgrade_unhealthy", map[string]string{"uuid": "e"}); warned != (id == "O6") {
-		t.Errorf("unhealthy upgrade warning = %t, want %t", warned, id == "O6")
+	if warned := exampleSeries(t, registry, "seaplane_cluster_upgrade_unhealthy", map[string]string{"uuid": "e"}); warned != warn {
+		t.Errorf("unhealthy upgrade warning = %t, want %t", warned, warn)
 	}
-	if id == "O6" || id == "O7" {
+	if warn || winner == "e" {
 		var e api.Cluster
 		if err := db.Get(t.Context(), client.ObjectKey{Namespace: "account", Name: "e"}, &e); err != nil {
 			t.Fatal(err)
 		}
-		if id == "O6" && (e.Status.Upgrade != nil || e.Status.UpgradeQueue == nil || e.Status.UpgradeQueue.WaitingSince != nil) {
+		if warn && (e.Status.Upgrade != nil || e.Status.UpgradeQueue == nil || e.Status.UpgradeQueue.WaitingSince != nil) {
 			t.Error("unhealthy unpinned cluster joined the queue")
 		}
-		if id == "O7" && (e.Status.Upgrade == nil || e.Status.Upgrade.Target.Version != "4.20.14") {
+		if winner == "e" && (e.Status.Upgrade == nil || e.Status.Upgrade.Target.Version != "4.20.14") {
 			t.Error("unhealthy pinned cluster did not start at its exact pin")
 		}
 	}

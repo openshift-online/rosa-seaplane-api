@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -20,6 +22,21 @@ const (
 	clusterUpgradeVersionPin = "ClusterUpgradeVersionPin"
 	disableAutomaticUpgrades = "DisableAutomaticUpgrades"
 	privateUpgradeChannels   = "PrivateUpgradeChannels"
+)
+
+const (
+	channelRequired                metav1.CauseType = "ChannelRequired"
+	channelUnavailable             metav1.CauseType = "ChannelUnavailable"
+	channelInstallsClosed          metav1.CauseType = "ChannelInstallsClosed"
+	channelGrantRequired           metav1.CauseType = "ChannelGrantRequired"
+	channelNoDefault               metav1.CauseType = "ChannelNoDefault"
+	channelHopUnsupported          metav1.CauseType = "ChannelHopUnsupported"
+	channelAcknowledgementRequired metav1.CauseType = "ChannelAcknowledgementRequired"
+	channelWorkerSkew              metav1.CauseType = "ChannelWorkerSkew"
+	intermediateChannelUnavailable metav1.CauseType = "IntermediateChannelUnavailable"
+	upgradeControlGrantRequired    metav1.CauseType = "UpgradeControlGrantRequired"
+	releaseInputsConflict          metav1.CauseType = "ReleaseInputsConflict"
+	pinReleaseUnknown              metav1.CauseType = "PinReleaseUnknown"
 )
 
 func (h *ClusterHandler) ListChannels(w http.ResponseWriter, r *http.Request) {
@@ -64,35 +81,45 @@ func (h *ClusterHandler) ListChannels(w http.ResponseWriter, r *http.Request) {
 }
 
 func channelSelectable(channel *v1.Channel, gates validation.FeatureGateContext, internal bool, now time.Time) bool {
-	if channel.Disabled() || !channel.DeletionTimestamp.IsZero() || (channel.Spec.InstallsClosedDate != nil && !now.Before(channel.Spec.InstallsClosedDate.Time)) {
-		return false
+	return channelSelectionCause(channel, gates, internal, now) == ""
+}
+
+func channelSelectionCause(channel *v1.Channel, gates validation.FeatureGateContext, internal bool, now time.Time) metav1.CauseType {
+	if channel.Disabled() || !channel.DeletionTimestamp.IsZero() {
+		return channelUnavailable
+	}
+	if channel.Spec.InstallsClosedDate != nil && !now.Before(channel.Spec.InstallsClosedDate.Time) {
+		return channelInstallsClosed
 	}
 	group, _, _, _ := v1.ChannelMinor(channel.Name)
 	private := group == "nightly" || group == "candidate" || strings.HasPrefix(channel.Name, "private-")
 	if private && (!internal || !gates.IsGateGranted(privateUpgradeChannels)) {
-		return false
+		return channelGrantRequired
 	}
 	for _, gate := range channel.Spec.FeatureGates {
 		if !gates.IsGateEnabled(gate) {
-			return false
+			return channelGrantRequired
 		}
 	}
-	return true
+	return ""
 }
 
-func channelInputError(field, reason string) *APIError {
-	apiErr := ErrClusterValidation.WithErrors(validation.ValidationErrors{&validation.ValidationError{Field: field, Reason: reason}})
+func channelInputError(field, message string, cause metav1.CauseType) *APIError {
+	apiErr := ErrClusterValidation.WithErrors([]metav1.StatusCause{{Field: field, Type: cause, Message: message}})
 	return &apiErr
 }
 
 func (h *ClusterHandler) selectableChannel(ctx context.Context, name string, gates validation.FeatureGateContext) (*v1.Channel, *APIError) {
 	channel, err := h.db.GetChannel(ctx, name)
-	if seaplanedb.IsNotFound(err) || (err == nil && !channelSelectable(channel, gates, h.upgradeTestControls, time.Now())) {
-		return nil, channelInputError("spec.channel", "channel is unavailable")
+	if seaplanedb.IsNotFound(err) {
+		return nil, channelInputError("spec.channel", "channel is unavailable", channelUnavailable)
 	}
 	if err != nil {
 		h.logger.Error("get regional channel", "error", err)
 		return nil, &ErrClusterUpdateFailed
+	}
+	if cause := channelSelectionCause(channel, gates, h.upgradeTestControls, time.Now()); cause != "" {
+		return nil, channelInputError("spec.channel", "channel is unavailable", cause)
 	}
 	return channel, nil
 }
@@ -103,24 +130,24 @@ func (h *ClusterHandler) internalUpgradeControl(gates validation.FeatureGateCont
 
 func (h *ClusterHandler) resolveInstallRelease(ctx context.Context, cluster *v1.Cluster, gates validation.FeatureGateContext, imageProvided bool) *APIError {
 	if cluster.Spec.Channel == "" {
-		return channelInputError("spec.channel", "select an upgrade channel")
+		return channelInputError("spec.channel", "select an upgrade channel", channelRequired)
 	}
 	channel, apiErr := h.selectableChannel(ctx, cluster.Spec.Channel, gates)
 	if apiErr != nil {
 		return apiErr
 	}
 	if !channel.HasUsableDefault() {
-		return channelInputError("spec.channel", "channel has no installable default release")
+		return channelInputError("spec.channel", "channel has no installable default release", channelNoDefault)
 	}
 	if cluster.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
-		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant")
+		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant", upgradeControlGrantRequired)
 	}
 	if imageProvided {
 		if cluster.Spec.PinVersion != "" {
-			return channelInputError("spec.pinVersion", "a raw release image and a version pin are mutually exclusive")
+			return channelInputError("spec.pinVersion", "a raw release image and a version pin are mutually exclusive", releaseInputsConflict)
 		}
 		if !h.internalUpgradeControl(gates, rawInstallReleaseImage) {
-			return channelInputError("spec.hostedCluster.release.image", "a raw release image requires a non-production account grant")
+			return channelInputError("spec.hostedCluster.release.image", "a raw release image requires a non-production account grant", upgradeControlGrantRequired)
 		}
 		return nil
 	}
@@ -139,7 +166,7 @@ func (h *ClusterHandler) resolveInstallRelease(ctx context.Context, cluster *v1.
 
 func (h *ClusterHandler) resolveVersionPin(ctx context.Context, pin string, gates validation.FeatureGateContext) (v1.ChannelRelease, *APIError) {
 	if !h.internalUpgradeControl(gates, clusterUpgradeVersionPin) {
-		return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "a version pin requires a non-production account grant")
+		return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "a version pin requires a non-production account grant", upgradeControlGrantRequired)
 	}
 	if pin == "" {
 		return v1.ChannelRelease{}, nil
@@ -152,7 +179,7 @@ func (h *ClusterHandler) resolveVersionPin(ctx context.Context, pin string, gate
 	if release := v1.RegionalChannelReleases(channels)[pin]; release.Image != "" {
 		return release, nil
 	}
-	return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "pin does not resolve to a known release image")
+	return v1.ChannelRelease{}, channelInputError("spec.pinVersion", "pin does not resolve to a known release image", pinReleaseUnknown)
 }
 
 func setVersionPin(cluster *v1.Cluster, version string) {
@@ -168,10 +195,10 @@ func setVersionPin(cluster *v1.Cluster, version string) {
 
 func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated *v1.Cluster, gates validation.FeatureGateContext) *APIError {
 	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
-		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant")
+		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant", upgradeControlGrantRequired)
 	}
 	if old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image {
-		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install")
+		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install", metav1.CauseTypeFieldValueInvalid)
 	}
 	if updated.Spec.PinVersion != old.Labels[v1.PinVersionLabel] {
 		pinned, apiErr := h.resolveVersionPin(ctx, updated.Spec.PinVersion, gates)
@@ -189,18 +216,18 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 		return nil
 	}
 	if target == "" {
-		return channelInputError("spec.channel", "an enrolled cluster must select a channel")
+		return channelInputError("spec.channel", "an enrolled cluster must select a channel", channelRequired)
 	}
 	final, apiErr := h.selectableChannel(ctx, target, gates)
 	if apiErr != nil {
 		return apiErr
 	}
 	if !final.HasUsableDefault() {
-		return channelInputError("spec.channel", "channel has no eligible default release")
+		return channelInputError("spec.channel", "channel has no eligible default release", channelNoDefault)
 	}
 	hops, intermediateName, err := v1.ChannelHop(cluster.Status.Version, target)
 	if err != nil {
-		return channelInputError("spec.channel", err.Error())
+		return channelInputError("spec.channel", err.Error(), channelHopUnsupported)
 	}
 	if hops == 0 {
 		return nil
@@ -212,20 +239,30 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 	}
 	if intermediateName != "" {
 		intermediate, err := h.db.GetChannel(ctx, intermediateName)
-		if seaplanedb.IsNotFound(err) {
-			return channelInputError("spec.channel", "intermediate channel is unavailable")
-		}
-		if err != nil {
+		if err != nil && !seaplanedb.IsNotFound(err) {
 			return &ErrClusterUpdateFailed
 		}
 		if err := v1.ValidateUpgradeLeg(intermediate, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
-			return channelInputError("spec.channel", err.Error())
+			return upgradeLegInputError(err)
 		}
 	}
 	if err := v1.ValidateUpgradeLeg(final, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
-		return channelInputError("spec.channel", err.Error())
+		return upgradeLegInputError(err)
 	}
 	return nil
+}
+
+func upgradeLegInputError(err error) *APIError {
+	cause := metav1.CauseTypeFieldValueInvalid
+	switch {
+	case errors.Is(err, v1.ErrUpgradeLegUnavailable), errors.Is(err, v1.ErrUpgradeLegNoDefault):
+		cause = intermediateChannelUnavailable
+	case errors.Is(err, v1.ErrUpgradeLegAcknowledgement):
+		cause = channelAcknowledgementRequired
+	case errors.Is(err, v1.ErrUpgradeLegWorkerSkew):
+		cause = channelWorkerSkew
+	}
+	return channelInputError("spec.channel", err.Error(), cause)
 }
 
 func (h *ClusterHandler) eligibleChannels(ctx context.Context, cluster *v1.Cluster) map[string]string {

@@ -3,6 +3,8 @@ package handlers
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +36,8 @@ func TestUpgradeDesignChannelMoves(t *testing.T) {
 		}
 		t.Run(cells[0], func(t *testing.T) { testChannelMoveExample(t, cells) })
 	}
-	if count == 0 {
-		t.Fatal("document has no channel change examples")
+	if count != 21 {
+		t.Fatalf("read %d channel change rows, want M1–M21", count)
 	}
 }
 
@@ -68,12 +70,14 @@ func testChannelMoveExample(t *testing.T, cells []string) {
 	ack := []string{"target-ack", "intermediate-ack"}
 	closed := metav1.NewTime(time.Now().Add(-time.Hour))
 	admin := strings.HasPrefix(situation, "SRE override;")
+	var selectionCause metav1.CauseType
 	switch situation {
 	case "–":
 	case "no acknowledgements given", "a required acknowledgement is missing", "SRE override; a required acknowledgement is missing":
 		ack = nil
 	case "fast-4.20 has no Default Z":
 		final.Status.Default = nil
+		selectionCause = "ChannelNoDefault"
 	case "a node pool runs 4.18", "SRE override; a node pool runs 4.18":
 		pool.Status.Version = "4.18.1"
 	case "a node pool reports no version":
@@ -82,9 +86,11 @@ func testChannelMoveExample(t *testing.T, cells []string) {
 		pool = nil
 	case "the account lacks the channel's feature gate":
 		final.Spec.FeatureGates = []string{"PrivateUpgradeChannels"}
+		selectionCause = "ChannelGrantRequired"
 	case "stable-4.21's installs have closed":
 		if final.Name == intermediate.Name {
 			final.Spec.InstallsClosedDate = &closed
+			selectionCause = "ChannelInstallsClosed"
 		} else {
 			intermediate.Spec.InstallsClosedDate = &closed
 		}
@@ -118,10 +124,38 @@ func testChannelMoveExample(t *testing.T, cells []string) {
 	} else {
 		result = handler.validateChannelUpdate(ctx, cluster, updated, gates)
 	}
-	if (result != nil) != (expected == "rejected") {
-		t.Errorf("%s: channel validation = %+v, want %s (%s)", cells[0], result, expected, cells[6])
+	switch expected {
+	case "no change", "accepted", "accepted; the upgrade to 4.20.14 finishes first":
+		if result != nil {
+			t.Fatalf("channel validation = %+v, want %s (%s)", result, expected, cells[6])
+		}
+	case "rejected":
+		if result == nil {
+			t.Fatalf("accepted move that should fail under %s", cells[6])
+		}
+		rule := firstExampleRule(cells[6])
+		if rule == "C9" && admin && cells[6] == "C9, C6" {
+			// C9 skips acknowledgements only. C6 must still reject this move.
+			rule = "C6"
+		}
+		cause := map[string]metav1.CauseType{
+			"C1": selectionCause,
+			"C3": "ChannelHopUnsupported",
+			"C4": "ChannelAcknowledgementRequired",
+			"C5": "IntermediateChannelUnavailable",
+			"C6": "ChannelWorkerSkew",
+		}[rule]
+		if cause == "" {
+			t.Fatalf("no rejection cause for %s in %q", rule, situation)
+		}
+		response := httptest.NewRecorder()
+		writeAPIError(response, *result, logger)
+		if response.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("channel validation returned %d: %s", response.Code, response.Body)
+		}
+		assertUpgradeRejection(t, response, "spec.channel", cause)
+	default:
+		t.Fatalf("unsupported move result %q", expected)
 	}
-	if cluster.Status.Upgrade != nil && (updated.Status.Upgrade == nil || updated.Status.Upgrade.Target != cluster.Status.Upgrade.Target) {
-		t.Error("channel change replaced an active attempt")
-	}
+	// The operator's in-flight timeline checks that it finishes the old target.
 }

@@ -2,17 +2,20 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	v1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/api/v1alpha1/public"
 	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -31,27 +34,45 @@ func TestClusterChannelsListAndInstall(t *testing.T) {
 	missing := channel.DeepCopy()
 	missing.Name = "eus-4.20"
 	missing.Status.Default = nil
-	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel, private, closed, missing).Build()
+	disabled := channel.DeepCopy()
+	disabled.Name = "stable-alt-4.20"
+	disabled.Status.Conditions = []metav1.Condition{{Type: v1.ChannelAllowed, Status: metav1.ConditionFalse}}
+	channels := []client.Object{channel, private, closed, missing, disabled}
+	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channels...).Build()
 	logger := slog.Default()
 	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 	ctx := testContext(testAccountID)
 	list := httptest.NewRecorder()
 	h.ListChannels(list, httptest.NewRequest(http.MethodGet, "/api/v0/channels", nil).WithContext(ctx))
-	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), channel.Name) || strings.Contains(list.Body.String(), private.Name) || strings.Contains(list.Body.String(), closed.Name) || strings.Contains(list.Body.String(), missing.Name) {
+	var listing public.ChannelListing
+	if err := json.Unmarshal(list.Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(listing.Items))
+	for _, item := range listing.Items {
+		got = append(got, item.Name)
+	}
+	slices.Sort(got)
+	if list.Code != http.StatusOK || !slices.Equal(got, []string{channel.Name, testDefaultChannel}) {
 		t.Fatalf("list channels returned %d: %s", list.Code, list.Body)
 	}
+	// I24: submitting a channel outside the selectable list cannot create a
+	// cluster, including a disabled channel with a stale default.
 	for _, tc := range []struct {
 		name, channel, image string
 		want                 int
+		field                string
+		cause                metav1.CauseType
 	}{
 		{name: "default", channel: channel.Name, want: http.StatusCreated},
-		{name: "raw-image", channel: channel.Name, image: "example.test/other:1", want: http.StatusUnprocessableEntity},
-		{name: "missing-target", channel: missing.Name, want: http.StatusUnprocessableEntity},
-		{name: "closed", channel: closed.Name, want: http.StatusUnprocessableEntity},
-		{name: "private", channel: private.Name, want: http.StatusUnprocessableEntity},
+		{name: "raw-image", channel: channel.Name, image: "example.test/other:1", want: http.StatusUnprocessableEntity, field: "spec.hostedCluster.release.image", cause: "UpgradeControlGrantRequired"},
+		{name: "missing-target", channel: missing.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelNoDefault"},
+		{name: "closed", channel: closed.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelInstallsClosed"},
+		{name: "private", channel: private.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelGrantRequired"},
+		{name: "disabled", channel: disabled.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelUnavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel, private, closed, missing).Build()
+			db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channels...).Build()
 			h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 			spec := map[string]any{
 				"channel": tc.channel, "dnsReservationId": testDNSReservationUID,
@@ -63,11 +84,15 @@ func TestClusterChannelsListAndInstall(t *testing.T) {
 			if response.Code != tc.want {
 				t.Fatalf("create returned %d, want %d: %s", response.Code, tc.want, response.Body)
 			}
-			if tc.want == http.StatusCreated {
-				var stored v1.Cluster
-				if err := db.Get(ctx, client.ObjectKey{Namespace: "account-" + testAccountID, Name: tc.name}, &stored); err != nil || stored.Spec.HostedCluster.Release.Image != channel.Status.Default.Image {
-					t.Fatalf("stored image = %q, err = %v", stored.Spec.HostedCluster.Release.Image, err)
+			var stored v1.Cluster
+			err := db.Get(ctx, client.ObjectKey{Namespace: "account-" + testAccountID, Name: tc.name}, &stored)
+			if tc.cause != "" {
+				assertUpgradeRejection(t, response, tc.field, tc.cause)
+				if !apierrors.IsNotFound(err) {
+					t.Fatalf("rejected install should leave no cluster, get returned %v", err)
 				}
+			} else if err != nil || stored.Spec.Channel != channel.Name || stored.Spec.HostedCluster.Release.Image != channel.Status.Default.Image {
+				t.Fatalf("stored channel = %q, image = %q, err = %v", stored.Spec.Channel, stored.Spec.HostedCluster.Release.Image, err)
 			}
 		})
 	}

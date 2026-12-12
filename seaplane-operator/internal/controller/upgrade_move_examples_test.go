@@ -228,6 +228,12 @@ func (s *eolExample) setRunning(t *testing.T, patch string) {
 }
 
 func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
+	const (
+		eus                = "eus-4.20 is dying; the cluster runs its Default Z; stable-4.21 has a Default Z"
+		lateNotice         = "the notice is still undelivered and D − 30d has passed"
+		pastDeadline       = "D has passed, and the cluster is still on stable-4.20 for any reason"
+		nextWithoutDefault = "stable-4.21 has no Default Z"
+	)
 	count := 0
 	for _, row := range upgradeExampleRows(t, upgradeExampleDocument(t)) {
 		if row.table != "flips" {
@@ -235,76 +241,85 @@ func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
 		}
 		count++
 		t.Run(row.cells[0], func(t *testing.T) {
-			id, outcome, sre := row.cells[0], row.cells[2], row.cells[3]
-			s := newEOLExample(t, id == "F10")
+			id, situation, outcome, sre := row.cells[0], row.cells[1], row.cells[2], row.cells[3]
+			s := newEOLExample(t, situation == eus)
 			s.now = exampleEpoch.Add(-40 * exampleDay)
-			if id == "F9" || id == "F11" {
+			if situation == lateNotice || situation == pastDeadline {
 				s.notifier.err = errors.New("notifications unavailable")
 			}
 			s.reconcile(t)
 			s.now = exampleEpoch.Add(-10 * exampleDay)
-			switch id {
-			case "F1", "F9", "F10":
-			case "F2":
+			switch situation {
+			case "runs 4.20.15", lateNotice, eus:
+			case "runs 4.20.16; 4.20.16 was excluded after the cluster reached it, so the Default Z is 4.20.15":
 				s.setRunning(t, "16")
 				s.dying.Status.ExcludedVersions = []string{"4.20.16"}
 				if err := s.db.Status().Update(t.Context(), s.dying); err != nil {
 					t.Fatal(err)
 				}
-			case "F3":
+			case "runs 4.20.13 and waits for a free slot":
 				s.setRunning(t, "13")
-			case "F4":
+			case "an upgrade to 4.20.15 is in flight":
 				s.setRunning(t, "13")
 				s.runScheduler(t)
-			case "F5":
+			case "pinned to 4.20.13":
 				s.cluster.Labels = map[string]string{api.PinVersionLabel: "4.20.13"}
 				if err := s.db.Update(t.Context(), s.cluster); err != nil {
 					t.Fatal(err)
 				}
 				s.setRunning(t, "13")
-			case "F6", "F7":
+			case "every remaining Z in stable-4.20 is excluded, so it has no Default Z", nextWithoutDefault:
 				unavailable := s.dying
-				if id == "F7" {
+				if situation == nextWithoutDefault {
 					unavailable = s.next
 				}
 				unavailable.Status.Default = nil
 				if err := s.db.Status().Update(t.Context(), unavailable); err != nil {
 					t.Fatal(err)
 				}
-			case "F8":
+			case "a node pool runs 4.18":
 				s.pool.Status.Version = "4.18.1"
 				if err := s.db.Update(t.Context(), s.pool); err != nil {
 					t.Fatal(err)
 				}
-			case "F11":
+			case pastDeadline:
 				s.now = exampleEpoch.Add(exampleDay)
-			case "F12":
+			case "the customer already moved the cluster to stable-4.21":
 				s.cluster.Spec.Channel = s.next.Name
 				if err := s.db.Update(t.Context(), s.cluster); err != nil {
 					t.Fatal(err)
 				}
 			default:
-				t.Fatalf("unhandled flip decision %s", id)
+				t.Fatalf("unsupported flip situation %q", situation)
 			}
 			s.reconcile(t)
 			wantChannel := s.dying.Name
-			if strings.HasPrefix(outcome, "moved") || id == "F12" {
-				wantChannel = s.next.Name
+			switch outcome {
+			case "moved to stable-4.21", "nothing happens; it is not on a dying channel":
+				wantChannel = "stable-4.21"
+			case "moved to eus-4.22, walking through stable-4.21":
+				wantChannel = "eus-4.22"
+			case "stays", "no flip time; stays", "stays until it reaches 4.20.15, then moves", "stays until it soaks, then moves":
+			default:
+				t.Fatalf("unsupported flip outcome %q", outcome)
+			}
+			if sre != "–" && sre != "page" {
+				t.Fatalf("unsupported SRE expectation %q", sre)
 			}
 			if s.cluster.Spec.Channel != wantChannel || s.page(t) != (sre == "page") {
 				t.Errorf("%s channel = %s, page = %t; want %s and %s", id, s.cluster.Spec.Channel, s.page(t), outcome, sre)
 			}
-			if id == "F9" && (s.cluster.Status.EOLNotice == nil || !s.cluster.Status.EOLNotice.ScheduledAt.IsZero()) {
+			if outcome == "no flip time; stays" && (s.cluster.Status.EOLNotice == nil || !s.cluster.Status.EOLNotice.ScheduledAt.IsZero()) {
 				t.Error("an undelivered notice produced a flip time")
 			}
-			if id == "F10" {
+			if outcome == "moved to eus-4.22, walking through stable-4.21" {
 				s.runScheduler(t)
 				if s.cluster.Status.Upgrade == nil || s.cluster.Status.Upgrade.Target != *s.intermediate.Status.Default {
 					t.Error("the EUS flip did not start at the intermediate channel")
 				}
 			}
-			if id == "F3" || id == "F4" {
-				if id == "F3" {
+			if outcome == "stays until it reaches 4.20.15, then moves" || outcome == "stays until it soaks, then moves" {
+				if outcome == "stays until it reaches 4.20.15, then moves" {
 					s.runScheduler(t)
 				}
 				reportMoveExampleHealth(t, s.db, s.cluster, *s.dying.Status.Default, s.now)
@@ -317,8 +332,8 @@ func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
 			}
 		})
 	}
-	if count == 0 {
-		t.Fatal("document has no EOL flip decision rows")
+	if count != 12 {
+		t.Fatalf("read %d flip decisions, want F1–F12", count)
 	}
 }
 

@@ -251,6 +251,86 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 	}
 }
 
+// Exercise the shared slot when a channel move, exclusion, and deletion
+// overlap an EUS walk (I1–I4, I7 and C7–C8).
+func TestUpgradeDesignMixedFleet(t *testing.T) {
+	stable := newExampleChannel(exampleChannel, "14", exampleVersions())
+	fast := newExampleChannel("fast-4.20", "13", exampleVersions())
+	intermediate := moveExampleChannel("stable-4.21", "4.21.7")
+	destination := moveExampleChannel("eus-4.22", "4.22.1")
+	walker := newExampleCluster("walker", stable.Name, "13")
+	other := newExampleCluster("other", fast.Name, "13")
+	ctx := t.Context()
+	db := exampleClient(t, stable, fast, intermediate, destination, walker, other)
+	s := upgradeTimeline{db: db, now: exampleEpoch}
+	s.restart()
+	checkSlot := func(holder *api.Cluster, channel string, release api.ChannelRelease) {
+		t.Helper()
+		claims, _ := s.reconcile(t)
+		if holder == nil {
+			if len(claims) != 0 {
+				t.Fatalf("want empty capacity, got %+v", claims)
+			}
+			return
+		}
+		claim := claims[string(holder.UID)]
+		if len(claims) != 1 || claim.Channel != channel || claim.Target != release {
+			t.Fatalf("want %s to hold the only slot for %s on %s, got %+v", holder.Name, release.Version, channel, claims)
+		}
+		if err := db.Get(ctx, client.ObjectKeyFromObject(holder), holder); err != nil {
+			t.Fatal(err)
+		}
+		if holder.Status.Upgrade == nil || !sameUpgrade(*holder.Status.Upgrade, claim) || holder.Spec.HostedCluster.Release.Image != release.Image {
+			t.Fatalf("%s: claim, persisted attempt and desired image disagree", holder.Name)
+		}
+	}
+
+	original := *stable.Status.Default
+	checkSlot(walker, stable.Name, original)
+	walker.Spec.Channel = destination.Name
+	if err := db.Update(ctx, walker); err != nil {
+		t.Fatal(err)
+	}
+	fallback, fastTarget := exampleRelease("13"), exampleRelease("15")
+	stable.Status.Default, stable.Status.ExcludedVersions = &fallback, []string{original.Version}
+	fast.Status.Default = &fastTarget
+	for _, channel := range []*api.Channel{stable, fast} {
+		if err := db.Status().Update(ctx, channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.now = s.now.Add(time.Second)
+	checkSlot(walker, stable.Name, original)
+	reportMoveExampleHealth(t, db, walker, original, s.now)
+	s.now = s.now.Add(s.r.MinReady)
+	checkSlot(other, fast.Name, fastTarget)
+
+	if err := db.Delete(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	s.now = s.now.Add(time.Second)
+	checkSlot(walker, destination.Name, *intermediate.Status.Default)
+	if !exampleSeries(t, s.reg, "seaplane_channel_upgrades_started", map[string]string{"channel": fast.Name, "version": fastTarget.Version}) {
+		t.Fatal("deleting the fast cluster lost its recorded upgrade start")
+	}
+	for _, leg := range []*api.Channel{intermediate, destination} {
+		reportMoveExampleHealth(t, db, walker, *leg.Status.Default, s.now)
+		s.now = s.now.Add(s.r.MinReady)
+		checkSlot(nil, "", api.ChannelRelease{})
+		if leg == intermediate {
+			s.now = s.now.Add(time.Second)
+			checkSlot(walker, destination.Name, *destination.Status.Default)
+		}
+	}
+	if err := db.Get(ctx, client.ObjectKeyFromObject(walker), walker); err != nil {
+		t.Fatal(err)
+	}
+	if walker.Spec.Channel != destination.Name || walker.Status.Version != destination.Status.Default.Version ||
+		walker.Status.Upgrade == nil || walker.Status.Upgrade.SoakedAt == nil {
+		t.Fatalf("cluster did not settle on the EUS destination: %+v", walker.Status)
+	}
+}
+
 func exampleStallSeries(t *testing.T, reg *prometheus.Registry) map[[3]string]int {
 	t.Helper()
 	families, err := reg.Gather()

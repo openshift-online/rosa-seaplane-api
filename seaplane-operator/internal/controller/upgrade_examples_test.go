@@ -16,6 +16,7 @@ import (
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,7 +25,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-const exampleChannel = "stable-4.20"
+const (
+	exampleChannel         = "stable-4.20"
+	workingUpgradeExamples = "../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md"
+)
 
 var exampleEpoch = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 
@@ -42,7 +46,7 @@ func upgradeExampleDocument(t *testing.T) string {
 		return string(doc)
 	}
 	// Prefer the working design when the two worktrees are siblings.
-	doc, err := os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md")
+	doc, err := os.ReadFile(workingUpgradeExamples)
 	if os.IsNotExist(err) {
 		return exampleTables
 	}
@@ -57,29 +61,38 @@ type upgradeExampleRow struct {
 	cells []string
 }
 
-// Only the fixed table columns are inputs. The design citations remain prose.
 func upgradeExampleRows(t *testing.T, document string) []upgradeExampleRow {
+	t.Helper()
+	return readUpgradeExampleRows(t, document, false)
+}
+
+// Only the fixed table columns are inputs. The design citations remain prose.
+func readUpgradeExampleRows(t *testing.T, document string, includeHeaders bool) []upgradeExampleRow {
 	t.Helper()
 	timelineHeading := regexp.MustCompile(`^#{3,4} (T[0-9]+):`)
 	var rows []upgradeExampleRow
 	var table string
 	var columns int
-	defaultPart := false
+	var part string
 	for line := range strings.SplitSeq(document, "\n") {
 		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") || strings.HasPrefix(line, "#### ") {
 			table = ""
 			if strings.HasPrefix(line, "## ") {
-				defaultPart = strings.HasPrefix(line, "## Part 1:")
+				part, _, _ = strings.Cut(line, ":")
 			}
 			switch {
-			case line == "### Examples" && defaultPart:
+			case line == "### Examples" && part == "## Part 1":
 				table, columns = "default", 7
+			case line == "### Examples" && part == "## Part 4":
+				table, columns = "ci", 4
 			case line == "### Channel discovery":
 				table, columns = "discovery", 4
 			case line == "### Nightly and candidate examples":
 				table, columns = "prerelease", 5
 			case line == "### Slot order examples":
 				table, columns = "order", 4
+			case line == "### Install examples":
+				table, columns = "install", 4
 			case line == "### Channel change examples":
 				table, columns = "moves", 7
 			case line == "#### Flip decisions":
@@ -98,19 +111,42 @@ func upgradeExampleRows(t *testing.T, document string) []upgradeExampleRow {
 		if table == "" || !strings.HasPrefix(line, "| ") {
 			continue
 		}
-		cells := strings.SplitN(strings.Trim(line, "|"), "|", columns)
+		cells := strings.Split(strings.Trim(line, "|"), "|")
 		if len(cells) != columns {
 			t.Fatalf("%s: expected %d columns in %s", table, columns, line)
 		}
 		for i := range cells {
 			cells[i] = strings.TrimSpace(cells[i])
 		}
-		if cells[0] == "#" || cells[0] == "Time" || strings.Trim(cells[0], "-") == "" || (table == "discovery" && len(cells[0]) > 2) {
+		if strings.Trim(cells[0], "-") == "" || (table == "discovery" && len(cells[0]) > 2) {
+			continue
+		}
+		if !includeHeaders && (cells[0] == "#" || cells[0] == "Time") {
 			continue
 		}
 		rows = append(rows, upgradeExampleRow{table: table, cells: cells})
 	}
 	return rows
+}
+
+func TestUpgradeDesignSnapshot(t *testing.T) {
+	doc, err := os.ReadFile(workingUpgradeExamples)
+	if os.IsNotExist(err) {
+		t.Skip("sibling upgrade design worktree is absent")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, snapshot := readUpgradeExampleRows(t, string(doc), true), readUpgradeExampleRows(t, exampleTables, true)
+	for i := 0; i < min(len(live), len(snapshot)); i++ {
+		if !reflect.DeepEqual(live[i], snapshot[i]) {
+			t.Fatalf("update testdata/cluster-upgrades-examples.md: %s row %s\nworking design: %q\nembedded copy:  %q",
+				live[i].table, live[i].cells[0], live[i].cells, snapshot[i].cells)
+		}
+	}
+	if len(live) != len(snapshot) {
+		t.Fatalf("update testdata/cluster-upgrades-examples.md: working design has %d rows, embedded copy has %d", len(live), len(snapshot))
+	}
 }
 
 func exampleClient(t *testing.T, objects ...client.Object) client.Client {
@@ -149,7 +185,12 @@ func TestUpgradeDesignDefault(t *testing.T) {
 			continue
 		}
 		count++
-		t.Run("row_"+row.cells[0], func(t *testing.T) { runDefaultExample(t, row.cells) })
+		t.Run("row_"+row.cells[0], func(t *testing.T) {
+			runDefaultExample(t, row.cells, "")
+			if strings.Contains(row.cells[1], "excluded") {
+				t.Run("platform_risk", func(t *testing.T) { runDefaultExample(t, row.cells, "^ROSA$") })
+			}
+		})
 	}
 	if count == 0 {
 		t.Fatal("document has no Default Z rows")
@@ -160,7 +201,7 @@ var exampleAge = regexp.MustCompile(`([0-9]+) days? old`)
 var exampleReleaseItem = regexp.MustCompile(`[0-9]+(?: _\([^)]*\)_)?`)
 var examplePreviousDefault = regexp.MustCompile(`^_\(Cincinnati unreachable; the default was ([0-9]+)\)_$`)
 
-func runDefaultExample(t *testing.T, cells []string) {
+func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 	t.Helper()
 	id, releases, offset, days, floor, want, rules := cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]
 	channel := newExampleChannel(exampleChannel, "99", nil)
@@ -228,11 +269,15 @@ func runDefaultExample(t *testing.T, cells []string) {
 		exampleInt(t, floor)
 		floor = exampleRelease(floor).Version
 	}
+	matchingRule := "Always"
+	if platformRisk != "" {
+		matchingRule = "PromQL"
+	}
 	graph, err := json.Marshal(map[string]any{
 		"nodes": nodes,
 		"conditionalEdges": []any{map[string]any{
 			"edges": edges,
-			"risks": []any{map[string]any{"name": "ROSA", "matchingRules": []any{map[string]string{"type": "Always"}}}},
+			"risks": []any{map[string]any{"name": "ROSA", "matchingRules": []any{map[string]string{"type": matchingRule}}}},
 		}},
 	})
 	if err != nil {
@@ -250,8 +295,9 @@ func runDefaultExample(t *testing.T, cells []string) {
 	channel.Spec.MinVersion = floor
 	catalog, err := NewReleaseCatalog(ReleaseCatalogConfig{
 		CincinnatiURL: "https://cincinnati.example", DiscoveryChannels: streams,
-		Rules:             []ReleaseChannelRule{{Match: `(?:stable|fast)-4\.20`, ZOffset: exampleInt(t, offset), ChannelSpec: channel.Spec}},
-		RegionalDayOffset: exampleInt(t, days), Evidence: evidence,
+		PlatformRiskPattern: platformRisk,
+		Rules:               []ReleaseChannelRule{{Match: `(?:stable|fast)-4\.20`, ZOffset: exampleInt(t, offset), ChannelSpec: channel.Spec}},
+		RegionalDayOffset:   exampleInt(t, days), Evidence: evidence,
 	}, httpClient)
 	if err != nil {
 		t.Fatal(err)
@@ -396,13 +442,40 @@ func exampleVersions() []api.ChannelRelease {
 	return []api.ChannelRelease{exampleRelease("13"), exampleRelease("14"), exampleRelease("15")}
 }
 
-// D1, D3 and D8 also apply before the channel has a prior default and
-// when CI becomes unreadable independently of Cincinnati.
+// Exercise the JSON hand-off from CI run artifacts to the catalog (V3, I27),
+// including independent CI outages (D1), aging (D3), and selectability (D8, I17).
 func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 	now := exampleEpoch
 	release := exampleRelease("14")
+	otherPayload := release
+	otherPayload.Image += "-other"
+	newRun := func(id string, target api.ChannelRelease, after time.Duration) upgrades.Run {
+		t.Helper()
+		run, err := upgrades.StartRun(id, upgrades.CandidateRun, exampleEpoch.Add(after), []string{"east"},
+			[]upgrades.Inventory{{Region: "east", Running: []string{"4.20.13"}}}, target, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	finish := func(run upgrades.Run, passed bool) upgrades.Run {
+		t.Helper()
+		var results []upgrades.TestResult
+		for _, pair := range run.Pairs {
+			results = append(results, upgrades.TestResult{TestPair: pair, Passed: passed})
+		}
+		if _, err := run.Record(run.StartedAt.Add(time.Minute), results); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	original := finish(newRun("original", release, -90*24*time.Hour), true)
+	retest := newRun("retest", release, 24*time.Hour)
+	failed := finish(retest, false)
+	recovered := finish(newRun("recovered", release, 27*time.Hour), true)
+	unrelated := finish(newRun("other-image", otherPayload, 25*time.Hour), true)
 	var unavailable bool
-	var failed bool
+	var runs []upgrades.Run
 	httpClient := &http.Client{Transport: exampleRoundTripper(func(req *http.Request) (*http.Response, error) {
 		reply := &http.Response{StatusCode: http.StatusOK}
 		var payload any
@@ -413,7 +486,11 @@ func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 			if unavailable {
 				reply.StatusCode, reply.Status = http.StatusServiceUnavailable, "503 unavailable"
 			}
-			payload = map[string]PromotionEvidence{release.Version: {Image: release.Image, Passed: !failed}}
+			proof, err := upgrades.LatestEvidence(runs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload = proof
 		default:
 			t.Fatalf("unexpected request %s", req.URL)
 		}
@@ -437,22 +514,24 @@ func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	scheduler := UpgradeReconciler{Client: db, Metrics: NewUpgradeMetrics(reg)}
 	for _, step := range []struct {
-		name                string
-		elapsed             time.Duration
-		unavailable, failed bool
-		wantDefault         bool
+		name        string
+		elapsed     time.Duration
+		unavailable bool
+		runs        []upgrades.Run
+		wantDefault bool
 	}{
 		{name: "initial CI outage", unavailable: true},
-		{name: "first successful observation"},
-		{name: "one second short", elapsed: 24*time.Hour - time.Second},
-		{name: "exactly 24 hours", elapsed: 24 * time.Hour, wantDefault: true},
-		{name: "CI outage with an existing default", elapsed: 25 * time.Hour, unavailable: true, wantDefault: true},
-		{name: "readable CI failure blocks the channel", elapsed: 26 * time.Hour, failed: true},
-		{name: "CI recovers and makes the channel selectable", elapsed: 27 * time.Hour, wantDefault: true},
+		{name: "first successful observation", runs: []upgrades.Run{original}},
+		{name: "one second short", elapsed: 24*time.Hour - time.Second, runs: []upgrades.Run{original}},
+		{name: "exactly 24 hours", elapsed: 24 * time.Hour, runs: []upgrades.Run{original}, wantDefault: true},
+		{name: "pending retest preserves the old pass", elapsed: 25 * time.Hour, runs: []upgrades.Run{retest, original}, wantDefault: true},
+		{name: "CI outage preserves the default", elapsed: 26 * time.Hour, unavailable: true, wantDefault: true},
+		{name: "newer failure blocks the exact payload", elapsed: 27 * time.Hour, runs: []upgrades.Run{failed, unrelated, original}},
+		{name: "a new pass restores the default", elapsed: 28 * time.Hour, runs: []upgrades.Run{recovered, original, unrelated, failed}, wantDefault: true},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			now = exampleEpoch.Add(step.elapsed)
-			unavailable, failed = step.unavailable, step.failed
+			unavailable, runs = step.unavailable, step.runs
 			if err := publisher.Reconcile(t.Context()); (err != nil) != unavailable {
 				t.Fatalf("source outage = %t, reconcile error = %v", unavailable, err)
 			}
@@ -462,6 +541,14 @@ func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 			}
 			if channel.HasUsableDefault() != step.wantDefault || (channel.Status.Default != nil) != step.wantDefault {
 				t.Errorf("published status = %+v, want selectable = %t", channel.Status, step.wantDefault)
+			}
+			if step.wantDefault {
+				if channel.Status.Default == nil || *channel.Status.Default != release {
+					t.Errorf("published default = %+v, want %+v", channel.Status.Default, release)
+				}
+				assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionTrue, "DefaultAvailable")
+			} else {
+				assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionFalse, "NoDefault")
 			}
 			if err := scheduler.Reconcile(t.Context()); err != nil {
 				t.Fatal(err)
