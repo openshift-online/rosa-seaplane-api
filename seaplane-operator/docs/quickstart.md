@@ -193,7 +193,9 @@ upgrades:
 
 Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
 
-Every install needs a selectable channel. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
+For a test region without CI evidence, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. The selector still rejects an exact payload with a failed CI result and applies the configured offsets and exclusions.
+
+Set `app.requireUpgradeChannel: true` in the API Helm values once the regional catalog is ready and callers can supply a channel. Until then, a create with no channel or upgrade controls follows the existing install path. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
 
 Set `upgrades.unhealthyUpgradeWarnAfter` to control how long an unhealthy cluster can be blocked from automatic upgrades before SRE is warned. It defaults to `168h`.
 

@@ -45,6 +45,7 @@ type ClusterHandler struct {
 	authorizer               authz.Resolver
 	gateResolver             *requestfeaturegate.Resolver
 	upgradeTestControls      bool
+	requireUpgradeChannel    bool
 	// serviceImageContentSources are platform-owned sources customer mirrors
 	// must not collide with; the set is used for O(1) collision checks.
 	serviceImageContentSources []hypershiftv1beta1.ImageContentSource
@@ -93,6 +94,10 @@ func WithProtectedRepositoryPrefixes(prefixes []string) ClusterHandlerOption {
 
 func WithUpgradeTestControls(enabled bool) ClusterHandlerOption {
 	return func(h *ClusterHandler) { h.upgradeTestControls = enabled }
+}
+
+func WithRequireUpgradeChannel(required bool) ClusterHandlerOption {
+	return func(h *ClusterHandler) { h.requireUpgradeChannel = required }
 }
 
 func WithServiceImageContentSources(sources []hypershiftv1beta1.ImageContentSource) ClusterHandlerOption {

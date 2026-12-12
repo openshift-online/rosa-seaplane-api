@@ -44,6 +44,8 @@ app:
 
   # Enable only in non-production. The caller also needs its account gate.
   clusterUpgradeTestControls: false
+  # Require an explicit channel on cluster creation once regional channels are configured.
+  requireUpgradeChannel: false
   # Exact authenticated gateway principal ARNs allowed to query fleet inventory.
   upgradeInventoryCallers: []
 

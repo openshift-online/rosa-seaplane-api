@@ -131,6 +131,11 @@ func (h *ClusterHandler) internalUpgradeControl(gates validation.FeatureGateCont
 
 func (h *ClusterHandler) resolveInstallRelease(ctx context.Context, cluster *v1.Cluster, gates validation.FeatureGateContext, imageProvided bool) *APIError {
 	if cluster.Spec.Channel == "" {
+		// Preserve the pre-channel API during rollout. Upgrade controls require enrollment.
+		if !h.requireUpgradeChannel && cluster.Spec.PinVersion == "" &&
+			!cluster.Spec.DisableUpgrades && len(cluster.Spec.UpgradeAcknowledgements) == 0 {
+			return nil
+		}
 		return channelInputError("spec.channel", "select an upgrade channel", channelRequired)
 	}
 	channel, apiErr := h.selectableChannel(ctx, cluster.Spec.Channel, gates)
@@ -198,7 +203,7 @@ func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated
 	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
 		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant", upgradeControlGrantRequired)
 	}
-	if old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image {
+	if (old.Spec.Channel != "" || updated.Spec.Channel != "") && old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image {
 		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install", metav1.CauseTypeFieldValueInvalid)
 	}
 	if updated.Spec.PinVersion != old.Labels[v1.PinVersionLabel] {

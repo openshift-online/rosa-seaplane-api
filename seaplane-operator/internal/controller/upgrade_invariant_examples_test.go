@@ -43,7 +43,7 @@ func TestUpgradeDesignDefaultInvariants(t *testing.T) {
 			floor = exampleRelease(strconv.Itoa(10 + rng.IntN(10))).Version
 		}
 		status := api.ChannelStatus{Releases: releases, ExcludedVersions: excluded, ListedSince: listed}
-		target, page := chooseDefaultRelease(status, proof, z, days, floor, exampleEpoch, false)
+		target, page := chooseDefaultRelease(status, proof, z, days, floor, exampleEpoch, false, false)
 		if want := floor != "" && (target == nil || target.Version < floor); page != want {
 			t.Fatalf("trial %d I12: floor %s, selected %+v, page = %t, want %t", trial, floor, target, page, want)
 		}
@@ -65,7 +65,7 @@ func TestUpgradeDesignDefaultInvariants(t *testing.T) {
 			}
 		}
 		// All generated patches are two digits, so lexical order is numeric.
-		later, _ := chooseDefaultRelease(status, proof, z, days+1, floor, exampleEpoch, false)
+		later, _ := chooseDefaultRelease(status, proof, z, days+1, floor, exampleEpoch, false, false)
 		if later != nil && (target == nil || later.Version > target.Version) {
 			t.Fatalf("trial %d I15: increasing day-offset selected %v after %v", trial, later, target)
 		}

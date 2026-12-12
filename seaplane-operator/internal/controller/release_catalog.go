@@ -23,16 +23,17 @@ const channelCatalogLabel = "seaplane.io/release-catalog"
 var errSourceNotListed = errors.New("release source did not list the channel")
 
 type ReleaseCatalogConfig struct {
-	CincinnatiURL       string                       `json:"cincinnatiURL"`
-	SippyURL            string                       `json:"sippyURL,omitempty"`
-	Architecture        string                       `json:"architecture"`
-	DiscoveryChannels   []string                     `json:"discoveryChannels"`
-	NightlyChannels     []string                     `json:"nightlyChannels,omitempty"`
-	RegionalDayOffset   int                          `json:"regionalDayOffset"`
-	PlatformRiskPattern string                       `json:"platformRiskPattern,omitempty"`
-	EvidenceURL         string                       `json:"evidenceURL,omitempty"`
-	Evidence            map[string]PromotionEvidence `json:"evidence,omitempty"`
-	Rules               []ReleaseChannelRule         `json:"rules"`
+	CincinnatiURL          string                       `json:"cincinnatiURL"`
+	SippyURL               string                       `json:"sippyURL,omitempty"`
+	Architecture           string                       `json:"architecture"`
+	DiscoveryChannels      []string                     `json:"discoveryChannels"`
+	NightlyChannels        []string                     `json:"nightlyChannels,omitempty"`
+	RegionalDayOffset      int                          `json:"regionalDayOffset"`
+	PlatformRiskPattern    string                       `json:"platformRiskPattern,omitempty"`
+	EvidenceURL            string                       `json:"evidenceURL,omitempty"`
+	Evidence               map[string]PromotionEvidence `json:"evidence,omitempty"`
+	AllowMissingCIEvidence bool                         `json:"allowMissingCIEvidence,omitempty"`
+	Rules                  []ReleaseChannelRule         `json:"rules"`
 }
 
 type ReleaseChannelRule struct {
@@ -258,7 +259,7 @@ func (s *ReleaseCatalog) publishSelection(channel, prior *api.Channel, rule *Rel
 	}
 	if rule != nil {
 		channel.Status.Default, channel.Status.FloorUnavailable = chooseDefaultRelease(channel.Status, proof,
-			rule.ZOffset, s.config.RegionalDayOffset, rule.MinVersion, now, group == "nightly" || group == "candidate")
+			rule.ZOffset, s.config.RegionalDayOffset, rule.MinVersion, now, group == "nightly" || group == "candidate", s.config.AllowMissingCIEvidence)
 	}
 }
 
@@ -377,11 +378,11 @@ func (option catalogCandidate) usable(excluded []string) bool {
 	return option.release.Image != "" && !option.conflictingImages && !slices.Contains(excluded, option.release.Version)
 }
 
-func chooseDefaultRelease(status api.ChannelStatus, proof map[string]PromotionEvidence, zOffset, dayOffset int, floor string, now time.Time, countReleases bool) (*api.ChannelRelease, bool) {
+func chooseDefaultRelease(status api.ChannelStatus, proof map[string]PromotionEvidence, zOffset, dayOffset int, floor string, now time.Time, countReleases, allowMissingCIEvidence bool) (*api.ChannelRelease, bool) {
 	releases, newestPatch := indexCatalogReleases(status.Releases, countReleases)
 	ordered := orderCatalogReleases(releases)
 	landing := landingIndex(ordered, newestPatch, zOffset, countReleases)
-	normal := selectCatalogDefault(ordered[landing:], status, proof, dayOffset, now)
+	normal := selectCatalogDefault(ordered[landing:], status, proof, dayOffset, now, allowMissingCIEvidence)
 	floorOption := releases[floor]
 	return applyCatalogFloor(normal, floorOption, floor, proof, status.ExcludedVersions, countReleases)
 }
@@ -443,12 +444,13 @@ func landingIndex(ordered []catalogCandidate, newestPatch uint, offset int, coun
 }
 
 // D2, D3 and D5: find the first eligible payload at or below the landing point.
-func selectCatalogDefault(ordered []catalogCandidate, status api.ChannelStatus, proof map[string]PromotionEvidence, dayOffset int, now time.Time) *catalogCandidate {
+func selectCatalogDefault(ordered []catalogCandidate, status api.ChannelStatus, proof map[string]PromotionEvidence, dayOffset int, now time.Time, allowMissingCIEvidence bool) *catalogCandidate {
 	deadline := now.UTC().AddDate(0, 0, -dayOffset)
 	for i, option := range ordered {
 		evidence, present := upgrades.EvidenceFor(proof, option.release)
+		ciEligible := (present && evidence.Passed) || (!present && allowMissingCIEvidence)
 		listed := status.ListedSince[option.release.Version]
-		if option.usable(status.ExcludedVersions) && present && evidence.Passed &&
+		if option.usable(status.ExcludedVersions) && ciEligible &&
 			(dayOffset == 0 || !listed.IsZero() && !listed.After(deadline)) {
 			return &ordered[i]
 		}

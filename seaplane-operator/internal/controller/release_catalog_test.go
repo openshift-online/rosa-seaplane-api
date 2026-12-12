@@ -40,7 +40,7 @@ func TestDefaultReleaseUsesOffsetsAndHotfixFloor(t *testing.T) {
 		{name: "excluded floor keeps normal candidate", floor: "4.20.11", excluded: []string{"4.20.11"}, want: "4.20.10"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			target, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases, ExcludedVersions: tc.excluded, ListedSince: listed}, evidence, tc.z, tc.days, tc.floor, now, false)
+			target, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases, ExcludedVersions: tc.excluded, ListedSince: listed}, evidence, tc.z, tc.days, tc.floor, now, false, false)
 			if tc.want == "" {
 				if target != nil {
 					t.Fatalf("unexpected target %+v", target)
@@ -55,8 +55,56 @@ func TestDefaultReleaseUsesOffsetsAndHotfixFloor(t *testing.T) {
 	wrongImage := evidence["4.20.11"]
 	wrongImage.Image = "different-digest"
 	evidence["4.20.11"] = wrongImage
-	if got, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases}, evidence, 0, 0, "", now, false); got == nil || got.Version != "4.20.10" {
+	if got, _ := chooseDefaultRelease(api.ChannelStatus{Releases: releases}, evidence, 0, 0, "", now, false, false); got == nil || got.Version != "4.20.10" {
 		t.Fatalf("used evidence for a different payload: %+v", got)
+	}
+}
+
+func TestCatalogCanAllowMissingCIEvidence(t *testing.T) {
+	const latest = "4.20.15"
+	const previous = "4.20.14"
+	const latestImage = "example.test/release:" + latest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte(`{"nodes":[
+			{"version":"4.20.15","payload":"example.test/release:4.20.15"},
+			{"version":"4.20.14","payload":"example.test/release:4.20.14"}
+		]}`))
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name         string
+		allowMissing bool
+		evidence     map[string]PromotionEvidence
+		zOffset      int
+		want         string
+	}{
+		{name: "requires evidence by default"},
+		{name: "allows missing evidence", allowMissing: true, want: latest},
+		{name: "rejects failed evidence for the exact payload", allowMissing: true, evidence: map[string]PromotionEvidence{latest: {Image: latestImage}}, want: previous},
+		{name: "ignores failed evidence for a different payload", allowMissing: true, evidence: map[string]PromotionEvidence{latest: {Image: "wrong-image"}}, want: latest},
+		{name: "still honors Z-offset", allowMissing: true, zOffset: 1, want: previous},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := NewReleaseCatalog(ReleaseCatalogConfig{
+				CincinnatiURL: server.URL, DiscoveryChannels: []string{"stable-4.20"},
+				Rules:    []ReleaseChannelRule{{Match: `stable-4\.20`, ZOffset: tc.zOffset}},
+				Evidence: tc.evidence, AllowMissingCIEvidence: tc.allowMissing,
+			}, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			channels, err := source.Channels(t.Context(), time.Now(), nil)
+			if err != nil || len(channels) != 1 {
+				t.Fatalf("expected one channel, got %v, %v", channels, err)
+			}
+			got := channels[0].Status.Default
+			if (tc.want == "" && got != nil) || (tc.want != "" && (got == nil || got.Version != tc.want)) {
+				t.Fatalf("default = %+v, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

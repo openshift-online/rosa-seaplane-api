@@ -210,7 +210,7 @@ func newPlatformAPI(ctx context.Context, c client.Client, db *dynamodb.Client, l
 		return nil, err
 	}
 	h := handlers.NewClusterHandler(apiDB.NewClientFrom(c, logger), "https://oidc."+baseDomain, 0,
-		service, logger, handlers.WithUpgradeTestControls(true))
+		service, logger, handlers.WithUpgradeTestControls(true), handlers.WithRequireUpgradeChannel(true))
 	router := mux.NewRouter()
 	router.HandleFunc("/api/v0/clusters", h.Create).Methods(http.MethodPost)
 	router.HandleFunc("/api/v0/clusters/{id}", h.Update).Methods(http.MethodPatch)
