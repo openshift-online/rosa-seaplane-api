@@ -41,11 +41,30 @@ type graph struct {
 
 type channelPolicy struct {
 	Allowed          bool     `json:"allowed"`
-	ZOffset          int      `json:"zOffset"`
 	MinVersion       string   `json:"minVersion"`
 	InstallsClosed   bool     `json:"installsClosed"`
 	FeatureGates     []string `json:"featureGates,omitempty"`
 	Acknowledgements []string `json:"acknowledgements,omitempty"`
+}
+
+type tierOffsets struct {
+	Stable int `json:"stable"`
+	EUS    int `json:"eus"`
+	Fast   int `json:"fast"`
+}
+
+func (o tierOffsets) forChannel(name string) int {
+	tier, _, _, _ := api.ChannelMinor(name)
+	switch tier {
+	case "stable":
+		return o.Stable
+	case "eus":
+		return o.EUS
+	case "fast":
+		return o.Fast
+	default:
+		return 0
+	}
 }
 
 type snapshot struct {
@@ -64,6 +83,7 @@ type sources struct {
 	evidence   map[string]controller.PromotionEvidence
 	pending    map[string]bool
 	revision   int
+	zOffsets   tierOffsets
 	dayOffset  int
 	current    atomic.Pointer[snapshot]
 }
@@ -83,18 +103,14 @@ func newSources() (*sources, map[string]string, error) {
 	}
 	s := &sources{
 		graphs: seed.Graphs, capturedAt: seed.CapturedAt, revision: 1,
-		names: slices.Sorted(maps.Keys(seed.Graphs)), policies: make(map[string]channelPolicy),
+		zOffsets: tierOffsets{Stable: 1, EUS: 1, Fast: 0},
+		names:    slices.Sorted(maps.Keys(seed.Graphs)), policies: make(map[string]channelPolicy),
 		exclusions: make(map[string]map[string]bool), mode: make(map[string]string),
 		evidence: make(map[string]controller.PromotionEvidence), pending: make(map[string]bool),
 	}
 	versions := make(map[string]string)
 	for _, name := range s.names {
-		policy := channelPolicy{Allowed: true}
-		group, _, _, _ := api.ChannelMinor(name)
-		if group == "stable" || group == "eus" {
-			policy.ZOffset = 1
-		}
-		s.policies[name] = policy
+		s.policies[name] = channelPolicy{Allowed: true}
 		s.exclusions[name] = make(map[string]bool)
 		for _, node := range s.graphs[name].Nodes {
 			versions[node.Image] = node.Version
@@ -178,17 +194,6 @@ func (s *sources) publicationChannels(name string) []string {
 	return channels
 }
 
-func (s *sources) policiesWithOffset(name string, policy channelPolicy) map[string]channelPolicy {
-	policies := maps.Clone(s.policies)
-	policies[name] = policy
-	if pair := s.pairedChannel(name); pair != "" {
-		pairedPolicy := policies[pair]
-		pairedPolicy.ZOffset = policy.ZOffset
-		policies[pair] = pairedPolicy
-	}
-	return policies
-}
-
 func (s *sources) publish() error {
 	next := &snapshot{graphs: make(map[string]json.RawMessage), outages: make(map[string]bool), evidence: maps.Clone(s.evidence)}
 	for _, name := range s.names {
@@ -238,7 +243,7 @@ func (s *sources) catalog(base string, now time.Time) (*controller.ReleaseCatalo
 		if !policy.Allowed {
 			continue
 		}
-		rule := controller.ReleaseChannelRule{Match: regexp.QuoteMeta(name), ZOffset: policy.ZOffset,
+		rule := controller.ReleaseChannelRule{Match: regexp.QuoteMeta(name), ZOffset: s.zOffsets.forChannel(name),
 			ChannelSpec: api.ChannelSpec{MinVersion: policy.MinVersion, FeatureGates: policy.FeatureGates,
 				RequiredAcknowledgements: policy.Acknowledgements}}
 		if policy.InstallsClosed {

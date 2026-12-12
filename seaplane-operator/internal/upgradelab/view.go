@@ -22,6 +22,7 @@ type viewState struct {
 	CatalogDate string                   `json:"catalogDate"`
 	CapturedAt  time.Time                `json:"capturedAt"`
 	Revision    int                      `json:"revision"`
+	ZOffsets    tierOffsets              `json:"zOffsets"`
 	DayOffset   int                      `json:"dayOffset"`
 	MaxFleet    int                      `json:"maxFleet"`
 	Settings    timing                   `json:"settings"`
@@ -97,7 +98,8 @@ func (l *lab) updateView(ctx context.Context) {
 	l.view = viewState{
 		RunID: l.runID, Ready: l.ready, Now: l.sim.Clock.Now(), CapturedAt: l.source.capturedAt,
 		CatalogDate: l.catalogNow().Format("2006-01-02"),
-		Revision:    l.source.revision, DayOffset: l.source.dayOffset, MaxFleet: maxFleet, Settings: l.settings,
+		Revision:    l.source.revision, ZOffsets: l.source.zOffsets, DayOffset: l.source.dayOffset,
+		MaxFleet: maxFleet, Settings: l.settings,
 		SlotsUsed: len(slots), Channels: channels, Clusters: make([]clusterView, 0, len(fleet.Items)),
 		Policies: maps.Clone(l.source.policies), Paused: l.paused, Replaying: len(l.replay),
 		ActionCount: len(l.actions), SourceError: l.sourceError, Error: l.runError,

@@ -108,25 +108,37 @@
     </section>
 
     <section id="gitops" class="page gitops-page" hidden>
-      <div class="panel">
-        <div class="panel-heading">
-          <div><h2>GitOps policy</h2><p>Apply a catalog revision to the running operator.</p></div>
-          <label><span>Channel</span><select id="policy-channel"></select></label>
+      <div class="gitops-controls">
+        <div class="panel">
+          <div class="panel-heading"><div><h2>Tier rollout policy</h2><p>A Z-offset applies to every minor in its tier.</p></div></div>
+          <form class="policy-form" id="rollout-policy">
+            <div class="field-grid">
+              <label><span>Stable Z-offset</span><input name="stable" type="number" min="0" max="100" required></label>
+              <label><span>EUS Z-offset</span><input name="eus" type="number" min="0" max="100" required></label>
+              <label><span>Fast Z-offset</span><input name="fast" type="number" min="0" max="100" required></label>
+              <label><span>Regional day-offset</span><input name="dayOffset" type="number" min="0" max="365" required></label>
+            </div>
+            <button type="submit" class="button primary">Apply rollout policy</button>
+          </form>
         </div>
-        <form class="policy-form" id="policy">
-          <div class="checks">
-            <label><input name="allowed" type="checkbox"> Include in allowlist</label>
-            <label><input name="closed" type="checkbox"> Close installs</label>
+        <div class="panel">
+          <div class="panel-heading">
+            <h2>Channel policy</h2>
+            <label><span>Channel</span><select id="policy-channel"></select></label>
           </div>
-          <div class="field-grid">
-            <label><span>Z-offset</span><input name="zOffset" type="number" min="0" max="100" aria-describedby="offset-pair" required><small id="offset-pair" hidden></small></label>
-            <label><span>Regional day-offset</span><input name="dayOffset" type="number" min="0" max="365" required></label>
-            <label><span>Minimum version</span><input name="minVersion" placeholder="Optional"></label>
-            <label><span>Required feature gates</span><input name="featureGates" placeholder="Comma-separated"></label>
-            <label><span>Required acknowledgements</span><input name="acks" placeholder="Comma-separated"></label>
-          </div>
-          <button type="submit" class="button primary">Apply GitOps</button>
-        </form>
+          <form class="policy-form" id="policy">
+            <div class="checks">
+              <label><input name="allowed" type="checkbox"> Include in allowlist</label>
+              <label><input name="closed" type="checkbox"> Close installs</label>
+            </div>
+            <div class="field-grid">
+              <label><span>Minimum version</span><input name="minVersion" placeholder="Optional"></label>
+              <label><span>Required feature gates</span><input name="featureGates" placeholder="Comma-separated"></label>
+              <label><span>Required acknowledgements</span><input name="acks" placeholder="Comma-separated"></label>
+            </div>
+            <button type="submit" class="button primary">Apply channel policy</button>
+          </form>
+        </div>
       </div>
       <div class="panel publication">
         <h2>Published channel</h2>

@@ -102,6 +102,7 @@ td:first-child { font-weight: 595; }
 .add-release { padding: 12px 17px; border-top: 1px solid var(--line); }
 .add-release form { margin-top: 12px; }
 .gitops-page { display: grid; grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr); gap: 15px; align-items: start; }
+.gitops-controls { display: grid; gap: 15px; min-width: 0; }
 .policy-form { border-top: 1px solid var(--line); padding: 18px; display: grid; gap: 16px; justify-items: start; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; width: 100%; }
 .checks { display: flex; flex-wrap: wrap; gap: 16px; }

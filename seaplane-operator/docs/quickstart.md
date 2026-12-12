@@ -144,10 +144,11 @@ Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
    **Observability** to see a stuck or soak-stuck alert. Open its cluster and
    select **Recover now**. Prometheus evaluates the resulting metric change,
    and the alert stays in the run's history as resolved.
-5. In **GitOps**, apply offsets, a minimum version, an allowlist change,
-   closed installs, feature gates, or required acknowledgements. The lab passes
-   the new revision to the running Channel reconciler. Stable and EUS on the
-   same minor share a Z-offset, initially 1. Fast starts at 0.
+5. In **GitOps**, use **Tier rollout policy** to set the Z-offset for all
+   channels in each tier. Stable and EUS start at 1, and Fast starts at 0.
+   Set the regional day-offset there too. Use **Channel policy** for a minimum
+   version, allowlisting, closed installs, feature gates, or acknowledgements.
+   Both forms apply a revision to the running Channel reconciler.
 
 The lab uses one simulated management cluster with up to 99 HCP slots. **Timing &
 limits** controls installation, upgrade and soak seconds, the stuck timeout,
@@ -164,6 +165,8 @@ The rules use real-time hold periods. Local alerts stay in the lab.
 **Export run** saves inputs and action timing as JSON. **Reset run** starts a
 fresh fleet and restores the seed and default settings. Use **Replay run** to
 restore the recorded actions from the export.
+Existing per-channel Z-offset edits replay as tier settings. A former
+stable or EUS edit sets both tier offsets, matching the old paired control.
 Exports from the previous lab seed require the earlier simulator build.
 
 ## Configure a regional upgrade smoke test

@@ -19,6 +19,7 @@ let resetting = false;
 let monitoringRequest = 0;
 let alertSignature = "";
 let metricSignature = "";
+let rolloutSignature = "";
 let metrics = [];
 
 function el(tag, value = "", className = "") {
@@ -122,6 +123,7 @@ async function refreshState() {
   if (state.runId && state.runId !== next.runId) {
     provisionDefault = undefined;
     alertSignature = metricSignature = "";
+    rolloutSignature = "";
     if ($("details").open) $("details").close();
     if ($("timing").open) $("timing").close();
   }
@@ -158,13 +160,17 @@ function renderState() {
   $("provision").querySelector("button").disabled = !state.ready || state.replaying > 0;
   timingForm.querySelector("button").disabled = !state.ready;
   $("policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  $("rollout-policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
   $("advance-date").querySelector("button").disabled = !state.ready || state.replaying > 0;
   $("import").disabled = !state.ready;
   fillChannelOptions($("provision").elements.channel);
   fillChannelOptions($("release-channel"));
   fillChannelOptions($("policy-channel"));
   if (currentTab === "fleet") drawFleet();
-  if (currentTab === "gitops") drawPublication();
+  if (currentTab === "gitops") {
+    loadRolloutPolicy();
+    drawPublication();
+  }
   if ($("details").open) drawDetails();
 }
 
@@ -235,7 +241,10 @@ function showTab(tab) {
   }
   if (tab === "fleet") drawFleet();
   if (tab === "cincinnati") loadReleases();
-  if (tab === "gitops") loadPolicy();
+  if (tab === "gitops") {
+    loadRolloutPolicy();
+    loadPolicy();
+  }
   if (tab === "observability") loadMonitoring();
 }
 
@@ -306,6 +315,16 @@ function drawReleases() {
   $("release-rows").replaceChildren(rows);
 }
 
+function loadRolloutPolicy() {
+  if (!state.ready || !state.zOffsets) return;
+  const rollout = {...state.zOffsets, dayOffset: state.dayOffset};
+  const signature = JSON.stringify(rollout);
+  if (signature === rolloutSignature) return;
+  rolloutSignature = signature;
+  const form = $("rollout-policy").elements;
+  for (const [name, value] of Object.entries(rollout)) form[name].value = value;
+}
+
 function loadPolicy() {
   const channel = $("policy-channel").value;
   const policy = state.policies[channel];
@@ -313,12 +332,6 @@ function loadPolicy() {
   const form = $("policy").elements;
   form.allowed.checked = policy.allowed;
   form.closed.checked = policy.installsClosed;
-  form.zOffset.value = policy.zOffset;
-  const pair = channel.startsWith("stable-") ? channel.replace("stable-", "eus-")
-    : channel.startsWith("eus-") ? channel.replace("eus-", "stable-") : "";
-  $("offset-pair").hidden = !state.policies[pair];
-  $("offset-pair").textContent = state.policies[pair] ? "Shared with " + pair : "";
-  form.dayOffset.value = state.dayOffset;
   form.minVersion.value = policy.minVersion;
   form.featureGates.value = policy.featureGates?.join(", ") || "";
   form.acks.value = policy.acknowledgements?.join(", ") || "";
@@ -331,7 +344,8 @@ function drawPublication() {
   $("pub-channel").textContent = channel.name;
   $("pub-default").textContent = channel.default?.version || "—";
   $("pub-previous").textContent = channel.previous || "—";
-  $("pub-offset").textContent = state.policies[channel.name]?.zOffset ?? "—";
+  const tier = channel.name.slice(0, channel.name.lastIndexOf("-"));
+  $("pub-offset").textContent = state.zOffsets?.[tier] ?? "—";
   $("pub-reason").textContent = channel.reason || "Unpublished";
 }
 
@@ -538,9 +552,16 @@ $("new-release").addEventListener("submit", async event => {
 $("policy").addEventListener("submit", event => {
   event.preventDefault();
   const form = event.target.elements;
-  perform({kind: "gitops", channel: $("policy-channel").value, dayOffset: Number(form.dayOffset.value), policy: {
-    allowed: form.allowed.checked, installsClosed: form.closed.checked, zOffset: Number(form.zOffset.value),
+  perform({kind: "gitops", channel: $("policy-channel").value, policy: {
+    allowed: form.allowed.checked, installsClosed: form.closed.checked,
     minVersion: form.minVersion.value.trim(), featureGates: csv(form.featureGates.value), acknowledgements: csv(form.acks.value),
+  }}, event.submitter);
+});
+$("rollout-policy").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  perform({kind: "gitops", dayOffset: Number(form.dayOffset.value), zOffsets: {
+    stable: Number(form.stable.value), eus: Number(form.eus.value), fast: Number(form.fast.value),
   }}, event.submitter);
 });
 $("advance-date").addEventListener("submit", event => {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,23 +21,30 @@ import (
 )
 
 type action struct {
-	Kind             string           `json:"kind"`
-	Name             string           `json:"name,omitempty"`
-	Channel          string           `json:"channel,omitempty"`
-	Count            int              `json:"count,omitempty"`
-	Version          string           `json:"version,omitempty"`
-	Image            string           `json:"image,omitempty"`
-	Mode             string           `json:"mode,omitempty"`
-	Excluded         *bool            `json:"excluded,omitempty"`
-	CI               string           `json:"ci,omitempty"`
-	Policy           *channelPolicy   `json:"policy,omitempty"`
-	DayOffset        *int             `json:"dayOffset,omitempty"`
-	Days             int              `json:"days,omitempty"`
-	Settings         *timing          `json:"settings,omitempty"`
-	Pin              *string          `json:"pin,omitempty"`
-	Disable          *bool            `json:"disable,omitempty"`
-	Acknowledgements []string         `json:"acknowledgements,omitempty"`
-	Failure          fleetsim.Failure `json:"failure,omitempty"`
+	Kind             string             `json:"kind"`
+	Name             string             `json:"name,omitempty"`
+	Channel          string             `json:"channel,omitempty"`
+	Count            int                `json:"count,omitempty"`
+	Version          string             `json:"version,omitempty"`
+	Image            string             `json:"image,omitempty"`
+	Mode             string             `json:"mode,omitempty"`
+	Excluded         *bool              `json:"excluded,omitempty"`
+	CI               string             `json:"ci,omitempty"`
+	Policy           *channelPolicyEdit `json:"policy,omitempty"`
+	ZOffsets         *tierOffsets       `json:"zOffsets,omitempty"`
+	DayOffset        *int               `json:"dayOffset,omitempty"`
+	Days             int                `json:"days,omitempty"`
+	Settings         *timing            `json:"settings,omitempty"`
+	Pin              *string            `json:"pin,omitempty"`
+	Disable          *bool              `json:"disable,omitempty"`
+	Acknowledgements []string           `json:"acknowledgements,omitempty"`
+	Failure          fleetsim.Failure   `json:"failure,omitempty"`
+}
+
+type channelPolicyEdit struct {
+	channelPolicy
+	// Retain the input shape used by older scenario exports.
+	LegacyZOffset *int `json:"zOffset,omitempty"`
 }
 
 type recordedAction struct {
@@ -219,28 +227,55 @@ func (l *lab) addRelease(a action) ([]string, error) {
 }
 
 func (l *lab) applyPolicy(a action) (string, error) {
-	_, exists := l.source.policies[a.Channel]
-	if !exists || a.Policy == nil || a.DayOffset == nil {
-		return "", fmt.Errorf("a channel, its rollout policy and the regional day offset are required")
+	if a.Policy == nil && a.ZOffsets == nil && a.DayOffset == nil {
+		return "", fmt.Errorf("a channel policy or rollout settings are required")
 	}
-	if a.Policy.ZOffset < 0 || a.Policy.ZOffset > 100 || *a.DayOffset < 0 || *a.DayOffset > 365 {
-		return "", fmt.Errorf("the Z-offset must be 0–100 and the day-offset must be 0–365")
+	s := l.source
+	policies, zOffsets, dayOffset := s.policies, s.zOffsets, s.dayOffset
+	if a.Policy != nil {
+		if _, exists := policies[a.Channel]; !exists {
+			return "", fmt.Errorf("unknown rollout channel %q", a.Channel)
+		}
+		if a.Policy.MinVersion != "" && !belongsTo(a.Channel, graphNode{Version: a.Policy.MinVersion}) {
+			return "", fmt.Errorf("minimum version must belong to %s", a.Channel)
+		}
+		policies = maps.Clone(policies)
+		policies[a.Channel] = a.Policy.channelPolicy
+		if a.Policy.LegacyZOffset != nil {
+			tier, _, _ := strings.Cut(a.Channel, "-")
+			switch tier {
+			case "stable", "eus":
+				zOffsets.Stable, zOffsets.EUS = *a.Policy.LegacyZOffset, *a.Policy.LegacyZOffset
+			case "fast":
+				zOffsets.Fast = *a.Policy.LegacyZOffset
+			}
+		}
 	}
-	if a.Policy.MinVersion != "" && !belongsTo(a.Channel, graphNode{Version: a.Policy.MinVersion}) {
-		return "", fmt.Errorf("minimum version must belong to %s", a.Channel)
+	if a.ZOffsets != nil {
+		zOffsets = *a.ZOffsets
 	}
-	previousPolicies, previousOffset := l.source.policies, l.source.dayOffset
-	l.source.policies = l.source.policiesWithOffset(a.Channel, *a.Policy)
-	l.source.dayOffset = *a.DayOffset
-	catalog, err := l.source.catalog(l.base, l.sim.Clock.Now())
+	if a.DayOffset != nil {
+		dayOffset = *a.DayOffset
+	}
+	for _, offset := range []int{zOffsets.Stable, zOffsets.EUS, zOffsets.Fast} {
+		if offset < 0 || offset > 100 {
+			return "", fmt.Errorf("tier Z-offsets must be between 0 and 100")
+		}
+	}
+	if dayOffset < 0 || dayOffset > 365 {
+		return "", fmt.Errorf("regional day-offset must be between 0 and 365")
+	}
+	previousPolicies, previousZOffsets, previousDayOffset := s.policies, s.zOffsets, s.dayOffset
+	s.policies, s.zOffsets, s.dayOffset = policies, zOffsets, dayOffset
+	catalog, err := s.catalog(l.base, l.sim.Clock.Now())
 	if err != nil {
-		l.source.policies, l.source.dayOffset = previousPolicies, previousOffset
+		s.policies, s.zOffsets, s.dayOffset = previousPolicies, previousZOffsets, previousDayOffset
 		return "", err
 	}
 	l.publisher.Catalog = catalog
-	l.source.revision++
+	s.revision++
 	l.nextPublish = l.sim.Clock.Now()
-	return fmt.Sprintf("GitOps revision %d applied", l.source.revision), nil
+	return fmt.Sprintf("GitOps revision %d applied", s.revision), nil
 }
 
 type batchError struct {

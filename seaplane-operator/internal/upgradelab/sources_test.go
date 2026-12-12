@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/fleetsim"
 )
 
 const seedChannel = "stable-4.20"
@@ -46,7 +46,7 @@ func TestSeedAndEvidence(t *testing.T) {
 	}
 }
 
-func TestStableAndEUSShareOffset(t *testing.T) {
+func TestCatalogAppliesOffsetsByTier(t *testing.T) {
 	s, _, err := newSources()
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestStableAndEUSShareOffset(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	checkDefaults := func() {
+	readDefaults := func() map[string]api.ChannelRelease {
 		t.Helper()
 		now := time.Now()
 		catalog, err := s.catalog(server.URL, now)
@@ -76,33 +76,58 @@ func TestStableAndEUSShareOffset(t *testing.T) {
 				defaults[channel.Name] = *channel.Status.Default
 			}
 		}
-		for _, name := range []string{"eus-4.20", "eus-4.22"} {
-			pair := s.pairedChannel(name)
-			if got, want := defaults[name], defaults[pair]; got.Version == "" || got.Version != want.Version {
-				t.Errorf("%s default = %s, paired %s default = %s", name, got.Version, pair, want.Version)
-			}
-		}
+		return defaults
 	}
 
-	for _, name := range s.names {
-		want := 1
-		if strings.HasPrefix(name, "fast-") {
-			want = 0
-		}
-		if got := s.policies[name].ZOffset; got != want {
-			t.Errorf("%s starts with Z-offset %d, want %d", name, got, want)
+	if got, want := s.zOffsets, (tierOffsets{Stable: 1, EUS: 1, Fast: 0}); got != want {
+		t.Fatalf("initial tier offsets = %+v, want %+v", got, want)
+	}
+	initial := readDefaults()
+	l := lab{base: server.URL, source: s, sim: fleetsim.New(nil, "", nil, time.Now())}
+	if _, err := l.perform(t.Context(), action{Kind: "gitops", ZOffsets: &tierOffsets{Stable: 0, EUS: 1, Fast: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	updated := readDefaults()
+	for _, name := range []string{"stable-4.20", "stable-4.21", "stable-4.22"} {
+		if got, want := updated[name].Version, s.releases(name)[0].Version; got != want || got == initial[name].Version {
+			t.Errorf("%s Default Z after changing Stable offset = %s, want %s", name, got, want)
 		}
 	}
-	checkDefaults()
+	for _, name := range []string{"eus-4.20", "eus-4.22"} {
+		if got, want := updated[name].Version, initial[name].Version; got == "" || got != want {
+			t.Errorf("%s Default Z changed from %s to %s", name, want, got)
+		}
+	}
+	if got, want := updated["fast-4.20"].Version, initial[seedChannel].Version; got == "" || got != want {
+		t.Errorf("fast-4.20 Default Z after changing Fast offset = %s, want %s", got, want)
+	}
+}
 
-	s.policies = s.policiesWithOffset("stable-4.20", channelPolicy{Allowed: true, ZOffset: 0})
-	s.policies = s.policiesWithOffset("eus-4.22", channelPolicy{Allowed: true, ZOffset: 2})
-	for name, want := range map[string]int{"eus-4.20": 0, "stable-4.20": 0, "eus-4.22": 2, "stable-4.22": 2, "fast-4.20": 0} {
-		if got := s.policies[name].ZOffset; got != want {
-			t.Errorf("%s offset = %d, want %d", name, got, want)
-		}
+func TestGitOpsChannelEditsAndLegacyOffsets(t *testing.T) {
+	s, _, err := newSources()
+	if err != nil {
+		t.Fatal(err)
 	}
-	checkDefaults()
+	l := lab{base: "http://127.0.0.1:8086", source: s, sim: fleetsim.New(nil, "", nil, time.Now())}
+	var legacy action
+	if err := json.Unmarshal([]byte(`{"kind":"gitops","channel":"eus-4.22","policy":{"allowed":true,"zOffset":2},"dayOffset":3}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.perform(t.Context(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	want := tierOffsets{Stable: 2, EUS: 2, Fast: 0}
+	if s.zOffsets != want || s.dayOffset != 3 || !s.policies["eus-4.22"].Allowed {
+		t.Fatalf("replayed legacy rollout = %+v, day-offset %d", s.zOffsets, s.dayOffset)
+	}
+	if _, err := l.perform(t.Context(), action{Kind: "gitops", Channel: seedChannel, Policy: &channelPolicyEdit{
+		channelPolicy: channelPolicy{Allowed: true, InstallsClosed: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if s.zOffsets != want || s.dayOffset != 3 || !s.policies[seedChannel].InstallsClosed || s.policies["eus-4.20"].InstallsClosed {
+		t.Fatal("the channel policy edit changed the tier or regional settings")
+	}
 }
 
 func TestCincinnatiChannelSourceModes(t *testing.T) {
