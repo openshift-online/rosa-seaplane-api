@@ -6,12 +6,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	dynamodbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -39,11 +40,8 @@ import (
 )
 
 const (
-	ddbContainerName = "seaplane-test-dynamodb"
-	pgContainerName  = "seaplane-test-postgres"
-	amContainerName  = "seaplane-test-alertmanager"
-	mc               = "mc01"
-	hcpSlotCount     = 3
+	mc           = "mc01"
+	hcpSlotCount = 3
 
 	postgresImage         = "quay.io/sclorg/postgresql-16-c10s"
 	dynamoLocalImage      = "public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local:latest"
@@ -52,6 +50,10 @@ const (
 )
 
 var (
+	ddbContainerName = fmt.Sprintf("seaplane-test-dynamodb-%d", os.Getpid())
+	pgContainerName  = fmt.Sprintf("seaplane-test-postgres-%d", os.Getpid())
+	amContainerName  = fmt.Sprintf("seaplane-test-alertmanager-%d", os.Getpid())
+
 	ctx           context.Context
 	cancel        context.CancelFunc
 	mgr           manager.Manager
@@ -60,6 +62,7 @@ var (
 	dynamoCli     *dynamo.Client
 	ddbPort       string
 	pgPort        string
+	postgresDSN   string
 	amPort        string
 	amBaseURL     string
 	silenceClient *silence.AlertmanagerClient
@@ -83,10 +86,7 @@ var _ = BeforeSuite(func() {
 	logf.SetLogger(zap.New(zap.WriteTo(os.Stderr), zap.UseDevMode(true)))
 	ctx, cancel = context.WithCancel(context.TODO())
 
-	containerTool := os.Getenv("CONTAINER_TOOL")
-	if containerTool == "" {
-		containerTool = "podman"
-	}
+	containerTool := integrationContainerTool()
 	logger := logf.Log.WithName("statusstream-test")
 
 	// ── Postgres ──
@@ -105,7 +105,7 @@ var _ = BeforeSuite(func() {
 	out, err := cmd.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "start postgres: %s", string(out))
 
-	dsn := fmt.Sprintf("postgres://test:test@127.0.0.1:%s/pgruntime_test?sslmode=disable", pgPort)
+	postgresDSN = fmt.Sprintf("postgres://test:test@127.0.0.1:%s/pgruntime_test?sslmode=disable", pgPort)
 
 	By("waiting for Postgres to become ready")
 	// TCP port-open is insufficient: the sclorg image initializes the database
@@ -147,31 +147,35 @@ var _ = BeforeSuite(func() {
 	}, 30*time.Second, 500*time.Millisecond).Should(Succeed(), "DynamoDB Local did not become ready")
 
 	By("creating DynamoDB tables")
-	createTables(dynamoDBCli)
+	createTables(dynamoDBCli, mc)
 	dynamoCli = dynamo.NewClient(dynamoDBCli)
 
 	// ── Alertmanager ──
 
-	By("pulling Alertmanager image")
 	// Nested rootless podman in OpenShift CI can fail unpacking layers with lchown
 	// errors; pre-pull with ignore_chown_errors matches other integration containers.
-	out, err = runContainerCommand(containerTool, containerStartTimeout,
-		"pull", "--storage-opt", "ignore_chown_errors=true", alertmanagerImage,
-	)
-	Expect(err).NotTo(HaveOccurred(), "pull Alertmanager: %s", string(out))
+	var storageArgs []string
+	if goruntime.GOOS == "linux" && filepath.Base(containerTool) == "podman" {
+		storageArgs = []string{"--storage-opt", "ignore_chown_errors=true"}
+	}
+	if _, err := runContainerCommand(containerTool, 10*time.Second, "image", "inspect", alertmanagerImage); err != nil {
+		By("pulling Alertmanager image")
+		pullArgs := append([]string{"pull"}, storageArgs...)
+		out, err = runContainerCommand(containerTool, containerStartTimeout, append(pullArgs, alertmanagerImage)...)
+		Expect(err).NotTo(HaveOccurred(), "pull Alertmanager: %s", string(out))
+	}
 
 	By("starting Alertmanager container")
 	amPort = freePort()
-	out, err = runContainerCommand(containerTool, containerStartTimeout,
-		"run", "-d", "--rm",
-		"--storage-opt", "ignore_chown_errors=true",
+	runArgs := append([]string{"run", "-d", "--rm"}, storageArgs...)
+	out, err = runContainerCommand(containerTool, containerStartTimeout, append(runArgs,
 		"--user", "0:0",
 		"--tmpfs", "/alertmanager:rw,exec",
 		"--name", amContainerName,
 		"-p", fmt.Sprintf("%s:9093", amPort),
 		"--pull=never",
 		alertmanagerImage,
-	)
+	)...)
 	Expect(err).NotTo(HaveOccurred(), "start Alertmanager: %s", string(out))
 
 	amBaseURL = fmt.Sprintf("http://127.0.0.1:%s", amPort)
@@ -197,7 +201,7 @@ var _ = BeforeSuite(func() {
 	var mgrErr error
 	mgr, mgrErr = seaplanedb.NewManager(seaplanedb.Options{
 		Scheme: scheme,
-		DSN:    dsn,
+		DSN:    postgresDSN,
 		Logger: logf.Log.WithName("pgruntime"),
 	})
 	Expect(mgrErr).NotTo(HaveOccurred())
@@ -327,9 +331,6 @@ var _ = BeforeSuite(func() {
 	// entries with Successful=True so controllers see apply confirmations.
 	go func() {
 		defer GinkgoRecover()
-		specsTable := mc + "-specs-applydesires"
-		statusTable := mc + "-status-applydesires"
-
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -337,46 +338,8 @@ var _ = BeforeSuite(func() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				out, err := dynamoDBCli.Scan(ctx, &dynamodb.ScanInput{
-					TableName: aws.String(specsTable),
-				})
-				if err != nil {
-					continue
-				}
-				for _, item := range out.Items {
-					docID, ok := item["documentID"]
-					if !ok {
-						continue
-					}
-					var observedTime time.Time
-					if ut, ok := item["updateTime"]; ok {
-						if sv, ok := ut.(*dynamodbtypes.AttributeValueMemberS); ok {
-							observedTime, _ = time.Parse(time.RFC3339, sv.Value)
-						}
-					}
-					completeStatus := dynamo.ApplyDesireStatus{
-						ObservedDesireUpdateTime: observedTime,
-						Conditions: []metav1.Condition{{
-							Type:               dynamo.DesireConditionSuccessful,
-							Status:             metav1.ConditionTrue,
-							Reason:             "NoErrors",
-							LastTransitionTime: metav1.Now(),
-						}},
-					}
-					statusAttrs, err := attributevalue.MarshalMap(completeStatus)
-					if err != nil {
-						continue
-					}
-					statusItem := map[string]dynamodbtypes.AttributeValue{
-						"documentID": docID,
-						"updateTime": &dynamodbtypes.AttributeValueMemberS{Value: time.Now().UTC().Format(time.RFC3339)},
-						"shard":      &dynamodbtypes.AttributeValueMemberS{Value: hd.ComputeShardDefault(docID.(*dynamodbtypes.AttributeValueMemberS).Value)},
-						"status":     &dynamodbtypes.AttributeValueMemberM{Value: statusAttrs},
-					}
-					_, _ = dynamoDBCli.PutItem(ctx, &dynamodb.PutItemInput{
-						TableName: aws.String(statusTable),
-						Item:      statusItem,
-					})
+				if err := acknowledgeApplyDesires(ctx, dynamoDBCli, mc, nil); err != nil && ctx.Err() == nil {
+					logger.Error(err, "acknowledging integration test desires")
 				}
 			}
 		}
@@ -387,10 +350,7 @@ var _ = AfterSuite(func() {
 	By("stopping pgruntime manager")
 	cancel()
 
-	containerTool := os.Getenv("CONTAINER_TOOL")
-	if containerTool == "" {
-		containerTool = "podman"
-	}
+	containerTool := integrationContainerTool()
 
 	By("stopping Postgres container")
 	removeContainer(containerTool, pgContainerName)
@@ -401,6 +361,13 @@ var _ = AfterSuite(func() {
 	By("stopping Alertmanager container")
 	removeContainer(containerTool, amContainerName)
 })
+
+func integrationContainerTool() string {
+	if name := os.Getenv("CONTAINER_TOOL"); name != "" {
+		return name
+	}
+	return "podman"
+}
 
 func freePort() string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -422,9 +389,9 @@ func removeContainer(tool, name string) {
 	}
 }
 
-func createTables(db *dynamodb.Client) {
+func createTables(db *dynamodb.Client, managementCluster string) {
 	suffixes := []string{"-applydesires", "-readdesires"}
-	prefixes := []string{mc + "-specs", mc + "-status"}
+	prefixes := []string{dynamo.SpecsPrefix(managementCluster), dynamo.StatusPrefix(managementCluster)}
 
 	for _, prefix := range prefixes {
 		for _, suffix := range suffixes {

@@ -1,0 +1,162 @@
+{
+  "sources": {
+    "cincinnati": "https://api.openshift.com/api/upgrades_info/v1/graph?arch=amd64&channel=stable-4.20",
+    "sippy": "https://sippy.dptools.openshift.org/api/releases/tags?release=4.20"
+  },
+  "installSeconds": 90,
+  "upgradeSeconds": 120,
+  "clusterProfiles": [
+    { "4.20.14": [{ "afterSeconds": 30, "phase": "Completed" }] },
+    {},
+    { "4.20.14": [] },
+    { "4.20.14": [{ "afterSeconds": 30, "phase": "Failed" }] },
+    {
+      "4.20.14": [
+        { "afterSeconds": 30, "phase": "Completed" },
+        { "afterSeconds": 90, "phase": "Unhealthy" }
+      ]
+    }
+  ],
+  "cincinnati": {
+    "baseline": {
+      "arch=amd64&channel=stable-4.20": {
+        "version": 1,
+        "nodes": [
+          {
+            "version": "4.20.13",
+            "payload": "quay.io/openshift-release-dev/ocp-release@sha256:280ffe256696c1b3699a5d0bc9c520b785a0c6acff0ed58073adbd206185c4b9",
+            "metadata": {
+              "io.openshift.upgrades.graph.release.channels": "candidate-4.20,eus-4.20,fast-4.20,stable-4.20",
+              "url": "https://access.redhat.com/errata/RHSA-2026:1555"
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    "published": {
+      "arch=amd64&channel=stable-4.20": {
+        "version": 1,
+        "nodes": [
+          {
+            "version": "4.20.13",
+            "payload": "quay.io/openshift-release-dev/ocp-release@sha256:280ffe256696c1b3699a5d0bc9c520b785a0c6acff0ed58073adbd206185c4b9",
+            "metadata": {
+              "io.openshift.upgrades.graph.release.channels": "candidate-4.20,eus-4.20,fast-4.20,stable-4.20",
+              "url": "https://access.redhat.com/errata/RHSA-2026:1555"
+            }
+          },
+          {
+            "version": "4.20.14",
+            "payload": "quay.io/openshift-release-dev/ocp-release@sha256:682e85bfe8034924e596b281ed8fefe4451e6f6c5bac07b5ec300443eeb23566",
+            "metadata": {
+              "io.openshift.upgrades.graph.release.channels": "candidate-4.20,eus-4.20,fast-4.20,stable-4.20",
+              "url": "https://access.redhat.com/errata/RHSA-2026:2119"
+            }
+          }
+        ],
+        "edges": [[0, 1]]
+      }
+    },
+    "excluded": {
+      "arch=amd64&channel=stable-4.20": {
+        "version": 1,
+        "nodes": [
+          {
+            "version": "4.20.13",
+            "payload": "quay.io/openshift-release-dev/ocp-release@sha256:280ffe256696c1b3699a5d0bc9c520b785a0c6acff0ed58073adbd206185c4b9",
+            "metadata": {
+              "io.openshift.upgrades.graph.release.channels": "candidate-4.20,eus-4.20,fast-4.20,stable-4.20",
+              "url": "https://access.redhat.com/errata/RHSA-2026:1555"
+            }
+          },
+          {
+            "version": "4.20.14",
+            "payload": "quay.io/openshift-release-dev/ocp-release@sha256:682e85bfe8034924e596b281ed8fefe4451e6f6c5bac07b5ec300443eeb23566",
+            "metadata": {
+              "io.openshift.upgrades.graph.release.channels": "candidate-4.20,eus-4.20,fast-4.20,stable-4.20",
+              "url": "https://access.redhat.com/errata/RHSA-2026:2119"
+            }
+          }
+        ],
+        "edges": [],
+        "conditionalEdges": [
+          {
+            "edges": [{ "from": "4.20.13", "to": "4.20.14" }],
+            "risks": [
+              {
+                "name": "SimulatedFleetRegression",
+                "url": "https://example.com/fleet-simulation/regression",
+                "message": "Synthetic exclusion for the fleet simulation.",
+                "matchingRules": [{ "type": "Always" }]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "sippy": {
+    "accepted": {
+      "release=4.20": [
+        {
+          "architecture": "amd64",
+          "phase": "Accepted",
+          "release": "4.20",
+          "release_tag": "4.20.0-0.nightly-2026-12-10-201610",
+          "release_time": "2026-12-10T20:16:10Z",
+          "stream": "nightly"
+        }
+      ]
+    },
+    "mixed": {
+      "release=4.20": [
+        {
+          "architecture": "amd64",
+          "phase": "Rejected",
+          "release": "4.20",
+          "release_tag": "4.20.0-0.nightly-2026-12-11-194705",
+          "release_time": "2026-12-11T19:47:05Z",
+          "stream": "nightly"
+        },
+        {
+          "architecture": "amd64",
+          "phase": "Accepted",
+          "release": "4.20",
+          "release_tag": "4.20.0-0.nightly-2026-12-10-201610",
+          "release_time": "2026-12-10T20:16:10Z",
+          "stream": "nightly"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "name": "baseline",
+      "cincinnati": "baseline",
+      "sippy": "accepted",
+      "gitOps": { "revision": "initial" }
+    },
+    {
+      "name": "published",
+      "cincinnati": "published",
+      "sippy": "mixed",
+      "ci": { "4.20.14": "pending" },
+      "desiredVersion": "4.20.14"
+    },
+    {
+      "name": "excluded",
+      "cincinnati": "excluded",
+      "pin": { "version": "4.20.13" },
+      "advanceSeconds": 60
+    },
+    {
+      "name": "restored",
+      "cincinnati": "published",
+      "gitOps": { "revision": "hotfix", "minVersion": "4.20.14" },
+      "ci": { "4.20.14": "passed" },
+      "pin": {},
+      "advanceSeconds": 120
+    }
+  ]
+}

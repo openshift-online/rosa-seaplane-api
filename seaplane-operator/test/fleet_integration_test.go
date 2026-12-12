@@ -1,0 +1,366 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	configv1 "github.com/openshift/api/config/v1"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	seaplanedb "github.com/openshift-online/rosa-seaplane-api/seaplane-db"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
+	dynamo "github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
+)
+
+const (
+	initialFleetVersion = "4.20.13"
+	targetFleetVersion  = "4.20.14"
+)
+
+var _ = Describe("Fleet simulation", func() {
+	It("round-trips an install and upgrade through the local status poller", func(specCtx SpecContext) {
+		fixture, err := loadFleetFixture()
+		Expect(err).NotTo(HaveOccurred())
+		images, versions := fleetReleaseImages(fixture)
+		cluster := newTestCluster("simulated-hcp")
+		cluster.Spec.HostedCluster.Release.Image = images[initialFleetVersion]
+		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+
+		sim := newHostedFleetSimulator(dynamoDBCli, mc, versions)
+		mock := sim.addCluster(string(cluster.UID), fleetBehavior(fixture))
+		awaitDesiredRelease := func(version string) {
+			Eventually(func(g Gomega) {
+				g.Expect(sim.observeDesires(specCtx)).To(Succeed())
+				g.Expect(mock.hosted).NotTo(BeNil())
+				g.Expect(mock.hosted.Spec.Release.Image).To(Equal(images[version]))
+			}).WithContext(specCtx).Should(Succeed())
+		}
+		awaitObservedRelease := func(version string) {
+			// Let the real DynamoDB status poller enqueue the Cluster controller.
+			Eventually(func(g Gomega) {
+				var observed seaplanev1alpha1.Cluster
+				g.Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &observed)).To(Succeed())
+				g.Expect(observed.Status.Version).To(Equal(version))
+				g.Expect(observed.Status.Phase).To(Equal(seaplanev1alpha1.ClusterPhaseReady))
+				available := meta.FindStatusCondition(observed.Status.Conditions, "Available")
+				g.Expect(available).NotTo(BeNil())
+				g.Expect(available.Status).To(Equal(metav1.ConditionTrue))
+				g.Expect(available.Reason).To(Equal(string(hostedCompleted)))
+				g.Expect(available.ObservedGeneration).To(Equal(mock.hosted.Generation))
+			}).WithContext(specCtx).Should(Succeed())
+		}
+
+		awaitDesiredRelease(initialFleetVersion)
+		Expect(sim.advance(specCtx, mock.behavior.installAfter-time.Second)).To(Succeed())
+		Expect(readSimulatedHostedCluster(specCtx, mc, mock.readID).Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
+		Expect(sim.advance(specCtx, time.Second)).To(Succeed())
+		awaitObservedRelease(initialFleetVersion)
+		installed := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+
+		Expect(setFleetImage(specCtx, k8sClient, client.ObjectKeyFromObject(cluster), images[targetFleetVersion])).To(Succeed())
+		awaitDesiredRelease(targetFleetVersion)
+		progress := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		Expect(progress.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
+		Expect(progress.Generation).To(Equal(installed.Generation + 1))
+		Expect(progress.Status.Version.History[1].Version).To(Equal(initialFleetVersion))
+
+		// Replay an old callback after the new image is already desired. Only
+		// the simulator's current attempt should complete when the clock advances.
+		Expect(sim.writeStatus(specCtx, mock.readID, installed)).To(Succeed())
+		Expect(sim.observeDesires(specCtx)).To(Succeed())
+		Expect(sim.advance(specCtx, mock.behavior.upgradeAfter-time.Second)).To(Succeed())
+		stale := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		Expect(stale.Status.Version.ObservedGeneration).To(Equal(installed.Generation))
+		Expect(stale.Status.Version.History[0].Version).To(Equal(initialFleetVersion))
+
+		Expect(sim.advance(specCtx, time.Second)).To(Succeed())
+		completed := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		Expect(completed.Status.Version.History[0].State).To(Equal(configv1.CompletedUpdate))
+		Expect(completed.Status.Version.History[0].Version).To(Equal(targetFleetVersion))
+		Expect(completed.Status.Version.ObservedGeneration).To(Equal(progress.Generation))
+		awaitObservedRelease(targetFleetVersion)
+	}, SpecTimeout(time.Minute))
+
+	It("replays a 100-cluster mixed scenario twice", func(specCtx SpecContext) {
+		first := replayMixedFleet(specCtx, 100, "first")
+		second := replayMixedFleet(specCtx, 100, "second")
+		Expect(second).To(Equal(first))
+	}, SpecTimeout(5*time.Minute))
+
+	It("measures the 1000-cluster mixed scenario", func(specCtx SpecContext) {
+		if os.Getenv("SEAPLANE_FLEET_SIM_BENCHMARK") != "1" {
+			Skip("set SEAPLANE_FLEET_SIM_BENCHMARK=1 for the 1000-cluster run")
+		}
+		replayMixedFleet(specCtx, 1000, "benchmark")
+	}, SpecTimeout(5*time.Minute))
+})
+
+func fleetReleaseImages(fixture fleetFixture) (imagesByVersion, versionsByImage map[string]string) {
+	var graph fixtureGraph
+	Expect(json.Unmarshal(fixture.Cincinnati["published"][fleetGraphQuery], &graph)).To(Succeed())
+	imagesByVersion, versionsByImage = make(map[string]string), make(map[string]string)
+	for _, node := range graph.Nodes {
+		imagesByVersion[node.Version], versionsByImage[node.Payload] = node.Payload, node.Version
+	}
+	Expect(imagesByVersion).To(HaveKey(initialFleetVersion))
+	Expect(imagesByVersion).To(HaveKey(targetFleetVersion))
+	return imagesByVersion, versionsByImage
+}
+
+func fleetBehavior(fixture fleetFixture) mockClusterBehavior {
+	return mockClusterBehavior{
+		installAfter: time.Duration(fixture.InstallSeconds) * time.Second,
+		upgradeAfter: time.Duration(fixture.UpgradeSeconds) * time.Second,
+	}
+}
+
+func setFleetImage(ctx context.Context, c client.Client, key client.ObjectKey, image string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cluster seaplanev1alpha1.Cluster
+		if err := c.Get(ctx, key, &cluster); err != nil {
+			return err
+		}
+		cluster.Spec.HostedCluster.Release.Image = image
+		return c.Update(ctx, &cluster)
+	})
+}
+
+func readSimulatedHostedCluster(ctx context.Context, managementCluster, readID string) *hypershiftv1beta1.HostedCluster {
+	status, err := dynamoCli.GetReadDesireStatus(ctx, dynamo.StatusPrefix(managementCluster), readID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(status.KubeContent).NotTo(BeNil())
+	var hosted hypershiftv1beta1.HostedCluster
+	Expect(json.Unmarshal(status.KubeContent.Raw, &hosted)).To(Succeed())
+	Expect(hosted.Status.Version).NotTo(BeNil())
+	Expect(hosted.Status.Version.History).NotTo(BeEmpty())
+	return &hosted
+}
+
+func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPhase]int {
+	start := time.Now()
+	lastStep := "setup"
+	var sim *hostedFleetSimulator
+	defer func() {
+		waiting := 0
+		if sim != nil {
+			for _, cluster := range sim.clusters {
+				if cluster.hosted == nil || cluster.hosted.Status.Version.History[0].State == configv1.PartialUpdate {
+					waiting++
+				}
+			}
+		}
+		AddReportEntry(fmt.Sprintf("fleet simulation %d clusters (%s)", count, run),
+			fmt.Sprintf("%s through %s (%d partial or pending)", time.Since(start).Round(time.Millisecond), lastStep, waiting))
+	}()
+	fixture, err := loadFleetFixture()
+	Expect(err).NotTo(HaveOccurred())
+	images, versions := fleetReleaseImages(fixture)
+	replay := newFleetFixtureReplay(fixture)
+	DeferCleanup(replay.server.Close)
+
+	// Each run uses its own schema and DynamoDB tables. Calling the same
+	// reconciler directly makes delivery deterministic and avoids poll delays.
+	schema := "fleet_sim_" + run
+	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD=test", pgContainerName,
+		"psql", "-h", "127.0.0.1", "-U", "test", "-d", "pgruntime_test", "-v", "ON_ERROR_STOP=1", "-c", "CREATE SCHEMA "+schema)
+	Expect(err).NotTo(HaveOccurred(), "%s", output)
+	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: postgresDSN + "&search_path=" + schema})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(closeStorage)
+	managementCluster := "test-mc-fleet-" + run
+	createTables(dynamoDBCli, managementCluster)
+	reconciler := &controller.ClusterReconciler{
+		Client: storage, Scheme: mgr.GetScheme(), Dynamo: dynamo.NewClient(dynamoDBCli),
+		RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "e2e.example.com", AWSRegion: "us-east-1"},
+	}
+	sim = newHostedFleetSimulator(dynamoDBCli, managementCluster, versions)
+	Expect(fixture.ClusterProfiles).NotTo(BeEmpty())
+	keys := make([]client.ObjectKey, 0, count)
+	for index := range count {
+		cluster := seedFleetCluster(ctx, storage, managementCluster, index, images[initialFleetVersion])
+		keys = append(keys, client.ObjectKeyFromObject(cluster))
+		behavior := fleetBehavior(fixture)
+		profile := fixture.ClusterProfiles[index%len(fixture.ClusterProfiles)]
+		behavior.releases = make(map[string][]hostedStatusEvent, len(profile))
+		for version, changes := range profile {
+			// An explicitly empty list is a stall. An absent key uses the default duration.
+			events := make([]hostedStatusEvent, 0, len(changes))
+			for _, change := range changes {
+				events = append(events, hostedStatusEvent{after: time.Duration(change.AfterSeconds) * time.Second, phase: change.Phase})
+			}
+			behavior.releases[version] = events
+		}
+		sim.addCluster(string(cluster.UID), behavior)
+	}
+	// First pass adds the Cluster finalizers; the baseline step renders desires.
+	reconcileSimulatedFleet(ctx, reconciler, keys, "initial finalizers")
+	acknowledged := make(map[string]string)
+	var outcomes []map[hostedPhase]int
+	for index, step := range fixture.Steps {
+		lastStep = step.Name
+		By(fmt.Sprintf("replaying %s for %d clusters", step.Name, count))
+		Expect(replay.apply(ctx, step, storage, keys[0])).To(Succeed())
+		assertFixtureInputs(ctx, replay, step.Name, storage, keys[0])
+		if step.DesiredVersion != "" {
+			// Explicitly deliver the chosen image. The new controllers will own
+			// this decision after Phase 0.
+			image, known := images[step.DesiredVersion]
+			Expect(known).To(BeTrue(), "no image fixture for %s", step.DesiredVersion)
+			for _, key := range keys {
+				Expect(setFleetImage(ctx, storage, key, image)).To(Succeed(), "set image on %s", key)
+			}
+		}
+		advanceBy := time.Duration(step.AdvanceSeconds) * time.Second
+		if index == 0 || step.DesiredVersion != "" {
+			reconcileSimulatedFleet(ctx, reconciler, keys, step.Name+" desire")
+			Expect(sim.observeDesires(ctx)).To(Succeed(), "read desires at %s", step.Name)
+			Expect(acknowledgeApplyDesires(ctx, dynamoDBCli, managementCluster, acknowledged)).To(Succeed())
+		}
+		if index == 0 {
+			advanceBy = fleetBehavior(fixture).installAfter
+		}
+		Expect(sim.advance(ctx, advanceBy)).To(Succeed(), "advance clock at %s", step.Name)
+		reconcileSimulatedFleet(ctx, reconciler, keys, step.Name+" status")
+		outcomes = append(outcomes, fleetOutcomes(ctx, storage, sim, count, step.Name))
+	}
+	group := count / 5
+	Expect(outcomes).To(Equal([]map[hostedPhase]int{
+		{hostedCompleted: count},
+		{hostedProgressing: count},
+		{hostedCompleted: 2 * group, hostedProgressing: 2 * group, hostedFailed: group},
+		{hostedCompleted: 2 * group, hostedProgressing: group, hostedFailed: group, hostedUnhealthy: group},
+	}))
+	return outcomes
+}
+
+func seedFleetCluster(ctx context.Context, c client.Client, managementCluster string, index int, image string) *seaplanev1alpha1.Cluster {
+	cluster := newTestCluster(fmt.Sprintf("fleet-%04d", index))
+	domain := cluster.Name + ".0.e2e.example.com"
+	reservation := &seaplanev1alpha1.DNSReservation{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cluster.Namespace, Name: "dns-" + cluster.Name,
+			Labels: map[string]string{seaplanev1alpha1.AccountIDLabel: cluster.Spec.AccountID},
+		},
+		Status: seaplanev1alpha1.DNSReservationStatus{
+			Phase: seaplanev1alpha1.DNSReservationPhaseReady, BaseDomain: domain, InternalHostedClusterName: cluster.Name,
+		},
+	}
+	Expect(c.Create(ctx, reservation)).To(Succeed())
+	cluster.Spec.HostedClusterName = reservation.Status.InternalHostedClusterName
+	cluster.Spec.DNSReservationID = string(reservation.UID)
+	cluster.Spec.HostedCluster.Release.Image = image
+	cluster.Status.BaseDomain = domain
+	Expect(c.Create(ctx, cluster)).To(Succeed())
+	reservation.Labels[seaplanev1alpha1.ClaimedByClusterUIDLabel] = string(cluster.UID)
+	Expect(c.Update(ctx, reservation)).To(Succeed())
+	// Seed bound placement at scale. The single-cluster spec exercises real capacity allocation.
+	placement := &seaplanev1alpha1.Placement{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cluster.Namespace, Name: cluster.Name + ".placement",
+			Labels: map[string]string{seaplanev1alpha1.ClusterUIDLabel: string(cluster.UID)},
+		},
+		Spec:   seaplanev1alpha1.PlacementSpec{ClusterName: cluster.Name, ManagementCluster: managementCluster, HCPSlot: 1},
+		Status: seaplanev1alpha1.PlacementStatus{Phase: seaplanev1alpha1.PlacementPhaseBound},
+	}
+	Expect(controllerutil.SetControllerReference(cluster, placement, mgr.GetScheme())).To(Succeed())
+	Expect(c.Create(ctx, placement)).To(Succeed())
+	return cluster
+}
+
+func reconcileSimulatedFleet(ctx context.Context, reconciler *controller.ClusterReconciler, keys []client.ObjectKey, step string) {
+	// Each key is reconciled once. Wait for the full wave before advancing the
+	// fixture so wall-clock scheduling cannot change the simulated timeline.
+	workers := min(8, len(keys))
+	errs := make([]error, len(keys))
+	var wave sync.WaitGroup
+	for worker := range workers {
+		wave.Go(func() {
+			for index := worker; index < len(keys); index += workers {
+				if err := ctx.Err(); err != nil {
+					errs[index] = err
+					return
+				}
+				_, errs[index] = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: keys[index]})
+				if errs[index] != nil {
+					return
+				}
+			}
+		})
+	}
+	wave.Wait()
+	for index, err := range errs {
+		Expect(err).NotTo(HaveOccurred(), "%s: reconcile %s", step, keys[index])
+	}
+}
+
+func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulator, count int, step string) map[hostedPhase]int {
+	var fleet seaplanev1alpha1.ClusterList
+	Expect(c.List(ctx, &fleet)).To(Succeed())
+	Expect(fleet.Items).To(HaveLen(count))
+	counts := make(map[hostedPhase]int)
+	for _, cluster := range fleet.Items {
+		mock := sim.clusters[string(cluster.UID)]
+		Expect(mock.hosted).NotTo(BeNil(), "%s: no HostedCluster attempt for %s", step, cluster.Name)
+		status := meta.FindStatusCondition(cluster.Status.Conditions, "Available")
+		Expect(status).NotTo(BeNil(), "%s: missing HostedCluster feedback for %s", step, cluster.Name)
+		observed := mock.hosted.Status.Version.History[0]
+		if observed.State == configv1.CompletedUpdate {
+			Expect(cluster.Status.Version).To(Equal(observed.Version), "%s: version of %s", step, cluster.Name)
+		}
+		wantDegraded := status.Reason == string(hostedFailed) || status.Reason == string(hostedUnhealthy)
+		Expect(meta.IsStatusConditionTrue(cluster.Status.Conditions, "Degraded")).To(Equal(wantDegraded), "%s: health of %s", step, cluster.Name)
+		counts[hostedPhase(status.Reason)]++
+	}
+	return counts
+}
+
+func assertFixtureInputs(ctx context.Context, replay *fleetFixtureReplay, step string, c client.Client, pinTarget client.ObjectKey) {
+	var graph fixtureGraph
+	Expect(replay.getJSON(ctx, fleetGraphPath+"?"+fleetGraphQuery, &graph)).To(Succeed())
+	var tags []struct {
+		Phase string `json:"phase"`
+	}
+	Expect(replay.getJSON(ctx, fleetSippyPath+"?"+fleetSippyQuery, &tags)).To(Succeed())
+	var cluster seaplanev1alpha1.Cluster
+	Expect(c.Get(ctx, pinTarget, &cluster)).To(Succeed())
+	inputs := replay.inputs.Load()
+	switch step {
+	case "baseline":
+		Expect(graph.Nodes).To(HaveLen(1))
+		Expect(tags).To(HaveLen(1))
+		Expect(tags[0].Phase).To(Equal("Accepted"))
+		Expect(inputs.gitOps.Revision).To(Equal("initial"))
+	case "published":
+		Expect(graph.Nodes).To(HaveLen(2))
+		Expect(graph.Edges).To(Equal([][2]int{{0, 1}}))
+		Expect(tags).To(HaveLen(2))
+		Expect(tags[0].Phase).To(Equal("Rejected"))
+		Expect(inputs.ci[targetFleetVersion]).To(Equal("pending"))
+	case "excluded":
+		Expect(graph.Edges).To(BeEmpty())
+		Expect(graph.ConditionalEdges).To(HaveLen(1))
+		Expect(cluster.Labels).To(HaveKeyWithValue(fleetPinLabel, initialFleetVersion))
+	case "restored":
+		Expect(graph.Edges).To(Equal([][2]int{{0, 1}}))
+		Expect(graph.ConditionalEdges).To(BeEmpty())
+		Expect(cluster.Labels).NotTo(HaveKey(fleetPinLabel))
+		Expect(inputs.gitOps).To(Equal(fleetGitOps{Revision: "hotfix", MinVersion: targetFleetVersion}))
+		Expect(inputs.ci[targetFleetVersion]).To(Equal("passed"))
+	default:
+		Fail("unexpected fixture step " + step)
+	}
+}

@@ -103,3 +103,15 @@ kubectl logs -n seaplane-operator sts/seaplane-operator -f
 ```
 
 Create a test Cluster CR (namespace = AWS account ID) and verify the operator creates a Placement and writes ApplyDesires to DynamoDB.
+
+## Run the fleet simulation locally
+
+With Podman running, start the simulation from the `seaplane-operator` directory.
+
+```bash
+go test -race -count=1 -v ./test -ginkgo.focus 'Fleet simulation'
+```
+
+The suite starts local Postgres and DynamoDB containers. Edit [`fleet-simulation.json`](../test/testdata/fleet-simulation.json) to change simulated install and upgrade times, release snapshots, GitOps revisions, or pin events. Clusters cycle through the fixture profiles. An empty event list for a release simulates a stall.
+
+The default run covers one install and upgrade plus two 100-cluster runs. Set `SEAPLANE_FLEET_SIM_BENCHMARK=1` to also measure 1,000 clusters.
