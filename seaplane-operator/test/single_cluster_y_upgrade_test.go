@@ -69,8 +69,8 @@ var _ = It("runs the single-cluster Y+1 upgrade walkthrough", func(ctx SpecConte
 	pool := newTestNodePool(&cluster)
 	pool.Spec.NodePool.Release.Image = s.images[initialFleetVersion]
 	Expect(k8sClient.Create(ctx, pool)).To(Succeed())
-	poolKey := client.ObjectKeyFromObject(pool)
-	setWorkerVersion := func(version string) {
+	setWorkerVersion := func(pool *api.NodePool, version string) {
+		poolKey := client.ObjectKeyFromObject(pool)
 		Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			var latest api.NodePool
 			if err := k8sClient.Get(ctx, poolKey, &latest); err != nil {
@@ -80,19 +80,35 @@ var _ = It("runs the single-cluster Y+1 upgrade walkthrough", func(ctx SpecConte
 			return k8sClient.Status().Update(ctx, &latest)
 		})).To(Succeed())
 	}
-	setWorkerVersion("4.18.11")
+	setWorkerVersion(pool, "4.18.11")
 	response = patchWalkthroughChannel(ctx, handler, &cluster, destination, acknowledgement)
 	Expect(response.Code).To(Equal(http.StatusUnprocessableEntity), response.Body.String())
 	Expect(response.Body.String()).To(ContainSubstring("N-3 version skew"))
 	Expect(s.readCluster().Spec.Channel).To(Equal(s.stream.Name))
 	s.log("PATCH with workers on 4.18.11 returned HTTP %d.", response.Code)
 
-	By("Updating the worker-version fixture, accepting the channel change, and scheduling the newer minor")
-	setWorkerVersion(initialFleetVersion)
+	By("Updating the worker version and accepting the channel change")
+	setWorkerVersion(pool, initialFleetVersion)
 	response = patchWalkthroughChannel(ctx, handler, &cluster, destination, acknowledgement)
 	Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 	Expect(s.readCluster().Spec.Channel).To(Equal(destination))
 	s.expectCluster("API accepted the new channel", initialFleetVersion, initialFleetVersion, "", 0)
+
+	By("Waiting for a node pool added after acceptance to report a compatible version")
+	latePool := newTestNodePool(&cluster)
+	latePool.Name = cluster.Name + ".late-pool"
+	latePool.Spec.NodePool.Release.Image = s.images[initialFleetVersion]
+	Expect(k8sClient.Create(ctx, latePool)).To(Succeed())
+	s.reconcile()
+	s.expectCluster("Late pool has no reported version", initialFleetVersion, initialFleetVersion, "", 0)
+	s.expectSlot("")
+	setWorkerVersion(latePool, "4.18.11")
+	s.reconcile()
+	s.expectCluster("Late pool would be three minors behind", initialFleetVersion, initialFleetVersion, "", 0)
+	s.expectSlot("")
+
+	By("Scheduling the newer minor when all pools report compatible versions")
+	setWorkerVersion(latePool, initialFleetVersion)
 	s.reconcile()
 	s.expectCluster("Targeted", target, initialFleetVersion, target, 1)
 	s.expectSlot(target)

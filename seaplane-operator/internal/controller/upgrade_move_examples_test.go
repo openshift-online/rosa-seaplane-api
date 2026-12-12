@@ -101,6 +101,44 @@ func TestUpgradeDesignEUSWalk(t *testing.T) {
 	}
 }
 
+func TestEUSContinuationRechecksWorkerSkew(t *testing.T) {
+	intermediate := moveExampleChannel("stable-4.21", "4.21.7")
+	destination := moveExampleChannel("eus-4.22", "4.22.1")
+	cluster := newExampleCluster("example", destination.Name, "13")
+	// This pool appeared after the channel move was accepted. It is two
+	// minors behind the first leg but three behind the final leg.
+	pool := &api.NodePool{
+		ObjectMeta: metav1.ObjectMeta{Name: "late-pool", Namespace: cluster.Namespace, Labels: map[string]string{api.ClusterUIDLabel: string(cluster.UID)}},
+		Status:     api.NodePoolStatus{Version: "4.19.11"},
+	}
+	s := upgradeTimeline{db: exampleClient(t, intermediate, destination, cluster, pool), cluster: cluster, now: exampleEpoch}
+	s.restart()
+	reservations, _ := s.reconcile(t)
+	if got := reservations[string(cluster.UID)].Target; got != *intermediate.Status.Default {
+		t.Fatalf("first leg target = %+v, want %+v", got, *intermediate.Status.Default)
+	}
+	completedAt := s.now.Add(time.Second)
+	reportMoveExampleHealth(t, s.db, cluster, *intermediate.Status.Default, completedAt)
+	s.now = completedAt.Add(s.r.MinReady)
+	reservations, _ = s.reconcile(t)
+	if len(reservations) != 0 || cluster.Spec.HostedCluster.Release.Image != intermediate.Status.Default.Image ||
+		cluster.Status.Upgrade == nil || cluster.Status.Upgrade.SoakedAt == nil {
+		t.Fatalf("second leg should wait without a slot after the first leg soaks: claim=%+v image=%s", reservations, cluster.Spec.HostedCluster.Release.Image)
+	}
+
+	if err := s.db.Get(t.Context(), client.ObjectKeyFromObject(pool), pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Status.Version = "4.20.13"
+	if err := s.db.Update(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	reservations, _ = s.reconcile(t)
+	if got := reservations[string(cluster.UID)].Target; got != *destination.Status.Default {
+		t.Fatalf("second leg target after the workers caught up = %+v, want %+v", got, *destination.Status.Default)
+	}
+}
+
 func TestUpgradeDesignChannelChangeInFlight(t *testing.T) {
 	channel := newExampleChannel(exampleChannel, "14", exampleVersions())
 	next := moveExampleChannel("stable-4.21", "4.21.7")

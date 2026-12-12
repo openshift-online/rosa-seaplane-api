@@ -52,10 +52,11 @@ func ValidateUpgradeLeg(channel *api.Channel, acknowledgements []string, pools [
 			}
 		}
 	}
-	return validateUpgradeSkew(channel.Name, pools)
+	return ValidateUpgradeSkew(channel.Name, pools)
 }
 
-func validateUpgradeSkew(channel string, pools []api.NodePool) error {
+// ValidateUpgradeSkew checks the active node pools against the channel's minor.
+func ValidateUpgradeSkew(channel string, pools []api.NodePool) error {
 	_, major, minor, ok := api.ChannelMinor(channel)
 	if !ok {
 		return fmt.Errorf("invalid upgrade channel %q", channel)

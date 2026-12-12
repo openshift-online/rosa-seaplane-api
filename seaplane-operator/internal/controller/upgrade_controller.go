@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 const DefaultUnhealthyUpgradeWarnAfter = 7 * 24 * time.Hour
@@ -173,6 +174,14 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 	})
 	var reconcileErr error
 	for _, candidate := range candidates {
+		if err := r.checkCandidateSkew(ctx, candidate); err != nil {
+			if errors.Is(err, upgrades.ErrUpgradeLegWorkerSkew) {
+				logf.FromContext(ctx).V(1).Info("Minor upgrade waiting for compatible node pools", "cluster", client.ObjectKeyFromObject(candidate.cluster), "reason", err.Error())
+			} else {
+				reconcileErr = errors.Join(reconcileErr, err)
+			}
+			continue
+		}
 		intent := newUpgradeIntent(candidate.cluster, candidate.target, candidate.pin, now)
 		actual, admitted, err := r.reserve(ctx, string(candidate.cluster.UID), intent, limit)
 		if err != nil {
@@ -186,6 +195,26 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 		}
 	}
 	return reconcileErr
+}
+
+func (r *UpgradeReconciler) checkCandidateSkew(ctx context.Context, candidate upgradeCandidate) error {
+	if candidate.pin != "" {
+		return nil
+	}
+	cluster := candidate.cluster
+	hops, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
+	if err != nil || hops == 0 {
+		return err
+	}
+	leg := cluster.Spec.Channel
+	if intermediate != "" {
+		leg = intermediate
+	}
+	var pools api.NodePoolList
+	if err := r.Client.List(ctx, &pools, client.InNamespace(cluster.Namespace), client.MatchingLabels{api.ClusterUIDLabel: string(cluster.UID)}); err != nil {
+		return fmt.Errorf("list node pools before targeting %s: %w", client.ObjectKeyFromObject(cluster), err)
+	}
+	return upgrades.ValidateUpgradeSkew(leg, pools.Items)
 }
 
 func newUpgradeIntent(cluster *api.Cluster, target api.ChannelRelease, pin string, now time.Time) api.ClusterUpgrade {
