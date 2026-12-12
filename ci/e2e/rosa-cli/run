@@ -4,7 +4,7 @@
 # Standard contract for the rosa-seaplane parallel e2e runner:
 #   - cwd may be anywhere; the repository root is resolved via git
 #   - inputs come from the environment (e2e.env / E2E_SUITE_ENV), e.g.:
-#       BASE_URL, CUSTOMER_AWS_PROFILE, OCP_IMAGE,
+#       BASE_URL, CUSTOMER_AWS_PROFILE, SEAPLANE_CHANNEL,
 #       ROSA_REPO_URL / ROSA_REPO_BRANCH (pin registry supplies these
 #       when running under the new workflow; Makefile defaults apply
 #       otherwise)
@@ -14,7 +14,7 @@
 #   - resources created here (cluster, operator roles) are named after
 #     CLUSTER_NAME and cleaned up by the suite's own cleanup specs
 #
-# Requires: BASE_URL, CUSTOMER_AWS_PROFILE   Optional: ROSA_LABEL_FILTER, OCP_IMAGE
+# Requires: BASE_URL, CUSTOMER_AWS_PROFILE   Optional: ROSA_LABEL_FILTER, SEAPLANE_CHANNEL
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).

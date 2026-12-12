@@ -204,9 +204,9 @@ Enable `app.clusterUpgradeTestControls` on the non-production API and grant `Pri
 
 With a catalog enabled, the scheduler rejects negative durations. Setting `upgrades.minReadyDuration` to `0s` releases the slot on the first healthy completion. Setting `upgrades.successfulTimeout` to `0s` reports an upgrade as stuck immediately if it has no healthy result. The defaults are `15m` and `1h`, respectively.
 
-For a test region without CI evidence, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. The selector still rejects an exact payload with a failed CI result and applies the configured offsets and exclusions.
+During the initial ephemeral, integration, and stage rollout, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. Cincinnati exclusions and the configured offsets still apply. The selector rejects a failed result for the exact payload if supplied. Until the CI feed is connected, it cannot see external failures.
 
-Set `app.requireUpgradeChannel: true` in the API Helm values once the regional catalog is ready and callers can supply a channel. Until then, a create with no channel or upgrade controls follows the existing install path. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
+Cluster creates require a selectable `spec.channel`. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
 
 Set `upgrades.unhealthyUpgradeWarnAfter` to control how long an unhealthy cluster can be blocked from automatic upgrades before SRE is warned. It defaults to `168h`.
 

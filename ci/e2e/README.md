@@ -22,6 +22,16 @@ without the bit - and isolated, cleaning up anything it creates.
 | **rosa-cli** | `test-e2e-rosa-cli` | Yes | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | Builds the rosa CLI and runs rosa's own seaplane e2e (CLI surface), profile/label-driven. |
 | **lifecycle** | `test-e2e-lifecycle` | Yes | `BASE_URL`, `CUSTOMER_AWS_PROFILE`, `ROSA_CLI_BIN` | Core acceptance suite: provisions its own HCP via the clientset (rosa CLI for VPC/IAM/OIDC); asserts DNS reservation, managed ingress DNS + DNS01 cert, KAS DNS/TLS, alert silencing, the `hcp:hostedcluster_available` metric, nodepool scaling, and teardown. |
 
+## Upgrade channels
+
+The API, CLI and lifecycle suites default to `candidate-5.1`. Managed ingress DNS and DNS01 require OpenShift `5.1.0-ec.2` or newer. The API suite uses the regional account. The CLI and lifecycle suites use the customer account.
+
+To use a private channel such as `candidate-5.1`, set `app.clusterUpgradeTestControls` to `true` in the platform API Helm chart **only in non-production**. The platform account must also grant `PrivateUpgradeChannels` explicitly to both test accounts. The ephemeral CI setup initializes unconfigured test accounts and preserves existing policies.
+
+Before running against a standing environment, call `GET /api/v0/channels` as each test identity. Verify that both can see the requested channel and that it has an installable default.
+
+To exercise another supported channel, set `SEAPLANE_API_E2E_CHANNEL` (API), `SEAPLANE_CHANNEL` (CLI) or `SEAPLANE_E2E_CHANNEL` (lifecycle).
+
 ## Notes
 
 - A suite in `E2E_SUITES` but absent from the checked-out source fails the job

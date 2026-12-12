@@ -308,10 +308,10 @@ func authzResourceOperations(t *testing.T, p *authzProcess, store client.Client)
 	}
 	authzResourceRequest(t, p, "PUT", poolPath, `{"spec":{"nodePool":{"replicas":0,"release":{"image":"new"}}}}`, lifecycle, "UpdateNodePool", 200)
 	authzResourceRequest(t, p, "PUT", clusterPath, `{"spec":{"properties":{"state":"changed"}}}`, lifecycle, "UpdateCluster", 200)
-	authzResourceRequest(t, p, "PATCH", clusterPath, `{"spec":{"hostedCluster":{"release":{"image":"new"}}}}`, lifecycle, "UpdateCluster", 200)
+	authzResourceRequest(t, p, "PATCH", clusterPath, `{"spec":{"hostedCluster":{"release":{"image":"new"}}}}`, lifecycle, "UpdateCluster", 422)
 
 	// Actual HTTP create/get/delete for all customer families and global service registration.
-	createCluster := authzResourceRequest(t, p, "POST", authzClustersPath, `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue"}},"spec":{"properties":{"state":"created"}}}`, lifecycle, "CreateCluster", 201)
+	createCluster := authzResourceRequest(t, p, "POST", authzClustersPath, `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue"}},"spec":{"channel":"candidate-5.1","properties":{"state":"created"}}}`, lifecycle, "CreateCluster", 201)
 	var cluster publicResourceID
 	_ = json.Unmarshal(createCluster.Body, &cluster)
 	if cluster.Metadata.UID == "" {

@@ -30,10 +30,14 @@ import (
 // (see seaplane-api/pkg/handlers/cluster_test.go's minSpec) — enough to pass Create validation
 // without needing real VPC/IAM infra we don't need for OidcConfig-binding coverage.
 func minClusterSpec(oidcConfigID string) map[string]any {
+	channel := os.Getenv("SEAPLANE_API_E2E_CHANNEL")
+	if channel == "" {
+		channel = "candidate-5.1"
+	}
 	return map[string]any{
 		"oidcConfigId": oidcConfigID,
+		"channel":      channel,
 		"hostedCluster": map[string]any{
-			"release":    map[string]any{"image": ""},
 			"networking": map[string]any{},
 			"platform":   map[string]any{"type": "AWS"},
 		},

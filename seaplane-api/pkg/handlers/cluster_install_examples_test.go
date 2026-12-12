@@ -120,7 +120,7 @@ func runInstallExample(t *testing.T, cells []string) {
 	}).Build()
 	logger := slog.Default()
 	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger,
-		WithUpgradeTestControls(true), WithRequireUpgradeChannel(true))
+		WithUpgradeTestControls(true))
 	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"name": name}, "spec": spec})
 	if err != nil {
 		t.Fatal(err)
