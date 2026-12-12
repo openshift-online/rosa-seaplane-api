@@ -194,6 +194,7 @@ function drawFleet() {
     const tr = el("tr");
     cell(tr, channel);
     const config = channelRow(channel);
+    cell(tr, config?.latestVersion ? badge(config.latestVersion) : "—");
     cell(tr, config?.default?.version ? badge(config.default.version, config.selectable ? "good" : "warn") : "—");
     const running = cell(tr, "");
     if (!versions.size) running.append(el("span", "—", "quiet"));

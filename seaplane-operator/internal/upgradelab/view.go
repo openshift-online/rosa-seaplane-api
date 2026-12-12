@@ -38,12 +38,13 @@ type viewState struct {
 }
 
 type channelView struct {
-	Name       string              `json:"name"`
-	Default    *api.ChannelRelease `json:"default,omitempty"`
-	Previous   string              `json:"previous,omitempty"`
-	Selectable bool                `json:"selectable"`
-	Reason     string              `json:"reason,omitempty"`
-	Mode       string              `json:"mode"`
+	Name          string              `json:"name"`
+	LatestVersion string              `json:"latestVersion,omitempty"`
+	Default       *api.ChannelRelease `json:"default,omitempty"`
+	Previous      string              `json:"previous,omitempty"`
+	Selectable    bool                `json:"selectable"`
+	Reason        string              `json:"reason,omitempty"`
+	Mode          string              `json:"mode"`
 }
 
 type releaseView struct {
@@ -139,6 +140,11 @@ func (l *lab) readChannels(ctx context.Context) ([]channelView, error) {
 		row := channelView{Name: name, Default: channel.Status.Default, Mode: l.source.mode[name]}
 		if row.Mode == "" {
 			row.Mode = "online"
+		}
+		if row.Mode == "online" {
+			if releases := l.source.releases(name); len(releases) > 0 {
+				row.LatestVersion = releases[0].Version
+			}
 		}
 		if condition := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable); condition != nil {
 			row.Selectable = condition.Status == metav1.ConditionTrue

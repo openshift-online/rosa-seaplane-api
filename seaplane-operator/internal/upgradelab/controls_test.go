@@ -39,22 +39,30 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.publisher = controller.ChannelReconciler{Client: l.client, Catalog: catalog, Clock: l.catalogNow}
-	checkDefaults := func(stable, fast string) {
+	checkVersions := func(latest, stable, fast string) {
 		t.Helper()
 		if err := l.publisher.Reconcile(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		for name, want := range map[string]string{seedChannel: stable, "fast-4.20": fast, "eus-4.20": stable} {
-			var channel api.Channel
-			if err := l.client.Get(t.Context(), api.ChannelKey(name), &channel); err != nil {
-				t.Fatal(err)
+		rows, err := l.readChannels(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defaults := map[string]string{seedChannel: stable, "fast-4.20": fast, "eus-4.20": stable}
+		for _, row := range rows {
+			want, relevant := defaults[row.Name]
+			if !relevant {
+				continue
+			}
+			if row.LatestVersion != latest {
+				t.Errorf("%s Latest Z = %q, want %q", row.Name, row.LatestVersion, latest)
 			}
 			got := ""
-			if channel.Status.Default != nil {
-				got = channel.Status.Default.Version
+			if row.Default != nil {
+				got = row.Default.Version
 			}
 			if got != want {
-				t.Errorf("%s Default Z on %s = %q, want %q", name, l.catalogNow(), got, want)
+				t.Errorf("%s Default Z on %s = %q, want %q", row.Name, l.catalogNow(), got, want)
 			}
 		}
 	}
@@ -68,18 +76,18 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 		}
 	}
 	newest, previous := s.releases(seedChannel)[0].Version, s.releases(seedChannel)[1].Version
-	checkDefaults("", "")
+	checkVersions(newest, "", "")
 	advance(2)
-	checkDefaults(previous, newest)
+	checkVersions(newest, previous, newest)
 	const next = "4.20.50"
 	if _, err := l.perform(t.Context(), action{Kind: "add-release", Channel: seedChannel, Version: next, CI: "passed"}); err != nil {
 		t.Fatal(err)
 	}
 	// Advance immediately, before the next scheduled catalog publication.
 	advance(1)
-	checkDefaults(newest, newest)
+	checkVersions(next, newest, newest)
 	advance(1)
-	checkDefaults(newest, next)
+	checkVersions(next, newest, next)
 }
 
 func TestPublishToFastThenPromoteTheSamePayload(t *testing.T) {
