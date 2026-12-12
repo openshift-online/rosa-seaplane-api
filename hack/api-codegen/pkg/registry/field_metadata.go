@@ -942,12 +942,6 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
-		"status.upgradeStarts": {
-			FieldPath: "status.upgradeStarts",
-			Hidden:    true,
-			OwnerType: "Cluster",
-			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
-		},
 	},
 	"ClusterAuthentication": {
 		"oidcProviders": {

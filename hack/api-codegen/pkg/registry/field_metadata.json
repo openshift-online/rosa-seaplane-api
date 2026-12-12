@@ -907,12 +907,6 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
-    "fieldPath": "status.upgradeStarts",
-    "hidden": true,
-    "ownerType": "Cluster",
-    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
-  },
-  {
     "fieldPath": "oidcProviders",
     "writeMode": "mutable",
     "ownerType": "ClusterAuthentication",
