@@ -14,6 +14,10 @@ spec:
       {{- include "seaplane-operator.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      {{- with .Values.upgradeReleaseCatalog }}
+      annotations:
+        checksum/upgrade-release-catalog: {{ toJson . | sha256sum }}
+      {{- end }}
       labels:
         {{- include "seaplane-operator.selectorLabels" . | nindent 8 }}
       annotations:
@@ -40,10 +44,13 @@ spec:
             - --hcp-slot-count={{ required "hcpSlotCount is required" .Values.hcpSlotCount }}
             - --health-probe-bind-address=:8081
             - --metrics-bind-address=:8080
-            {{- if or .Values.upgradeChannels .Values.upgradeReleaseCatalog }}
+            {{- if .Values.upgradeReleaseCatalog }}
             - --upgrade-min-ready-duration={{ .Values.upgrades.minReadyDuration }}
             - --upgrade-successful-timeout={{ .Values.upgrades.successfulTimeout }}
-            - --unhealthy-upgrade-warn-after={{ .Values.upgrades.unhealthyUpgradeWarnAfter }}
+            - --upgrade-release-catalog=/etc/seaplane-upgrades/catalog.yaml
+            {{- with .Values.upgrades.unhealthyUpgradeWarnAfter }}
+            - --unhealthy-upgrade-warn-after={{ . }}
+            {{- end }}
             {{- end }}
           env:
             - name: POSTGRES_DSN
@@ -55,15 +62,7 @@ spec:
               value: {{ .Values.replicaCount | quote }}
             - name: INSTALLER_ROLE_CONFIG_FILE
               value: /etc/seaplane-operator/installer-role/config.yaml
-            {{- with .Values.upgradeChannels }}
-            - name: UPGRADE_CHANNELS
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- with .Values.upgradeReleaseCatalog }}
-            - name: UPGRADE_RELEASE_CATALOG
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- if or .Values.upgradeChannels .Values.upgradeReleaseCatalog }}
+            {{- if .Values.upgradeReleaseCatalog }}
             - name: MAX_CONCURRENT_UPGRADES
               value: {{ .Values.upgrades.maxConcurrent | quote }}
             {{- end }}
@@ -97,6 +96,11 @@ spec:
             - name: installer-role-config
               mountPath: /etc/seaplane-operator/installer-role
               readOnly: true
+          {{- if .Values.upgradeReleaseCatalog }}
+            - name: upgrade-release-catalog
+              mountPath: /etc/seaplane-upgrades
+              readOnly: true
+          {{- end }}
           ports:
             - name: health
               containerPort: 8081
@@ -124,6 +128,11 @@ spec:
         - name: installer-role-config
           configMap:
             name: {{ include "seaplane-operator.fullname" . }}-installer-role
+      {{- if .Values.upgradeReleaseCatalog }}
+        - name: upgrade-release-catalog
+          configMap:
+            name: {{ include "seaplane-operator.fullname" . }}-upgrade-catalog
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

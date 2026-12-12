@@ -1,8 +1,6 @@
 package v1alpha1
 
 import (
-	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,13 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/version"
-)
-
-var (
-	ErrUpgradeLegUnavailable     = errors.New("intermediate channel is unavailable")
-	ErrUpgradeLegNoDefault       = errors.New("has no eligible default release")
-	ErrUpgradeLegAcknowledgement = errors.New("requires acknowledgement")
-	ErrUpgradeLegWorkerSkew      = errors.New("would have unknown or N-3 version skew")
 )
 
 const ChannelNamespace = "seaplane-channels"
@@ -51,62 +42,6 @@ func ChannelMinor(name string) (group string, major, minor int, ok bool) {
 	major, majorErr := strconv.Atoi(majorText)
 	minor, minorErr := strconv.Atoi(minorText)
 	return name[:index], major, minor, found && majorErr == nil && minorErr == nil && major > 0 && minor >= 0
-}
-
-func IntermediateChannel(major, minor int) string {
-	// The intermediate minor of an EUS hop uses the regular stable stream.
-	return fmt.Sprintf("stable-%d.%d", major, minor)
-}
-
-// ChannelHop determines the control-plane hops from the running version.
-func ChannelHop(running, target string) (uint, string, error) {
-	group, major, minor, ok := ChannelMinor(target)
-	current, err := version.ParseSemantic(running)
-	if !ok || err != nil || uint(major) != current.Major() || uint(minor) < current.Minor() {
-		return 0, "", fmt.Errorf("target channel must be on the running minor or a supported newer minor")
-	}
-	distance := uint(minor) - current.Minor()
-	if distance > 2 || (distance == 2 && group != "eus") {
-		return 0, "", fmt.Errorf("only adjacent minors and two-minor EUS moves are supported")
-	}
-	if distance == 2 {
-		return distance, IntermediateChannel(major, minor-1), nil
-	}
-	return distance, "", nil
-}
-
-func ValidateUpgradeLeg(channel *Channel, acknowledgements []string, pools []NodePool, skipAcknowledgements bool) error {
-	if channel == nil {
-		return ErrUpgradeLegUnavailable
-	}
-	if !channel.HasUsableDefault() {
-		return fmt.Errorf("%s %w", channel.Name, ErrUpgradeLegNoDefault)
-	}
-	if !skipAcknowledgements {
-		for _, acknowledgement := range channel.Spec.RequiredAcknowledgements {
-			if !slices.Contains(acknowledgements, acknowledgement) {
-				return fmt.Errorf("%s %w %q", channel.Name, ErrUpgradeLegAcknowledgement, acknowledgement)
-			}
-		}
-	}
-	return ValidateUpgradeSkew(channel.Name, pools)
-}
-
-func ValidateUpgradeSkew(channel string, pools []NodePool) error {
-	_, major, minor, ok := ChannelMinor(channel)
-	if !ok {
-		return fmt.Errorf("invalid upgrade channel %q", channel)
-	}
-	for _, pool := range pools {
-		if !pool.DeletionTimestamp.IsZero() {
-			continue
-		}
-		running, err := version.ParseSemantic(pool.Status.Version)
-		if err != nil || running.Major() != uint(major) || uint(minor) >= running.Minor()+3 {
-			return fmt.Errorf("%s cannot upgrade while node pool %s %w", channel, pool.Name, ErrUpgradeLegWorkerSkew)
-		}
-	}
-	return nil
 }
 
 type ChannelRelease struct {
@@ -157,48 +92,10 @@ func (c *Channel) HasUsableDefault() bool {
 		!slices.Contains(c.Status.ExcludedVersions, release.Version)
 }
 
-// CompletedRelease records the latest completed HostedCluster attempt and its health.
-type CompletedRelease struct {
-	ChannelRelease     `json:",inline"`
-	ObservedGeneration int64        `json:"observedGeneration"`
-	CompletedAt        *metav1.Time `json:"completedAt,omitempty"`
-	Healthy            bool         `json:"healthy"`
-	HealthySince       *metav1.Time `json:"healthySince,omitempty"`
-}
-
-type ClusterUpgrade struct {
-	Target          ChannelRelease `json:"target"`
-	Channel         string         `json:"channel"`
-	TargetedAt      metav1.Time    `json:"targetedAt"`
-	SuccessfulAt    *metav1.Time   `json:"successfulAt,omitempty"`
-	HealthySince    *metav1.Time   `json:"healthySince,omitempty"`
-	SoakInterrupted bool           `json:"soakInterrupted,omitempty"`
-	SoakedAt        *metav1.Time   `json:"soakedAt,omitempty"`
-	PinVersion      string         `json:"pinVersion,omitempty"`
-}
-
-type UpgradeQueue struct {
-	Channel        string       `json:"channel"`
-	PinVersion     string       `json:"pinVersion,omitempty"`
-	WaitingSince   *metav1.Time `json:"waitingSince,omitempty"`
-	UnhealthySince *metav1.Time `json:"unhealthySince,omitempty"`
-}
-
-type UpgradeStart struct {
-	Channel string `json:"channel"`
-	Version string `json:"version"`
-}
-
-type EOLNotice struct {
-	Key         string      `json:"key"`
-	ScheduledAt metav1.Time `json:"scheduledAt"`
-	Delivered   bool        `json:"delivered"`
-}
-
 type ChannelSpec struct {
 	// FeatureGates lists the account gates required to select the channel.
 	// +optional
-	FeatureGates []string `json:"feature_gates,omitempty"`
+	FeatureGates []string `json:"featureGates,omitempty"`
 	// MinVersion raises the default above the normal rollout offsets.
 	// +optional
 	MinVersion string `json:"minVersion,omitempty"`

@@ -73,7 +73,9 @@ func TestCincinnatiSnapshotsPublishAndExclude(t *testing.T) {
 	}
 	var step atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(fixture.Cincinnati[step.Load().(string)][r.URL.Query().Encode()])
+		if _, err := w.Write(fixture.Cincinnati[step.Load().(string)][r.URL.Query().Encode()]); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	proof := make(map[string]PromotionEvidence)
@@ -115,7 +117,9 @@ func TestSippyNightlySkipsRejectedPayloadAndRequiresEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(fixture.Sippy["mixed"][r.URL.Query().Encode()])
+		if _, err := w.Write(fixture.Sippy["mixed"][r.URL.Query().Encode()]); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	const accepted = "4.20.0-0.nightly-2026-12-10-201610"

@@ -13,6 +13,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -225,7 +226,7 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 	if !final.HasUsableDefault() {
 		return channelInputError("spec.channel", "channel has no eligible default release", channelNoDefault)
 	}
-	hops, intermediateName, err := v1.ChannelHop(cluster.Status.Version, target)
+	hops, intermediateName, err := upgrades.ChannelHop(cluster.Status.Version, target)
 	if err != nil {
 		return channelInputError("spec.channel", err.Error(), channelHopUnsupported)
 	}
@@ -242,11 +243,11 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 		if err != nil && !seaplanedb.IsNotFound(err) {
 			return &ErrClusterUpdateFailed
 		}
-		if err := v1.ValidateUpgradeLeg(intermediate, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
+		if err := upgrades.ValidateUpgradeLeg(intermediate, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
 			return upgradeLegInputError(err)
 		}
 	}
-	if err := v1.ValidateUpgradeLeg(final, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
+	if err := upgrades.ValidateUpgradeLeg(final, acknowledgements, pools.Items, skipAcknowledgements); err != nil {
 		return upgradeLegInputError(err)
 	}
 	return nil
@@ -255,11 +256,11 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 func upgradeLegInputError(err error) *APIError {
 	cause := metav1.CauseTypeFieldValueInvalid
 	switch {
-	case errors.Is(err, v1.ErrUpgradeLegUnavailable), errors.Is(err, v1.ErrUpgradeLegNoDefault):
+	case errors.Is(err, upgrades.ErrUpgradeLegUnavailable), errors.Is(err, upgrades.ErrUpgradeLegNoDefault):
 		cause = intermediateChannelUnavailable
-	case errors.Is(err, v1.ErrUpgradeLegAcknowledgement):
+	case errors.Is(err, upgrades.ErrUpgradeLegAcknowledgement):
 		cause = channelAcknowledgementRequired
-	case errors.Is(err, v1.ErrUpgradeLegWorkerSkew):
+	case errors.Is(err, upgrades.ErrUpgradeLegWorkerSkew):
 		cause = channelWorkerSkew
 	}
 	return channelInputError("spec.channel", err.Error(), cause)
@@ -295,9 +296,9 @@ func eligibleChannelTargets(cluster *v1.Cluster, channels []v1.Channel, gates va
 		if name == cluster.Spec.Channel || !channel.HasUsableDefault() || !channelSelectable(channel, gates, internal, now) {
 			continue
 		}
-		distance, intermediate, err := v1.ChannelHop(cluster.Status.Version, name)
-		if err != nil || (distance > 0 && v1.ValidateUpgradeLeg(channel, cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) ||
-			(intermediate != "" && v1.ValidateUpgradeLeg(listed[intermediate], cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) {
+		distance, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, name)
+		if err != nil || (distance > 0 && upgrades.ValidateUpgradeLeg(channel, cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) ||
+			(intermediate != "" && upgrades.ValidateUpgradeLeg(listed[intermediate], cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) {
 			continue
 		}
 		eligible[name] = channel.Status.Default.Version

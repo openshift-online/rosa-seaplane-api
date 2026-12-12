@@ -79,7 +79,7 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
 	}
 	firstCluster.Status.Version = first.Version
 	completedAt := metav1.NewTime(now.Add(time.Second))
-	firstCluster.Status.CompletedRelease = &api.CompletedRelease{ChannelRelease: first, CompletedAt: &completedAt, Healthy: true}
+	firstCluster.Status.CompletedRelease = &api.CompletedRelease{ChannelRelease: first, CompletedAt: &completedAt, HealthySince: &completedAt, Healthy: true}
 	if err := db.Status().Update(ctx, firstCluster); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,6 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
 	check(firstCluster, first.Image)
 	check(queued, initial.Image)
 	now = now.Add(time.Minute)
-	run(start())
 	run(start())
 	check(firstCluster, newFinal.Image)
 	check(queued, initial.Image)
@@ -101,24 +100,27 @@ func TestUpgradeSoakRestartsOnHealthLoss(t *testing.T) {
 	oldCompletion := metav1.NewTime(now.Add(-time.Minute))
 	status := api.ClusterStatus{
 		Upgrade:          &api.ClusterUpgrade{Target: target, TargetedAt: targeted},
-		CompletedRelease: &api.CompletedRelease{ChannelRelease: target, Healthy: true, CompletedAt: &oldCompletion},
+		CompletedRelease: &api.CompletedRelease{ChannelRelease: target, Healthy: true, CompletedAt: &oldCompletion, HealthySince: &oldCompletion},
 	}
 	observeUpgrade(&status, now, time.Minute)
 	if status.Upgrade.SuccessfulAt != nil {
 		t.Fatal("an earlier completion matched the new target")
 	}
 	status.CompletedRelease.CompletedAt = &targeted
+	status.CompletedRelease.HealthySince = &targeted
 	observeUpgrade(&status, now, time.Minute)
 	status.CompletedRelease.Healthy = false
 	observeUpgrade(&status, now.Add(30*time.Second), time.Minute)
 	status.CompletedRelease.Healthy = true
 	now = now.Add(time.Minute)
+	recoveredAt := metav1.NewTime(now.Add(-15 * time.Second))
+	status.CompletedRelease.HealthySince = &recoveredAt
 	observeUpgrade(&status, now, time.Minute)
-	if status.Upgrade.SoakedAt != nil || !status.Upgrade.HealthySince.Equal(&metav1.Time{Time: now}) {
+	if status.Upgrade.SoakedAt != nil || !status.Upgrade.HealthySince.Equal(&recoveredAt) {
 		t.Fatalf("soak did not restart on recovery: %+v", status.Upgrade)
 	}
 	observeUpgrade(&status, now.Add(time.Minute), time.Minute)
-	if status.Upgrade.SoakedAt == nil {
+	if status.Upgrade.SoakedAt == nil || !status.Upgrade.SoakedAt.Equal(&metav1.Time{Time: recoveredAt.Add(time.Minute)}) {
 		t.Fatal("a full soak after recovery did not complete")
 	}
 }

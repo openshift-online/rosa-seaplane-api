@@ -9147,19 +9147,6 @@ spec:
                   required:
                     - channel
                   type: object
-                upgradeStarts:
-                  description: UpgradeStarts records the releases this cluster has been targeted for.
-                  items:
-                    properties:
-                      channel:
-                        type: string
-                      version:
-                        type: string
-                    required:
-                      - channel
-                      - version
-                    type: object
-                  type: array
                 version:
                   description: Version is the running OpenShift version.
                   type: string

@@ -259,57 +259,10 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 			s.action(t, action)
 		}
 		if capBranch && at == "90s" {
-			// A cluster in a different channel wins this slot as 14 soaks.
-			otherChannel := newExampleChannel("fast-4.20", "16", nil)
-			otherCluster := newExampleCluster("competing", otherChannel.Name, "13")
-			channelStatus, clusterStatus := otherChannel.Status, otherCluster.Status
-			for _, object := range []client.Object{otherChannel, otherCluster} {
-				if err := s.db.Create(t.Context(), object); err != nil {
-					t.Fatal(err)
-				}
-			}
-			otherChannel.Status, otherCluster.Status = channelStatus, clusterStatus
-			for _, object := range []client.Object{otherChannel, otherCluster} {
-				if err := s.db.Status().Update(t.Context(), object); err != nil {
-					t.Fatal(err)
-				}
-			}
+			s.addTimelineCompetitor(t)
 		}
 		reservations, metrics := s.reconcile(t)
-		if s.cluster != nil {
-			seen := make(map[string]bool)
-			for _, condition := range s.cluster.Status.Conditions {
-				switch condition.Type {
-				case api.TargetedForUpgrade, api.UpgradeSuccessful, api.UpgradeSuccessfulSoak:
-					if seen[condition.Type] {
-						t.Errorf("%s L4: duplicate condition %s", key, condition.Type)
-					}
-					seen[condition.Type] = true
-				}
-			}
-		}
-		if got := exampleConditions(s.cluster); got != conditions {
-			t.Errorf("%s conditions = %s, want %s (%s)", key, got, conditions, row.cells[7])
-		}
-		if s.cluster != nil && s.cluster.Status.Upgrade != nil {
-			target := s.cluster.Status.Upgrade.Target
-			if s.cluster.Spec.HostedCluster.Release.Image != target.Image {
-				t.Errorf("%s desired image = %s, want %s", key, s.cluster.Spec.HostedCluster.Release.Image, target.Image)
-			}
-			var wantSuccessfulAt time.Duration
-			switch key {
-			case "T7@50s":
-				wantSuccessfulAt = 30 * time.Second
-			case "T13@60s", "T18@45s":
-				wantSuccessfulAt = elapsed
-			}
-			if wantSuccessfulAt != 0 {
-				success := latestExampleCondition(s.cluster.Status.Conditions, api.UpgradeSuccessful)
-				if success == nil || !success.LastTransitionTime.Time.Equal(exampleEpoch.Add(wantSuccessfulAt)) {
-					t.Errorf("%s Successful condition = %+v, want time %s", key, success, wantSuccessfulAt)
-				}
-			}
-		}
+		checkTimelineConditions(t, s.cluster, key, conditions, row.cells[7], elapsed)
 		gotSlot := "free"
 		if _, ok := reservations["example"]; ok {
 			gotSlot = "held"
@@ -330,6 +283,63 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 		}
 		checkTimelineMetrics(t, key, metrics, row.cells[4:7])
 		t.Logf("%s checked %s", key, row.cells[7])
+	}
+}
+
+func (s *upgradeTimeline) addTimelineCompetitor(t *testing.T) {
+	t.Helper()
+	// A cluster in a different channel wins this slot as 14 soaks.
+	otherChannel := newExampleChannel("fast-4.20", "16", nil)
+	otherCluster := newExampleCluster("competing", otherChannel.Name, "13")
+	channelStatus, clusterStatus := otherChannel.Status, otherCluster.Status
+	for _, object := range []client.Object{otherChannel, otherCluster} {
+		if err := s.db.Create(t.Context(), object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherChannel.Status, otherCluster.Status = channelStatus, clusterStatus
+	for _, object := range []client.Object{otherChannel, otherCluster} {
+		if err := s.db.Status().Update(t.Context(), object); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkTimelineConditions(t *testing.T, cluster *api.Cluster, key, conditions, rules string, elapsed time.Duration) {
+	t.Helper()
+	if cluster != nil {
+		seen := make(map[string]bool)
+		for _, condition := range cluster.Status.Conditions {
+			switch condition.Type {
+			case api.TargetedForUpgrade, api.UpgradeSuccessful, api.UpgradeSuccessfulSoak:
+				if seen[condition.Type] {
+					t.Errorf("%s L4: duplicate condition %s", key, condition.Type)
+				}
+				seen[condition.Type] = true
+			}
+		}
+	}
+	if got := exampleConditions(cluster); got != conditions {
+		t.Errorf("%s conditions = %s, want %s (%s)", key, got, conditions, rules)
+	}
+	if cluster != nil && cluster.Status.Upgrade != nil {
+		target := cluster.Status.Upgrade.Target
+		if cluster.Spec.HostedCluster.Release.Image != target.Image {
+			t.Errorf("%s desired image = %s, want %s", key, cluster.Spec.HostedCluster.Release.Image, target.Image)
+		}
+		var wantSuccessfulAt time.Duration
+		switch key {
+		case "T7@50s":
+			wantSuccessfulAt = 30 * time.Second
+		case "T13@60s", "T18@45s":
+			wantSuccessfulAt = elapsed
+		}
+		if wantSuccessfulAt != 0 {
+			success := latestExampleCondition(cluster.Status.Conditions, api.UpgradeSuccessful)
+			if success == nil || !success.LastTransitionTime.Time.Equal(exampleEpoch.Add(wantSuccessfulAt)) {
+				t.Errorf("%s Successful condition = %+v, want time %s", key, success, wantSuccessfulAt)
+			}
+		}
 	}
 }
 

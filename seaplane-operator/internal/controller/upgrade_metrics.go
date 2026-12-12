@@ -1,13 +1,11 @@
 package controller
 
 import (
-	"encoding/json"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,74 +60,30 @@ func (m *UpgradeMetrics) setUpgradeQueue(fleet []api.Cluster, now time.Time, war
 }
 
 func (m *UpgradeMetrics) setFleet(clusters []api.Cluster, channels []api.Channel, defaults map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, history []api.Index, now time.Time, timeout time.Duration) error {
-	started := make(map[string][]api.UpgradeStart, len(history))
+	var starts [][]upgradeStart
 	for _, row := range history {
-		var entries []api.UpgradeStart
-		if err := json.Unmarshal([]byte(row.Annotations[upgradeStartsAnnotation]), &entries); err != nil {
-			return fmt.Errorf("decode upgrade starts for %s: %w", row.Name, err)
+		entries, err := decodeUpgradeStarts(row)
+		if err != nil {
+			return err
 		}
-		started[row.Name] = entries
-	}
-	inUse := make(map[string]bool)
-	for _, cluster := range clusters {
-		uid := string(cluster.UID)
-		for _, start := range cluster.Status.UpgradeStarts {
-			if !slices.Contains(started[uid], start) {
-				started[uid] = append(started[uid], start)
-			}
-		}
-		if cluster.DeletionTimestamp.IsZero() {
-			inUse[cluster.Spec.Channel] = true
-			if _, intermediate, err := api.ChannelHop(cluster.Status.Version, cluster.Spec.Channel); err == nil && intermediate != "" {
-				inUse[intermediate] = true
-			}
-		}
+		starts = append(starts, entries)
 	}
 	for _, vector := range []*prometheus.GaugeVec{m.started, m.stuck, m.soakStuck, m.versions, m.defaults, m.unresolved, m.pinned, m.pinActive, m.excluded, m.floor, m.floorBelow, m.floorUnavailable, m.eolScheduled, m.defaultUnavailable, m.sourceUnreadable, m.pinUnknown, m.eolBlocked, m.lag, m.selectable} {
 		vector.Reset()
 	}
-	for _, releases := range started {
-		for _, start := range releases {
+	for _, entries := range starts {
+		for _, start := range entries {
 			m.started.WithLabelValues(start.Channel, start.Version).Inc()
 		}
 	}
+
+	inUse := fleetChannelsInUse(clusters)
 	floors := make(map[string]*version.Version)
 	disabled := make(map[string]bool)
-	for i := range channels {
-		channel := &channels[i]
-		if !channel.DeletionTimestamp.IsZero() {
-			continue
-		}
-		disabled[channel.Name] = channel.Disabled()
-		selectable := 0.0
-		if channel.HasUsableDefault() && !meta.IsStatusConditionPresentAndEqual(channel.Status.Conditions, api.ChannelSelectable, metav1.ConditionFalse) {
-			selectable = 1
-		}
-		m.selectable.WithLabelValues(channel.Name).Set(selectable)
-		for _, excluded := range channel.Status.ExcludedVersions {
-			m.excluded.WithLabelValues(channel.Name, excluded).Set(1)
-		}
-		if floor, err := version.ParseSemantic(channel.Spec.MinVersion); err == nil {
-			floors[channel.Name] = floor
-			m.floor.WithLabelValues(channel.Name, channel.Spec.MinVersion).Set(1)
-		}
-		unreadable := meta.IsStatusConditionPresentAndEqual(channel.Status.Conditions, api.ChannelCatalogReady, metav1.ConditionFalse)
-		if !unreadable && channel.Status.FloorUnavailable {
-			m.floorUnavailable.WithLabelValues(channel.Name, channel.Spec.MinVersion).Set(1)
-		}
-		if unreadable {
-			m.sourceUnreadable.WithLabelValues(channel.Name).Set(1)
-		} else if condition := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable); condition != nil && (condition.Reason == "NoDefault" || condition.Reason == "Disabled") {
-			severity := "warning"
-			group, _, _, _ := api.ChannelMinor(channel.Name)
-			private := group == "nightly" || group == "candidate" || strings.HasPrefix(channel.Name, "private-")
-			if inUse[channel.Name] && !private && len(channel.Spec.FeatureGates) == 0 {
-				severity = "critical"
-			}
-			m.defaultUnavailable.WithLabelValues(channel.Name, severity).Set(1)
-		}
-		if channel.Spec.InstallsClosedDate != nil || channel.Spec.EOLDate != nil {
-			m.eolScheduled.WithLabelValues(channel.Name).Set(1)
+	for _, channel := range channels {
+		if channel.DeletionTimestamp.IsZero() {
+			floors[channel.Name] = m.setChannelMetrics(&channel, inUse[channel.Name])
+			disabled[channel.Name] = channel.Disabled()
 		}
 	}
 	for channel, release := range defaults {
@@ -138,51 +92,121 @@ func (m *UpgradeMetrics) setFleet(clusters []api.Cluster, channels []api.Channel
 		}
 	}
 	for _, cluster := range clusters {
-		if !cluster.DeletionTimestamp.IsZero() {
-			continue
-		}
-		uid := string(cluster.UID)
-		if condition := meta.FindStatusCondition(cluster.Status.Conditions, eolMigrationBlocked); condition != nil &&
-			condition.Status == metav1.ConditionTrue && condition.Message == cluster.Spec.Channel {
-			m.eolBlocked.WithLabelValues(cluster.Spec.Channel, uid).Set(1)
-		}
-		if cluster.Status.Version != "" {
-			m.versions.WithLabelValues(cluster.Spec.Channel, cluster.Status.Version).Inc()
-			_, intermediate, _ := api.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
-			reason := upgradeLagReason(&cluster, immediateChannelTarget(&cluster, defaults), disabled[cluster.Spec.Channel] || disabled[intermediate], now, timeout)
-			m.lag.WithLabelValues(cluster.Spec.Channel, cluster.Status.Version, reason).Inc()
-		}
-		if floor := floors[cluster.Spec.Channel]; floor != nil {
-			if running, err := version.ParseSemantic(cluster.Status.Version); err == nil && running.LessThan(floor) {
-				m.floorBelow.WithLabelValues(cluster.Spec.Channel, floor.String()).Inc()
-			}
-		}
-		pin := cluster.Labels[api.PinVersionLabel]
-		unknownPin := pin != "" && releases[pin].Image == ""
-		if pin != "" {
-			m.pinActive.WithLabelValues(uid, cluster.Spec.Channel).Set(1)
-			m.pinned.WithLabelValues(pin).Set(1)
-		}
-		if unknownPin {
-			m.pinUnknown.WithLabelValues(cluster.Spec.Channel, uid).Set(1)
-		}
-		if cluster.Status.Phase == api.ClusterPhaseReady && !cluster.Spec.DisableUpgrades &&
-			((unknownPin && pin != cluster.Status.Version) ||
-				(pin == "" && cluster.Spec.Channel != "" && immediateChannelTarget(&cluster, defaults) == nil)) {
-			m.unresolved.WithLabelValues(cluster.Spec.Channel, uid).Set(1)
-		}
-		upgrade := cluster.Status.Upgrade
-		if upgrade == nil || upgrade.SoakedAt != nil {
-			continue
-		}
-		if upgrade.SuccessfulAt == nil && now.Sub(upgrade.TargetedAt.Time) >= timeout {
-			m.stuck.WithLabelValues(upgrade.Channel, upgrade.Target.Version, uid).Set(1)
-		}
-		if upgrade.SuccessfulAt != nil && (upgrade.SoakInterrupted || upgrade.HealthySince == nil) {
-			m.soakStuck.WithLabelValues(upgrade.Channel, upgrade.Target.Version, uid).Set(1)
+		if cluster.DeletionTimestamp.IsZero() {
+			_, intermediate, _ := upgrades.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
+			target := immediateChannelTarget(&cluster, defaults)
+			m.setClusterReleaseMetrics(&cluster, target, floors[cluster.Spec.Channel], disabled[cluster.Spec.Channel] || disabled[intermediate], now, timeout)
+			m.setClusterPinMetrics(&cluster, target, releases)
+			m.setAttemptMetrics(&cluster, now, timeout)
 		}
 	}
 	return nil
+}
+
+func fleetChannelsInUse(clusters []api.Cluster) map[string]bool {
+	inUse := make(map[string]bool)
+	for _, cluster := range clusters {
+		if !cluster.DeletionTimestamp.IsZero() {
+			continue
+		}
+		inUse[cluster.Spec.Channel] = true
+		if _, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, cluster.Spec.Channel); err == nil && intermediate != "" {
+			inUse[intermediate] = true
+		}
+	}
+	return inUse
+}
+
+func (m *UpgradeMetrics) setChannelMetrics(channel *api.Channel, inUse bool) *version.Version {
+	selectable := 0.0
+	if channel.HasUsableDefault() && !meta.IsStatusConditionPresentAndEqual(channel.Status.Conditions, api.ChannelSelectable, metav1.ConditionFalse) {
+		selectable = 1
+	}
+	m.selectable.WithLabelValues(channel.Name).Set(selectable)
+	for _, excluded := range channel.Status.ExcludedVersions {
+		m.excluded.WithLabelValues(channel.Name, excluded).Set(1)
+	}
+	floor, err := version.ParseSemantic(channel.Spec.MinVersion)
+	if err == nil {
+		m.floor.WithLabelValues(channel.Name, channel.Spec.MinVersion).Set(1)
+	}
+	if channel.Spec.InstallsClosedDate != nil || channel.Spec.EOLDate != nil {
+		m.eolScheduled.WithLabelValues(channel.Name).Set(1)
+	}
+	m.setChannelAlerts(channel, inUse)
+	return floor
+}
+
+// D1 and D8: a source outage has its own signal. A missing default on
+// an in-use public channel pages SRE, and other missing defaults warn.
+func (m *UpgradeMetrics) setChannelAlerts(channel *api.Channel, inUse bool) {
+	if meta.IsStatusConditionPresentAndEqual(channel.Status.Conditions, api.ChannelCatalogReady, metav1.ConditionFalse) {
+		m.sourceUnreadable.WithLabelValues(channel.Name).Set(1)
+		return
+	}
+	if channel.Status.FloorUnavailable {
+		m.floorUnavailable.WithLabelValues(channel.Name, channel.Spec.MinVersion).Set(1)
+	}
+	condition := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable)
+	if condition == nil || (condition.Reason != "NoDefault" && condition.Reason != "Disabled") {
+		return
+	}
+	severity := "warning"
+	group, _, _, _ := api.ChannelMinor(channel.Name)
+	private := group == "nightly" || group == "candidate" || strings.HasPrefix(channel.Name, "private-")
+	if inUse && !private && len(channel.Spec.FeatureGates) == 0 {
+		severity = "critical"
+	}
+	m.defaultUnavailable.WithLabelValues(channel.Name, severity).Set(1)
+}
+
+func (m *UpgradeMetrics) setClusterReleaseMetrics(cluster *api.Cluster, target *api.ChannelRelease, floor *version.Version, disabled bool, now time.Time, timeout time.Duration) {
+	channel := cluster.Spec.Channel
+	if condition := meta.FindStatusCondition(cluster.Status.Conditions, eolMigrationBlocked); condition != nil &&
+		condition.Status == metav1.ConditionTrue && condition.Message == channel {
+		m.eolBlocked.WithLabelValues(channel, string(cluster.UID)).Set(1)
+	}
+	if cluster.Status.Version != "" {
+		m.versions.WithLabelValues(channel, cluster.Status.Version).Inc()
+		reason := upgradeLagReason(cluster, target, disabled, now, timeout)
+		m.lag.WithLabelValues(channel, cluster.Status.Version, reason).Inc()
+	}
+	if floor != nil {
+		if running, err := version.ParseSemantic(cluster.Status.Version); err == nil && running.LessThan(floor) {
+			m.floorBelow.WithLabelValues(channel, floor.String()).Inc()
+		}
+	}
+}
+
+func (m *UpgradeMetrics) setClusterPinMetrics(cluster *api.Cluster, target *api.ChannelRelease, releases map[string]api.ChannelRelease) {
+	channel, uid := cluster.Spec.Channel, string(cluster.UID)
+	pin := cluster.Labels[api.PinVersionLabel]
+	unknownPin := pin != "" && releases[pin].Image == ""
+	if pin != "" {
+		m.pinActive.WithLabelValues(uid, channel).Set(1)
+		m.pinned.WithLabelValues(pin).Set(1)
+	}
+	if unknownPin {
+		m.pinUnknown.WithLabelValues(channel, uid).Set(1)
+	}
+	if cluster.Status.Phase == api.ClusterPhaseReady && !cluster.Spec.DisableUpgrades &&
+		((unknownPin && pin != cluster.Status.Version) || (pin == "" && channel != "" && target == nil)) {
+		m.unresolved.WithLabelValues(channel, uid).Set(1)
+	}
+}
+
+func (m *UpgradeMetrics) setAttemptMetrics(cluster *api.Cluster, now time.Time, timeout time.Duration) {
+	upgrade := cluster.Status.Upgrade
+	if upgrade == nil || upgrade.SoakedAt != nil {
+		return
+	}
+	uid := string(cluster.UID)
+	switch upgradeLagReason(cluster, nil, false, now, timeout) {
+	case "stuck":
+		m.stuck.WithLabelValues(upgrade.Channel, upgrade.Target.Version, uid).Set(1)
+	case "soak-stuck":
+		m.soakStuck.WithLabelValues(upgrade.Channel, upgrade.Target.Version, uid).Set(1)
+	}
 }
 
 func upgradeLagReason(cluster *api.Cluster, target *api.ChannelRelease, disabled bool, now time.Time, timeout time.Duration) string {

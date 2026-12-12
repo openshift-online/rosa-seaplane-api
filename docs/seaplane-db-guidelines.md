@@ -244,6 +244,17 @@ nothing. Orphans don't break correctness: uids are never reused, so a recreated
 cluster never picks up an old cluster's children. Removing them is cleanup's job
 ([§4](#4-references-and-reads)).
 
+### Regional upgrade state
+
+The upgrade controller uses two private namespaces in the `Index` store. The
+regional capacity row holds the active claims by cluster UID, so one optimistic
+write can enforce the cap. The controller removes a claim when the cluster
+finishes soaking or is deleted.
+
+The upgrade-start ledger has a regional lifetime. It keeps one row per cluster
+UID so deleting a cluster can release its slot while preserving the rollout
+SLO denominator. A recreated cluster has its own UID and ledger row.
+
 ## 7. Uniqueness
 
 | Unique within…          | Tool                   | Example                                                        |

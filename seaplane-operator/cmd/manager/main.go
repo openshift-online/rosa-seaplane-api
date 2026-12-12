@@ -18,7 +18,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,16 +37,16 @@ import (
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
-	k8sversion "k8s.io/apimachinery/pkg/util/version"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
@@ -73,9 +72,7 @@ func main() {
 	var watcherRelistInterval time.Duration
 	var watcherMaxLookback time.Duration
 	var hcpSlotCount int
-	var upgradeSoak time.Duration
-	var upgradeSuccessfulTimeout time.Duration
-	var unhealthyWarnAfter time.Duration
+	var upgrades regionalUpgrades
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -91,9 +88,11 @@ func main() {
 		"Maximum lookback window for the GSI fast poller (0 defaults to --dynamo-relist-interval).")
 	flag.IntVar(&hcpSlotCount, "hcp-slot-count", 0,
 		"HCP slots on every management cluster, and so the most Clusters one holds (required, 1 to 99).")
-	flag.DurationVar(&upgradeSoak, "upgrade-min-ready-duration", 15*time.Minute, "Continuous healthy time to hold an upgrade slot after completion.")
-	flag.DurationVar(&upgradeSuccessfulTimeout, "upgrade-successful-timeout", time.Hour, "Elapsed time to report an upgrade stuck before its first healthy result.")
-	flag.DurationVar(&unhealthyWarnAfter, "unhealthy-upgrade-warn-after", 7*24*time.Hour, "How long unhealthy clusters can be blocked from an automatic upgrade before warning.")
+	flag.DurationVar(&upgrades.minReady, "upgrade-min-ready-duration", 15*time.Minute, "Continuous healthy time to hold an upgrade slot after completion.")
+	flag.DurationVar(&upgrades.successfulTimeout, "upgrade-successful-timeout", time.Hour, "Elapsed time to report an upgrade stuck before its first healthy result.")
+	flag.DurationVar(&upgrades.unhealthyWarnAfter, "unhealthy-upgrade-warn-after", controller.DefaultUnhealthyUpgradeWarnAfter, "How long unhealthy clusters can be blocked from an automatic upgrade before warning.")
+
+	flag.StringVar(&upgrades.catalogPath, "upgrade-release-catalog", "", "Path to the regional upgrade catalog YAML.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -185,40 +184,7 @@ func main() {
 		setupLog.Error(err, "Failed to create pgruntime manager")
 		os.Exit(1)
 	}
-	if ordinal == 0 {
-		channels, err := parseUpgradeChannels(os.Getenv("UPGRADE_CHANNELS"))
-		if err != nil {
-			setupLog.Error(err, "invalid UPGRADE_CHANNELS")
-			os.Exit(1)
-		}
-		var catalog *controller.ReleaseCatalog
-		if raw := os.Getenv("UPGRADE_RELEASE_CATALOG"); raw != "" {
-			var config controller.ReleaseCatalogConfig
-			if err := json.Unmarshal([]byte(raw), &config); err != nil {
-				setupLog.Error(err, "invalid UPGRADE_RELEASE_CATALOG")
-				os.Exit(1)
-			}
-			catalog, err = controller.NewReleaseCatalog(config, nil)
-			if err != nil {
-				setupLog.Error(err, "invalid release catalog configuration")
-				os.Exit(1)
-			}
-		}
-		if len(channels) > 0 || catalog != nil {
-			if err := mgr.Add(&controller.ChannelReconciler{Client: mgr.GetClient(), Channels: channels, Catalog: catalog}); err != nil {
-				setupLog.Error(err, "register channel controller")
-				os.Exit(1)
-			}
-			if err := mgr.Add(&controller.UpgradeReconciler{
-				Client: mgr.GetClient(), MaxConcurrent: envInt("MAX_CONCURRENT_UPGRADES", 1),
-				Interval: time.Minute, MinReady: upgradeSoak, SuccessfulTimeout: upgradeSuccessfulTimeout,
-				UnhealthyWarnAfter: unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
-			}); err != nil {
-				setupLog.Error(err, "register upgrade controller")
-				os.Exit(1)
-			}
-		}
-	}
+	upgrades.registerOrExit(mgr, ordinal)
 
 	dynamoDBClient := dynamodb.NewFromConfig(awsCfg)
 	dynamoClient := dynamo.NewClient(dynamoDBClient)
@@ -377,34 +343,47 @@ func main() {
 	}
 }
 
-func parseUpgradeChannels(raw string) ([]v1alpha1.Channel, error) {
-	if raw == "" {
-		return nil, nil
+type regionalUpgrades struct {
+	catalogPath                                     string
+	minReady, successfulTimeout, unhealthyWarnAfter time.Duration
+}
+
+func (opts regionalUpgrades) registerOrExit(mgr manager.Manager, ordinal int) {
+	// Only the first replica schedules upgrades for the region.
+	if ordinal != 0 || opts.catalogPath == "" {
+		return
 	}
-	var configured []struct {
-		Name string `json:"name"`
-		v1alpha1.ChannelRelease
+	if err := opts.register(mgr); err != nil {
+		setupLog.Error(err, "configure regional upgrade controllers")
+		os.Exit(1)
 	}
-	if err := json.Unmarshal([]byte(raw), &configured); err != nil {
-		return nil, err
+}
+
+func (opts regionalUpgrades) register(mgr manager.Manager) error {
+	raw, err := os.ReadFile(opts.catalogPath)
+	if err != nil {
+		return fmt.Errorf("read release catalog: %w", err)
 	}
-	channels := make([]v1alpha1.Channel, 0, len(configured))
-	names := make(map[string]bool, len(configured))
-	for _, entry := range configured {
-		if len(k8svalidation.IsDNS1123Subdomain(entry.Name)) != 0 || names[entry.Name] {
-			return nil, fmt.Errorf("invalid or duplicate channel name %q", entry.Name)
-		}
-		if _, err := k8sversion.ParseSemantic(entry.Version); err != nil || strings.TrimSpace(entry.Image) == "" {
-			return nil, fmt.Errorf("channel %q requires a release version and image", entry.Name)
-		}
-		names[entry.Name] = true
-		release := entry.ChannelRelease
-		channels = append(channels, v1alpha1.Channel{
-			ObjectMeta: metav1.ObjectMeta{Name: entry.Name},
-			Status:     v1alpha1.ChannelStatus{Default: &release},
-		})
+	var config controller.ReleaseCatalogConfig
+	if err := yaml.UnmarshalStrict(raw, &config); err != nil {
+		return fmt.Errorf("decode release catalog: %w", err)
 	}
-	return channels, nil
+	catalog, err := controller.NewReleaseCatalog(config, nil)
+	if err != nil {
+		return fmt.Errorf("configure release catalog: %w", err)
+	}
+	if err := mgr.Add(&controller.ChannelReconciler{Client: mgr.GetClient(), Catalog: catalog}); err != nil {
+		return fmt.Errorf("register channel controller: %w", err)
+	}
+	// EP1 registers normal upgrades. EOL migration and customer notices are outside EP1.
+	if err := mgr.Add(&controller.UpgradeReconciler{
+		Client: mgr.GetClient(), MaxConcurrent: envInt("MAX_CONCURRENT_UPGRADES", 1),
+		Interval: time.Minute, MinReady: opts.minReady, SuccessfulTimeout: opts.successfulTimeout,
+		UnhealthyWarnAfter: opts.unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
+	}); err != nil {
+		return fmt.Errorf("register upgrade controller: %w", err)
+	}
+	return nil
 }
 
 // startMetricsServer serves the controller-runtime registry. pgruntime's

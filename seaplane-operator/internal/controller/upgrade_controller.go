@@ -3,7 +3,6 @@ package controller
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -11,19 +10,15 @@ import (
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const upgradeReservationsAnnotation = "seaplane.io/upgrade-reservations"
-const upgradeStartsNamespace = "seaplane-upgrade-starts"
-const upgradeStartsAnnotation = "seaplane.io/upgrade-starts"
-
-var upgradeCapacityKey = client.ObjectKey{Namespace: "seaplane-upgrades", Name: "regional-capacity"}
+const DefaultUnhealthyUpgradeWarnAfter = 7 * 24 * time.Hour
 
 // UpgradeReconciler schedules the regional fleet. Cluster reconciliation
 // delivers the chosen image and reports HostedCluster completion.
@@ -74,21 +69,9 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context) error {
 		if err := r.Client.List(ctx, &history, client.InNamespace(upgradeStartsNamespace)); err != nil {
 			return errors.Join(reconcileErr, err)
 		}
-		archived := make(map[string]bool, len(history.Items))
-		for _, row := range history.Items {
-			archived[row.Name] = true
-		}
-		// Backfill starts written by older versions before their Cluster row
-		// is deleted. The metric also reads the live snapshot on this pass.
-		for _, cluster := range fleet.Items {
-			uid := string(cluster.UID)
-			if !archived[uid] && len(cluster.Status.UpgradeStarts) > 0 {
-				reconcileErr = errors.Join(reconcileErr, r.persistUpgradeStarts(ctx, uid, cluster.Status.UpgradeStarts))
-			}
-		}
 		warnAfter := r.UnhealthyWarnAfter
 		if warnAfter <= 0 {
-			warnAfter = 7 * 24 * time.Hour
+			warnAfter = DefaultUnhealthyUpgradeWarnAfter
 		}
 		r.Metrics.setUpgradeQueue(fleet.Items, now, warnAfter)
 		if err := r.Metrics.setFleet(fleet.Items, channels.Items, targets, releases, history.Items, now, r.SuccessfulTimeout); err != nil {
@@ -108,84 +91,90 @@ type upgradeCandidate struct {
 func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, reserved map[string]api.ClusterUpgrade, limit int, now time.Time) error {
 	var candidates []upgradeCandidate
 	var reconcileErr error
-	eusCompleted := 0
 	for i := range fleet {
 		cluster := &fleet[i]
 		uid := string(cluster.UID)
-		if intent, ok := reserved[uid]; ok {
-			// Surviving reservations are handled before admitting new work.
+		if intent, held := reserved[uid]; held {
 			delete(reserved, uid)
-			pin := cluster.Labels[api.PinVersionLabel]
-			if pinned, ok := releases[pin]; ok && pin != "" && pin != intent.PinVersion && pinned != intent.Target {
-				replacement := newUpgradeIntent(cluster, pinned, pin, now)
-				actual, err := r.replaceReservation(ctx, uid, intent, replacement)
-				if err != nil {
-					reconcileErr = errors.Join(reconcileErr, err)
-					continue
-				}
-				if actual == nil {
-					continue
-				}
-				intent = *actual
+			continued, err := r.advanceReservation(ctx, cluster, intent, releases, now)
+			if err != nil {
+				reconcileErr = errors.Join(reconcileErr, err)
 			}
-			if err := r.processReservation(ctx, cluster, intent, now); err != nil {
-				if !apierrors.IsConflict(err) {
-					reconcileErr = errors.Join(reconcileErr, fmt.Errorf("advance upgrade for %s: %w", client.ObjectKeyFromObject(cluster), err))
-				}
-				continue
-			}
-			// Give an EUS continuation first claim on its next pass.
-			if !cluster.Spec.DisableUpgrades && cluster.Labels[api.PinVersionLabel] == "" &&
-				completedEUSIntermediate(cluster) && automaticTargetIsNewer(cluster, immediateChannelTarget(cluster, targets)) &&
-				healthyOnRunningRelease(cluster) {
-				eusCompleted++
-			}
-			continue
-		}
-		if !cluster.DeletionTimestamp.IsZero() {
-			continue
-		}
-		candidate, wait := nextUpgrade(cluster, targets, releases, now)
-		if !reflect.DeepEqual(cluster.Status.UpgradeQueue, wait) {
-			cluster.Status.UpgradeQueue = wait
-			if err := r.Client.Status().Update(ctx, cluster); err != nil {
-				if !apierrors.IsConflict(err) {
-					reconcileErr = errors.Join(reconcileErr, err)
-				}
+			if !continued {
 				continue
 			}
 		}
-		if candidate != nil {
-			candidates = append(candidates, *candidate)
+		if cluster.DeletionTimestamp.IsZero() {
+			candidate, err := r.queueCandidate(ctx, cluster, targets, releases, now)
+			reconcileErr = errors.Join(reconcileErr, err)
+			if candidate != nil {
+				candidates = append(candidates, *candidate)
+			}
 		}
 	}
 	for uid, intent := range reserved {
-		start := api.UpgradeStart{Channel: intent.Channel, Version: intent.Target.Version}
-		if err := r.persistUpgradeStarts(ctx, uid, []api.UpgradeStart{start}); err != nil {
-			reconcileErr = errors.Join(reconcileErr, err)
-			continue
-		}
-		if err := r.release(ctx, uid, intent); err != nil {
-			reconcileErr = errors.Join(reconcileErr, err)
-		}
+		reconcileErr = errors.Join(reconcileErr, r.retireReservation(ctx, uid, intent))
 	}
+	return errors.Join(reconcileErr, r.admitCandidates(ctx, candidates, limit, now))
+}
+
+func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, releases map[string]api.ChannelRelease, now time.Time) (bool, error) {
+	uid := string(cluster.UID)
+	if !cluster.DeletionTimestamp.IsZero() {
+		return false, r.retireReservation(ctx, uid, intent)
+	}
+	pin := cluster.Labels[api.PinVersionLabel]
+	if pinned, known := releases[pin]; known && pin != "" && pin != intent.PinVersion && pinned != intent.Target {
+		// Record the original admission even if delivery was interrupted.
+		if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
+			return false, err
+		}
+		actual, err := r.replaceReservation(ctx, uid, intent, newUpgradeIntent(cluster, pinned, pin, now))
+		if err != nil || actual == nil {
+			return false, err
+		}
+		intent = *actual
+	}
+	if err := r.processReservation(ctx, cluster, intent, now); err != nil {
+		if apierrors.IsConflict(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("advance upgrade for %s: %w", client.ObjectKeyFromObject(cluster), err)
+	}
+	// A soaked EUS leg releases its reservation and joins the same priority
+	// queue as already-waiting continuations and pins.
+	return completedEUSIntermediate(cluster), nil
+}
+
+func (r *UpgradeReconciler) queueCandidate(ctx context.Context, cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, error) {
+	candidate, wait := nextUpgrade(cluster, targets, releases, now)
+	if reflect.DeepEqual(cluster.Status.UpgradeQueue, wait) {
+		return candidate, nil
+	}
+	cluster.Status.UpgradeQueue = wait
+	if err := r.Client.Status().Update(ctx, cluster); err != nil {
+		if apierrors.IsConflict(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return candidate, nil
+}
+
+func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []upgradeCandidate, limit int, now time.Time) error {
 	slices.SortFunc(candidates, func(a, b upgradeCandidate) int {
 		if order := cmp.Compare(b.priority, a.priority); order != 0 {
 			return order
 		}
-		if waited := a.cluster.Status.UpgradeQueue.WaitingSince.Time.Compare(b.cluster.Status.UpgradeQueue.WaitingSince.Time); waited != 0 {
+		if waited := a.cluster.Status.UpgradeQueue.WaitingSince.Compare(b.cluster.Status.UpgradeQueue.WaitingSince.Time); waited != 0 {
 			return waited
 		}
 		return cmp.Compare(string(a.cluster.UID), string(b.cluster.UID))
 	})
+	var reconcileErr error
 	for _, candidate := range candidates {
-		capacity := limit
-		if candidate.pin == "" {
-			capacity -= eusCompleted
-		}
 		intent := newUpgradeIntent(candidate.cluster, candidate.target, candidate.pin, now)
-		uid := string(candidate.cluster.UID)
-		actual, admitted, err := r.reserve(ctx, uid, intent, capacity)
+		actual, admitted, err := r.reserve(ctx, string(candidate.cluster.UID), intent, limit)
 		if err != nil {
 			return errors.Join(reconcileErr, err)
 		}
@@ -207,7 +196,7 @@ func newUpgradeIntent(cluster *api.Cluster, target api.ChannelRelease, pin strin
 }
 
 func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.ChannelRelease) *api.ChannelRelease {
-	_, intermediate, err := api.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
+	_, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
 	if err != nil {
 		return nil
 	}
@@ -286,28 +275,21 @@ func completedEUSIntermediate(cluster *api.Cluster) bool {
 
 func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, now time.Time) error {
 	uid := string(cluster.UID)
+	if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
+		return err
+	}
 	if !cluster.DeletionTimestamp.IsZero() {
-		if err := r.persistUpgradeStarts(ctx, uid, cluster.Status.UpgradeStarts); err != nil {
-			return err
-		}
 		return r.release(ctx, uid, intent)
 	}
 	upgrade := cluster.Status.Upgrade
 	if upgrade == nil || !sameUpgrade(*upgrade, intent) {
 		cluster.Status.Upgrade = &intent
 		cluster.Status.UpgradeQueue = nil
-		start := api.UpgradeStart{Channel: intent.Channel, Version: intent.Target.Version}
-		if !slices.Contains(cluster.Status.UpgradeStarts, start) {
-			cluster.Status.UpgradeStarts = append(cluster.Status.UpgradeStarts, start)
-		}
 		setReleaseCondition(&cluster.Status, api.TargetedForUpgrade, "ReleaseTargeted", intent.Target.Version, intent.TargetedAt)
 		if err := r.Client.Status().Update(ctx, cluster); err != nil {
 			return err
 		}
 		upgrade = cluster.Status.Upgrade
-	}
-	if err := r.persistUpgradeStarts(ctx, uid, cluster.Status.UpgradeStarts); err != nil {
-		return err
 	}
 	if upgrade.SoakedAt != nil {
 		return r.release(ctx, uid, intent)
@@ -337,7 +319,7 @@ func observeUpgrade(status *api.ClusterStatus, now time.Time, minReady time.Dura
 	// A pin may return to the exact payload the cluster never left. Its
 	// current health is valid for the new attempt starting at TargetedAt.
 	stillRunning := upgrade.PinVersion != "" && status.Version == upgrade.Target.Version
-	if observed == nil || observed.ChannelRelease != upgrade.Target || !observed.Healthy || observed.CompletedAt == nil ||
+	if observed == nil || observed.ChannelRelease != upgrade.Target || !observed.Healthy || observed.CompletedAt == nil || observed.HealthySince == nil ||
 		(observed.CompletedAt.Before(&upgrade.TargetedAt) && !stillRunning) {
 		if upgrade.HealthySince == nil {
 			return false
@@ -346,10 +328,7 @@ func observeUpgrade(status *api.ClusterStatus, now time.Time, minReady time.Dura
 		upgrade.SoakInterrupted = true
 		return true
 	}
-	healthyAt := observed.CompletedAt
-	if observed.HealthySince != nil {
-		healthyAt = observed.HealthySince
-	}
+	healthyAt := observed.HealthySince
 	if healthyAt.Before(&upgrade.TargetedAt) {
 		healthyAt = &upgrade.TargetedAt
 	}
@@ -360,11 +339,6 @@ func observeUpgrade(status *api.ClusterStatus, now time.Time, minReady time.Dura
 		changed = true
 	}
 	if upgrade.HealthySince == nil {
-		// If a legacy report lacks a health transition after a loss,
-		// count recovery from when it was observed.
-		if upgrade.SoakInterrupted && observed.HealthySince == nil {
-			healthyAt = &metav1.Time{Time: now}
-		}
 		upgrade.HealthySince = healthyAt.DeepCopy()
 		changed = true
 	} else if healthyAt.After(upgrade.HealthySince.Time) {
@@ -389,146 +363,4 @@ func setReleaseCondition(status *api.ClusterStatus, condition, reason, release s
 	} else {
 		status.Conditions = append(status.Conditions, next)
 	}
-}
-
-// Keep one durable history per cluster UID, independently of the Cluster row.
-func (r *UpgradeReconciler) persistUpgradeStarts(ctx context.Context, uid string, starts []api.UpgradeStart) error {
-	if len(starts) == 0 {
-		return nil
-	}
-	key := client.ObjectKey{Namespace: upgradeStartsNamespace, Name: uid}
-	return retry.OnError(retry.DefaultRetry, func(err error) bool {
-		return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err)
-	}, func() error {
-		var history api.Index
-		err := r.Client.Get(ctx, key, &history)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		if apierrors.IsNotFound(err) {
-			data, err := json.Marshal(starts)
-			if err != nil {
-				return err
-			}
-			history.ObjectMeta = metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name, Annotations: map[string]string{upgradeStartsAnnotation: string(data)}}
-			return r.Client.Create(ctx, &history)
-		}
-		var recorded []api.UpgradeStart
-		if err := json.Unmarshal([]byte(history.Annotations[upgradeStartsAnnotation]), &recorded); err != nil {
-			return err
-		}
-		size := len(recorded)
-		for _, start := range starts {
-			if !slices.Contains(recorded, start) {
-				recorded = append(recorded, start)
-			}
-		}
-		if len(recorded) == size {
-			return nil
-		}
-		data, err := json.Marshal(recorded)
-		if err != nil {
-			return err
-		}
-		history.Annotations[upgradeStartsAnnotation] = string(data)
-		return r.Client.Update(ctx, &history)
-	})
-}
-
-func sameUpgrade(a, b api.ClusterUpgrade) bool {
-	return a.Target == b.Target && a.Channel == b.Channel && a.PinVersion == b.PinVersion && a.TargetedAt.Equal(&b.TargetedAt)
-}
-
-func (r *UpgradeReconciler) replaceReservation(ctx context.Context, uid string, old, replacement api.ClusterUpgrade) (*api.ClusterUpgrade, error) {
-	var result *api.ClusterUpgrade
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		index, claims, err := r.readCapacity(ctx)
-		if err != nil {
-			return err
-		}
-		if prior, ok := claims[uid]; !ok || !sameUpgrade(prior, old) {
-			return nil
-		}
-		claims[uid] = replacement
-		if err := r.writeCapacity(ctx, index, claims); err != nil {
-			return err
-		}
-		result = &replacement
-		return nil
-	})
-	return result, err
-}
-
-func (r *UpgradeReconciler) readCapacity(ctx context.Context) (*api.Index, map[string]api.ClusterUpgrade, error) {
-	var index api.Index
-	claims := make(map[string]api.ClusterUpgrade)
-	if err := r.Client.Get(ctx, upgradeCapacityKey, &index); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, claims, nil
-		}
-		return nil, nil, fmt.Errorf("get regional upgrade capacity: %w", err)
-	}
-	if encoded := index.Annotations[upgradeReservationsAnnotation]; encoded != "" {
-		if err := json.Unmarshal([]byte(encoded), &claims); err != nil {
-			return nil, nil, fmt.Errorf("decode regional upgrade reservations: %w", err)
-		}
-	}
-	return &index, claims, nil
-}
-
-func (r *UpgradeReconciler) reserve(ctx context.Context, uid string, intent api.ClusterUpgrade, limit int) (actual api.ClusterUpgrade, admitted bool, err error) {
-	err = retry.OnError(retry.DefaultRetry, func(err error) bool {
-		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}, func() error {
-		index, claims, err := r.readCapacity(ctx)
-		if err != nil {
-			return err
-		}
-		if existing, ok := claims[uid]; ok {
-			actual, admitted = existing, true
-			return nil
-		}
-		if len(claims) >= limit {
-			return nil
-		}
-		claims[uid] = intent
-		if err := r.writeCapacity(ctx, index, claims); err != nil {
-			return err
-		}
-		actual, admitted = intent, true
-		return nil
-	})
-	return actual, admitted, err
-}
-
-func (r *UpgradeReconciler) release(ctx context.Context, uid string, intent api.ClusterUpgrade) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		index, claims, err := r.readCapacity(ctx)
-		if err != nil {
-			return err
-		}
-		if existing, ok := claims[uid]; !ok || !sameUpgrade(existing, intent) {
-			return nil
-		}
-		delete(claims, uid)
-		return r.writeCapacity(ctx, index, claims)
-	})
-}
-
-func (r *UpgradeReconciler) writeCapacity(ctx context.Context, index *api.Index, claims map[string]api.ClusterUpgrade) error {
-	payload, err := json.Marshal(claims)
-	if err != nil {
-		return err
-	}
-	if index == nil {
-		return r.Client.Create(ctx, &api.Index{ObjectMeta: metav1.ObjectMeta{
-			Name: upgradeCapacityKey.Name, Namespace: upgradeCapacityKey.Namespace,
-			Annotations: map[string]string{upgradeReservationsAnnotation: string(payload)},
-		}})
-	}
-	if index.Annotations == nil {
-		index.Annotations = make(map[string]string)
-	}
-	index.Annotations[upgradeReservationsAnnotation] = string(payload)
-	return r.Client.Update(ctx, index)
 }

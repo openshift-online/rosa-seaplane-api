@@ -10,6 +10,7 @@ import (
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,8 +82,17 @@ func TestUpgradeDesignEUSWalk(t *testing.T) {
 			got == nil || !strings.HasPrefix(target, got.Version+",") {
 			t.Errorf("T20 %s: channel %s, running %s, target %+v; want running %s and target %s", event, cluster.Spec.Channel, cluster.Status.Version, got, running, target)
 		}
-		if claim, held := reservations[string(cluster.UID)]; held != (slot == "held") ||
-			held && (got == nil || claim.Target != *got || cluster.Spec.HostedCluster.Release.Image != claim.Target.Image) {
+		claim, held := reservations[string(cluster.UID)]
+		checkpointHeld := held
+		if strings.HasPrefix(event, "Soaked on") {
+			soaked := latestExampleCondition(cluster.Status.Conditions, api.UpgradeSuccessfulSoak)
+			if soaked == nil || soaked.Message != running {
+				t.Errorf("T20 %s: missing soak condition for %s", event, running)
+			}
+			// A continuation may already own the released slot in this pass.
+			checkpointHeld = held && claim.Target.Version == running
+		}
+		if checkpointHeld != (slot == "held") || held && (got == nil || claim.Target != *got || cluster.Spec.HostedCluster.Release.Image != claim.Target.Image) {
 			t.Errorf("T20 %s: slot or target differs from the row, want %s and %s", event, slot, target)
 		}
 	}
@@ -227,13 +237,14 @@ func (s *eolExample) setRunning(t *testing.T, patch string) {
 	reportMoveExampleHealth(t, s.db, s.cluster, release, s.now)
 }
 
+const (
+	eus                = "eus-4.20 is dying; the cluster runs its Default Z; stable-4.21 has a Default Z"
+	lateNotice         = "the notice is still undelivered and D − 30d has passed"
+	pastDeadline       = "D has passed, and the cluster is still on stable-4.20 for any reason"
+	nextWithoutDefault = "stable-4.21 has no Default Z"
+)
+
 func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
-	const (
-		eus                = "eus-4.20 is dying; the cluster runs its Default Z; stable-4.21 has a Default Z"
-		lateNotice         = "the notice is still undelivered and D − 30d has passed"
-		pastDeadline       = "D has passed, and the cluster is still on stable-4.20 for any reason"
-		nextWithoutDefault = "stable-4.21 has no Default Z"
-	)
 	count := 0
 	for _, row := range upgradeExampleRows(t, upgradeExampleDocument(t)) {
 		if row.table != "flips" {
@@ -249,49 +260,7 @@ func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
 			}
 			s.reconcile(t)
 			s.now = exampleEpoch.Add(-10 * exampleDay)
-			switch situation {
-			case "runs 4.20.15", lateNotice, eus:
-			case "runs 4.20.16; 4.20.16 was excluded after the cluster reached it, so the Default Z is 4.20.15":
-				s.setRunning(t, "16")
-				s.dying.Status.ExcludedVersions = []string{"4.20.16"}
-				if err := s.db.Status().Update(t.Context(), s.dying); err != nil {
-					t.Fatal(err)
-				}
-			case "runs 4.20.13 and waits for a free slot":
-				s.setRunning(t, "13")
-			case "an upgrade to 4.20.15 is in flight":
-				s.setRunning(t, "13")
-				s.runScheduler(t)
-			case "pinned to 4.20.13":
-				s.cluster.Labels = map[string]string{api.PinVersionLabel: "4.20.13"}
-				if err := s.db.Update(t.Context(), s.cluster); err != nil {
-					t.Fatal(err)
-				}
-				s.setRunning(t, "13")
-			case "every remaining Z in stable-4.20 is excluded, so it has no Default Z", nextWithoutDefault:
-				unavailable := s.dying
-				if situation == nextWithoutDefault {
-					unavailable = s.next
-				}
-				unavailable.Status.Default = nil
-				if err := s.db.Status().Update(t.Context(), unavailable); err != nil {
-					t.Fatal(err)
-				}
-			case "a node pool runs 4.18":
-				s.pool.Status.Version = "4.18.1"
-				if err := s.db.Update(t.Context(), s.pool); err != nil {
-					t.Fatal(err)
-				}
-			case pastDeadline:
-				s.now = exampleEpoch.Add(exampleDay)
-			case "the customer already moved the cluster to stable-4.21":
-				s.cluster.Spec.Channel = s.next.Name
-				if err := s.db.Update(t.Context(), s.cluster); err != nil {
-					t.Fatal(err)
-				}
-			default:
-				t.Fatalf("unsupported flip situation %q", situation)
-			}
+			applyEOLFlipSituation(t, s, situation)
 			s.reconcile(t)
 			wantChannel := s.dying.Name
 			switch outcome {
@@ -334,6 +303,53 @@ func TestUpgradeDesignEOLFlipDecisions(t *testing.T) {
 	}
 	if count != 12 {
 		t.Fatalf("read %d flip decisions, want F1–F12", count)
+	}
+}
+
+func applyEOLFlipSituation(t *testing.T, s *eolExample, situation string) {
+	t.Helper()
+	switch situation {
+	case "runs 4.20.15", lateNotice, eus:
+	case "runs 4.20.16; 4.20.16 was excluded after the cluster reached it, so the Default Z is 4.20.15":
+		s.setRunning(t, "16")
+		s.dying.Status.ExcludedVersions = []string{"4.20.16"}
+		if err := s.db.Status().Update(t.Context(), s.dying); err != nil {
+			t.Fatal(err)
+		}
+	case "runs 4.20.13 and waits for a free slot":
+		s.setRunning(t, "13")
+	case "an upgrade to 4.20.15 is in flight":
+		s.setRunning(t, "13")
+		s.runScheduler(t)
+	case "pinned to 4.20.13":
+		s.cluster.Labels = map[string]string{api.PinVersionLabel: "4.20.13"}
+		if err := s.db.Update(t.Context(), s.cluster); err != nil {
+			t.Fatal(err)
+		}
+		s.setRunning(t, "13")
+	case "every remaining Z in stable-4.20 is excluded, so it has no Default Z", nextWithoutDefault:
+		unavailable := s.dying
+		if situation == nextWithoutDefault {
+			unavailable = s.next
+		}
+		unavailable.Status.Default = nil
+		if err := s.db.Status().Update(t.Context(), unavailable); err != nil {
+			t.Fatal(err)
+		}
+	case "a node pool runs 4.18":
+		s.pool.Status.Version = "4.18.1"
+		if err := s.db.Update(t.Context(), s.pool); err != nil {
+			t.Fatal(err)
+		}
+	case pastDeadline:
+		s.now = exampleEpoch.Add(exampleDay)
+	case "the customer already moved the cluster to stable-4.21":
+		s.cluster.Spec.Channel = s.next.Name
+		if err := s.db.Update(t.Context(), s.cluster); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("unsupported flip situation %q", situation)
 	}
 }
 
@@ -426,35 +442,39 @@ func runEOLCheckpoint(t *testing.T, s *eolExample, row upgradeExampleRow) {
 	default:
 		t.Fatalf("%s: unhandled event %q", row.table, event)
 	}
-	stored := s.cluster.Status.EOLNotice
+	checkEOLNotice(t, s.cluster.Status.EOLNotice, row.table, at, event, notice)
+	if s.cluster.Spec.Channel != channel || s.cluster.Status.Version != running || s.page(t) != (sre == "page") {
+		t.Errorf("%s %s: channel=%s running=%s page=%t; want %s %s %s (%s)", row.table, at,
+			s.cluster.Spec.Channel, s.cluster.Status.Version, s.page(t), channel, running, sre, row.cells[6])
+	}
+	t.Logf("%s %s checked %s", row.table, at, event)
+}
+
+func checkEOLNotice(t *testing.T, stored *api.EOLNotice, table, at, event, notice string) {
+	t.Helper()
 	switch {
 	case notice == "–":
 		if stored != nil {
-			t.Errorf("%s %s: unexpected customer notice %+v", row.table, at, stored)
+			t.Errorf("%s %s: unexpected customer notice %+v", table, at, stored)
 		}
 	case notice == "retrying":
 		if stored == nil || stored.Delivered || !stored.ScheduledAt.IsZero() {
-			t.Errorf("%s %s: a failed notice produced a flip time: %+v", row.table, at, stored)
+			t.Errorf("%s %s: a failed notice produced a flip time: %+v", table, at, stored)
 		}
 	case strings.HasPrefix(notice, "delivered"):
 		if stored == nil || !stored.Delivered {
-			t.Fatalf("%s %s: expected a delivered notice, got %+v", row.table, at, stored)
+			t.Fatalf("%s %s: expected a delivered notice, got %+v", table, at, stored)
 		}
 		_, flipAt, found := strings.Cut(notice, "flip at ")
 		if !found {
 			_, flipAt, found = strings.Cut(event, "flip at ")
 		}
 		if found && !stored.ScheduledAt.Time.Equal(exampleEpoch.Add(eolExampleOffset(t, flipAt))) {
-			t.Errorf("%s %s: flip scheduled at %s, want %s", row.table, at, stored.ScheduledAt, flipAt)
+			t.Errorf("%s %s: flip scheduled at %s, want %s", table, at, stored.ScheduledAt, flipAt)
 		}
 	default:
 		t.Fatalf("unsupported customer notice %q", notice)
 	}
-	if s.cluster.Spec.Channel != channel || s.cluster.Status.Version != running || s.page(t) != (sre == "page") {
-		t.Errorf("%s %s: channel=%s running=%s page=%t; want %s %s %s (%s)", row.table, at,
-			s.cluster.Spec.Channel, s.cluster.Status.Version, s.page(t), channel, running, sre, row.cells[6])
-	}
-	t.Logf("%s %s checked %s", row.table, at, event)
 }
 
 func eolExampleOffset(t *testing.T, date string) time.Duration {
@@ -483,7 +503,7 @@ func TestUpgradeDesignMoveInvariants(t *testing.T) {
 		group := []string{"stable", "eus"}[rng.IntN(2)]
 		target := fmt.Sprintf("%s-%d.%d", group, targetMajor, targetMinor)
 		running := fmt.Sprintf("4.%d.13", runningMinor)
-		hops, intermediate, err := api.ChannelHop(running, target)
+		hops, intermediate, err := upgrades.ChannelHop(running, target)
 		if err != nil {
 			continue
 		}
@@ -502,7 +522,7 @@ func TestUpgradeDesignMoveInvariants(t *testing.T) {
 		for _, name := range legs {
 			_, major, minor, _ := api.ChannelMinor(name)
 			leg := moveExampleChannel(name, fmt.Sprintf("%d.%d.1", major, minor))
-			err := api.ValidateUpgradeLeg(leg, []string{"target-ack"}, []api.NodePool{pool}, false)
+			err := upgrades.ValidateUpgradeLeg(leg, []string{"target-ack"}, []api.NodePool{pool}, false)
 			if err == nil && (poolMajor != major || minor-poolMinor >= 3) {
 				t.Fatalf("trial %d I19: %s admitted workers on %s", trial, name, pool.Status.Version)
 			}

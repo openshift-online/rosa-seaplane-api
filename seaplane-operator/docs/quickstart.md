@@ -120,22 +120,24 @@ Set `SEAPLANE_FLEET_SIM_BENCHMARK=1` to also measure 1,000 clusters.
 
 ## Configure a regional upgrade smoke test
 
-Set these operator Helm values in the test region. Use the actual pullspec for the target payload. Both controllers run in the existing operator's first replica.
+Set the catalog inputs in the operator Helm values for the test region. Both controllers run in the operator's first replica.
 
 ```yaml
-upgradeChannels:
-  - name: stable-4.20
-    version: 4.20.14
-    image: <target-payload-pullspec>
+upgradeReleaseCatalog:
+  cincinnatiURL: https://cincinnati.example
+  discoveryChannels: [stable-4.20]
+  evidenceURL: https://ci.example/evidence
+  regionalDayOffset: 0
+  rules:
+    - match: 'stable-4\.20'
+      zOffset: 0
 upgrades:
   maxConcurrent: 1
   minReadyDuration: 1m
   successfulTimeout: 1h
 ```
 
-Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, start on a lower Z and then update the seeded default. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
-
-Use `upgradeReleaseCatalog` to calculate defaults from Cincinnati and Sippy. Set the discovery streams, per-channel `rules`, regional day offset, and `evidenceURL`. CI evidence binds each result to the tested image. The catalog records when it first sees a version in each channel for the day-offset.
+Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
 
 Every install needs a selectable channel. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
 

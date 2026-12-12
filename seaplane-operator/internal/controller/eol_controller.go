@@ -9,6 +9,7 @@ import (
 	"time"
 
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/upgrades"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -182,7 +183,7 @@ func (r *EOLReconciler) canFlip(ctx context.Context, cluster *api.Cluster, curre
 			return false, "TargetUnavailable", err
 		}
 	}
-	hops, intermediate, err := api.ChannelHop(cluster.Status.Version, target.Name)
+	hops, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, target.Name)
 	if err != nil {
 		return false, "TargetUnavailable", nil
 	}
@@ -194,11 +195,11 @@ func (r *EOLReconciler) canFlip(ctx context.Context, cluster *api.Cluster, curre
 		return false, "TargetUnavailable", err
 	}
 	if intermediate != "" {
-		if err := api.ValidateUpgradeLeg(channels[intermediate], nil, pools.Items, true); err != nil {
+		if err := upgrades.ValidateUpgradeLeg(channels[intermediate], nil, pools.Items, true); err != nil {
 			return false, "TargetUnavailable", nil
 		}
 	}
-	if err := api.ValidateUpgradeLeg(target, nil, pools.Items, true); err != nil {
+	if err := upgrades.ValidateUpgradeLeg(target, nil, pools.Items, true); err != nil {
 		return false, "TargetUnavailable", nil
 	}
 	return true, "", nil

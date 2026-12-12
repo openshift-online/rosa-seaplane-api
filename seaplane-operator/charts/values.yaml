@@ -14,14 +14,13 @@ baseDomain: ""
 # HCP slots per management cluster (required, 1 to 99); must match the MCs' hcp_slot_count.
 hcpSlotCount: 4
 
-# Regional channel seeds. An empty list leaves the upgrade controllers disabled.
-upgradeChannels: []
+# Regional catalog inputs. An empty map leaves the upgrade controllers disabled.
 upgradeReleaseCatalog: {}
 upgrades:
   maxConcurrent: 1
   minReadyDuration: 15m
   successfulTimeout: 1h
-  unhealthyUpgradeWarnAfter: 168h
+  unhealthyUpgradeWarnAfter: "" # Uses the operator default of 168h.
 
 # Optional regional Alertmanager base URL for lifecycle silence reconciliation.
 # When unset, the silence reconciler is not started.

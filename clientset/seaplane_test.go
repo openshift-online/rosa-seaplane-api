@@ -106,7 +106,9 @@ func TestListChannels(t *testing.T) {
 			t.Errorf("unexpected channels request %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"items":[{"name":"stable-4.20","default":{"version":"4.20.14","image":"test-image"}}]}`)
+		if _, err := io.WriteString(w, `{"items":[{"name":"stable-4.20","default":{"version":"4.20.14","image":"test-image"}}]}`); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	cfg := validConfig()

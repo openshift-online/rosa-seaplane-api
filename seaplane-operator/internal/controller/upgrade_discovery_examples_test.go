@@ -33,18 +33,18 @@ func TestUpgradeDesignDiscovery(t *testing.T) {
 	}
 }
 
-func runDiscoveryExample(t *testing.T, cells []string) {
+const (
+	unlisted   = "Cincinnati stops listing stable-4.19"
+	disallowed = "GitOps drops `fast-4\\..*` while Cincinnati still lists fast-4.21"
+	both       = "Both of the above happen to one channel"
+	relisted   = "Cincinnati lists stable-4.19 again"
+	unreadable = "Cincinnati cannot be read"
+	partial    = "The allowlist holds only `stable-4\\.2`; Cincinnati lists stable-4.20"
+	closed     = "stable-4.19 is disabled, has no default, and its installs have closed"
+)
+
+func discoveryExampleChannel(t *testing.T, situation string) string {
 	t.Helper()
-	situation, outcome := cells[1], cells[2]
-	const (
-		unlisted   = "Cincinnati stops listing stable-4.19"
-		disallowed = "GitOps drops `fast-4\\..*` while Cincinnati still lists fast-4.21"
-		both       = "Both of the above happen to one channel"
-		relisted   = "Cincinnati lists stable-4.19 again"
-		unreadable = "Cincinnati cannot be read"
-		partial    = "The allowlist holds only `stable-4\\.2`; Cincinnati lists stable-4.20"
-		closed     = "stable-4.19 is disabled, has no default, and its installs have closed"
-	)
 	name := "stable-4.19"
 	switch {
 	case strings.HasPrefix(situation, "Cincinnati lists ") && situation != relisted:
@@ -57,6 +57,13 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 	default:
 		t.Fatalf("unsupported discovery situation %q", situation)
 	}
+	return name
+}
+
+func runDiscoveryExample(t *testing.T, cells []string) {
+	t.Helper()
+	situation, outcome := cells[1], cells[2]
+	name := discoveryExampleChannel(t, situation)
 	_, major, minor, ok := api.ChannelMinor(name)
 	if !ok {
 		t.Fatalf("invalid channel %q in discovery situation %q", name, situation)
@@ -133,6 +140,11 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 		listed = true
 		channel = reconcile(rules)
 	}
+	checkDiscoveryOutcome(t, db, initial, channel, name, outcome)
+}
+
+func checkDiscoveryOutcome(t *testing.T, db client.Client, initial, channel api.Channel, name, outcome string) {
+	t.Helper()
 	wantListed, wantAllowed := true, true
 	wantPatch := 14
 	wantPage := false
@@ -158,15 +170,7 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 			t.Fatal("disabled must take precedence over closed installs")
 		}
 	case "conditions and default unchanged":
-		assertChannelCondition(t, channel, api.ChannelCatalogReady, metav1.ConditionFalse, "SourceUnreadable")
-		for _, kind := range []string{api.ChannelListed, api.ChannelAllowed, api.ChannelSelectable} {
-			if before, after := meta.FindStatusCondition(initial.Status.Conditions, kind), meta.FindStatusCondition(channel.Status.Conditions, kind); before == nil || !reflect.DeepEqual(before, after) {
-				t.Errorf("outage changed %s: before %+v, after %+v", kind, before, after)
-			}
-		}
-		if initial.Status.Default == nil || !reflect.DeepEqual(initial.Status.Default, channel.Status.Default) {
-			t.Fatal("outage changed the previous default")
-		}
+		checkDiscoveryOutage(t, initial, channel)
 		return
 	default:
 		t.Fatalf("unsupported discovery outcome %q", outcome)
@@ -188,6 +192,7 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 			t.Fatalf("disabled channel retained a default: %+v", channel.Status.Default)
 		}
 	} else {
+		_, major, minor, _ := api.ChannelMinor(name)
 		expected := fmt.Sprintf("%d.%d.%d", major, minor, wantPatch)
 		assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionTrue, "DefaultAvailable")
 		if channel.Status.Default == nil || channel.Status.Default.Version != expected {
@@ -195,29 +200,47 @@ func runDiscoveryExample(t *testing.T, cells []string) {
 		}
 	}
 	if wantPage {
-		cluster := newExampleCluster("example", name, "12")
-		status := cluster.Status
-		if err := db.Create(t.Context(), cluster); err != nil {
-			t.Fatal(err)
+		checkDiscoveryPage(t, db, name)
+	}
+}
+
+func checkDiscoveryOutage(t *testing.T, initial, channel api.Channel) {
+	t.Helper()
+	assertChannelCondition(t, channel, api.ChannelCatalogReady, metav1.ConditionFalse, "SourceUnreadable")
+	for _, kind := range []string{api.ChannelListed, api.ChannelAllowed, api.ChannelSelectable} {
+		if before, after := meta.FindStatusCondition(initial.Status.Conditions, kind), meta.FindStatusCondition(channel.Status.Conditions, kind); before == nil || !reflect.DeepEqual(before, after) {
+			t.Errorf("outage changed %s: before %+v, after %+v", kind, before, after)
 		}
-		cluster.Status = status
-		if err := db.Status().Update(t.Context(), cluster); err != nil {
-			t.Fatal(err)
-		}
-		registry := prometheus.NewRegistry()
-		scheduler := UpgradeReconciler{Client: db, Metrics: NewUpgradeMetrics(registry)}
-		if err := scheduler.Reconcile(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Get(t.Context(), client.ObjectKeyFromObject(cluster), cluster); err != nil {
-			t.Fatal(err)
-		}
-		if cluster.Spec.Channel != name || cluster.Status.Upgrade != nil {
-			t.Fatal("disabled channel caused an upgrade or moved the enrolled cluster")
-		}
-		if !exampleSeries(t, registry, "seaplane_channel_default_unavailable", map[string]string{"channel": name, "severity": "critical"}) {
-			t.Fatal("disabled channel in use did not page")
-		}
+	}
+	if initial.Status.Default == nil || !reflect.DeepEqual(initial.Status.Default, channel.Status.Default) {
+		t.Fatal("outage changed the previous default")
+	}
+}
+
+func checkDiscoveryPage(t *testing.T, db client.Client, name string) {
+	t.Helper()
+	cluster := newExampleCluster("example", name, "12")
+	status := cluster.Status
+	if err := db.Create(t.Context(), cluster); err != nil {
+		t.Fatal(err)
+	}
+	cluster.Status = status
+	if err := db.Status().Update(t.Context(), cluster); err != nil {
+		t.Fatal(err)
+	}
+	registry := prometheus.NewRegistry()
+	scheduler := UpgradeReconciler{Client: db, Metrics: NewUpgradeMetrics(registry)}
+	if err := scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(t.Context(), client.ObjectKeyFromObject(cluster), cluster); err != nil {
+		t.Fatal(err)
+	}
+	if cluster.Spec.Channel != name || cluster.Status.Upgrade != nil {
+		t.Fatal("disabled channel caused an upgrade or moved the enrolled cluster")
+	}
+	if !exampleSeries(t, registry, "seaplane_channel_default_unavailable", map[string]string{"channel": name, "severity": "critical"}) {
+		t.Fatal("disabled channel in use did not page")
 	}
 }
 
@@ -351,9 +374,14 @@ func runPrereleaseExample(t *testing.T, cells []string) {
 	if channel.Status.Default == nil || channel.Status.Default.Version != want {
 		t.Fatalf("default = %+v, want %s (%s)", channel.Status.Default, want, cells[4])
 	}
+	checkPrereleaseInventory(t, channel, id, versions["n4"])
+}
+
+func checkPrereleaseInventory(t *testing.T, channel api.Channel, id, rejectedVersion string) {
+	t.Helper()
 	if id == "64" {
 		for _, release := range channel.Status.Releases {
-			if release.Version == versions["n4"] {
+			if release.Version == rejectedVersion {
 				t.Fatal("a rejected nightly was listed")
 			}
 		}

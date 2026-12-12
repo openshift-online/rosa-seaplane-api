@@ -163,6 +163,39 @@ type ClusterSpec struct {
 	ControlPlaneUpgradePolicy *ControlPlaneUpgradePolicySpec `json:"controlPlaneUpgradePolicy,omitempty"`
 }
 
+// CompletedRelease records the latest completed HostedCluster attempt and its health.
+type CompletedRelease struct {
+	ChannelRelease     `json:",inline"`
+	ObservedGeneration int64        `json:"observedGeneration"`
+	CompletedAt        *metav1.Time `json:"completedAt,omitempty"`
+	Healthy            bool         `json:"healthy"`
+	HealthySince       *metav1.Time `json:"healthySince,omitempty"`
+}
+
+type ClusterUpgrade struct {
+	Target          ChannelRelease `json:"target"`
+	Channel         string         `json:"channel"`
+	TargetedAt      metav1.Time    `json:"targetedAt"`
+	SuccessfulAt    *metav1.Time   `json:"successfulAt,omitempty"`
+	HealthySince    *metav1.Time   `json:"healthySince,omitempty"`
+	SoakInterrupted bool           `json:"soakInterrupted,omitempty"`
+	SoakedAt        *metav1.Time   `json:"soakedAt,omitempty"`
+	PinVersion      string         `json:"pinVersion,omitempty"`
+}
+
+type UpgradeQueue struct {
+	Channel        string       `json:"channel"`
+	PinVersion     string       `json:"pinVersion,omitempty"`
+	WaitingSince   *metav1.Time `json:"waitingSince,omitempty"`
+	UnhealthySince *metav1.Time `json:"unhealthySince,omitempty"`
+}
+
+type EOLNotice struct {
+	Key         string      `json:"key"`
+	ScheduledAt metav1.Time `json:"scheduledAt"`
+	Delivered   bool        `json:"delivered"`
+}
+
 // ClusterStatus defines the observed state of a Cluster.
 type ClusterStatus struct {
 	// Conditions represent the latest observations of the cluster's state.
@@ -202,11 +235,6 @@ type ClusterStatus struct {
 	// +k8s:openapi-gen=false
 	// +optional
 	UpgradeQueue *UpgradeQueue `json:"upgradeQueue,omitempty"`
-
-	// UpgradeStarts records the releases this cluster has been targeted for.
-	// +k8s:openapi-gen=false
-	// +optional
-	UpgradeStarts []UpgradeStart `json:"upgradeStarts,omitempty"`
 
 	// EOLNotice records the customer notice for the scheduled channel migration.
 	// +k8s:openapi-gen=false

@@ -59,7 +59,7 @@ func TestUpgradeDesignDefaultInvariants(t *testing.T) {
 				if exampleInt(t, chosen[5:]) > exampleInt(t, newest[5:])-z {
 					t.Fatalf("trial %d I13: selected %s above Z-offset %d of %v", trial, target.Version, z, releases)
 				}
-				if listed[target.Version].Time.After(exampleEpoch.Add(-time.Duration(days) * 24 * time.Hour)) {
+				if listed[target.Version].After(exampleEpoch.Add(-time.Duration(days) * 24 * time.Hour)) {
 					t.Fatalf("trial %d I14: selected %s before the %d-day delay", trial, target.Version, days)
 				}
 			}
@@ -110,54 +110,7 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 		if err := s.db.List(ctx, &fleet); err != nil {
 			t.Fatal(err)
 		}
-		for i := range fleet.Items {
-			c := &fleet.Items[i]
-			specChanged := false
-			if rng.IntN(12) == 0 {
-				if c.Labels == nil {
-					c.Labels = make(map[string]string)
-				}
-				if c.Labels[api.PinVersionLabel] != "" {
-					delete(c.Labels, api.PinVersionLabel)
-				} else {
-					c.Labels[api.PinVersionLabel] = exampleVersions()[rng.IntN(3)].Version
-				}
-				specChanged = true
-			}
-			if rng.IntN(10) == 0 {
-				c.Spec.DisableUpgrades = !c.Spec.DisableUpgrades
-				specChanged = true
-			}
-			if specChanged {
-				if err := s.db.Update(ctx, c); err != nil {
-					t.Fatal(err)
-				}
-			}
-			active, reserved := claims[string(c.UID)]
-			if !reserved {
-				if rng.IntN(7) == 0 {
-					c.Status.CompletedRelease.Healthy = !c.Status.CompletedRelease.Healthy
-					if err := s.db.Status().Update(ctx, c); err != nil {
-						t.Fatal(err)
-					}
-				}
-				continue
-			}
-			at := metav1.NewTime(s.now)
-			feedback := c.Status.CompletedRelease
-			if feedback == nil || feedback.ChannelRelease != active.Target || !feedback.Healthy {
-				if rng.IntN(3) == 0 {
-					c.Status.Version = active.Target.Version
-					c.Status.CompletedRelease = &api.CompletedRelease{ChannelRelease: active.Target, CompletedAt: &at, HealthySince: &at, Healthy: true}
-				}
-			} else if rng.IntN(5) == 0 {
-				feedback.Healthy = false
-				feedback.HealthySince = nil
-			}
-			if err := s.db.Status().Update(ctx, c); err != nil {
-				t.Fatal(err)
-			}
-		}
+		changeInvariantFleet(t, &s, fleet.Items, claims, rng)
 		previous := claims
 		before := make(map[string]api.Cluster, len(fleet.Items))
 		for _, cluster := range fleet.Items {
@@ -170,49 +123,7 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 		if err := s.db.List(ctx, &fleet); err != nil {
 			t.Fatal(err)
 		}
-		for _, cluster := range fleet.Items {
-			uid := string(cluster.UID)
-			claim, reserved := claims[uid]
-			upgrade := cluster.Status.Upgrade
-			targeted := latestExampleCondition(cluster.Status.Conditions, api.TargetedForUpgrade)
-			if reserved != (upgrade != nil && upgrade.SoakedAt == nil) || reserved &&
-				(targeted == nil || targeted.Message != claim.Target.Version || !sameUpgrade(*upgrade, claim)) {
-				t.Fatalf("tick %d I2: reservation and active target disagree for %s", tick, uid)
-			}
-			if old, wasReserved := previous[uid]; wasReserved {
-				soaked := latestExampleCondition(cluster.Status.Conditions, api.UpgradeSuccessfulSoak)
-				if !reserved {
-					if upgrade == nil || upgrade.SoakedAt == nil || soaked == nil || soaked.Message != old.Target.Version {
-						t.Fatalf("tick %d I3: %s left the rollout without soaking %s", tick, uid, old.Target.Version)
-					}
-				}
-				if reserved && claim.Target != old.Target && cluster.Labels[api.PinVersionLabel] == "" {
-					if soaked == nil || soaked.Message != old.Target.Version || !soaked.LastTransitionTime.After(old.TargetedAt.Time) {
-						t.Fatalf("tick %d I4: %s changed its active target without a pin or soak", tick, uid)
-					}
-				}
-			}
-			if reserved && claim.PinVersion == "" && claim.Target.Version < cluster.Status.Version {
-				t.Fatalf("tick %d I5: %s targeted a downgrade from %s to %s", tick, uid, cluster.Status.Version, claim.Target.Version)
-			}
-			if _, wasReserved := previous[uid]; !wasReserved && reserved && claim.PinVersion == "" {
-				input := before[uid]
-				if !input.Status.CompletedRelease.Healthy {
-					t.Fatalf("tick %d I25: unhealthy cluster %s started an automatic upgrade", tick, uid)
-				}
-				if input.Spec.DisableUpgrades {
-					t.Fatalf("tick %d I28: cluster %s started an automatic upgrade while disabled", tick, uid)
-				}
-				for other, waiting := range before {
-					_, alreadyHeld := previous[other]
-					_, gotSlot := claims[other]
-					pin := waiting.Labels[api.PinVersionLabel]
-					if !alreadyHeld && !gotSlot && pin != "" && waiting.Status.Version != pin {
-						t.Fatalf("tick %d I26: automatic upgrade passed over waiting pin on %s", tick, other)
-					}
-				}
-			}
-		}
+		checkInvariantFleetClaims(t, tick, fleet.Items, before, previous, claims)
 		stalls := exampleStallSeries(t, s.reg)
 		for _, states := range stalls {
 			if states == 3 {
@@ -247,6 +158,111 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 					t.Fatalf("tick %d I8: restart changed %s from %g to %g", tick, key, starts[key], after)
 				}
 			}
+		}
+	}
+}
+
+func changeInvariantFleet(t *testing.T, s *upgradeTimeline, fleet []api.Cluster, claims map[string]api.ClusterUpgrade, rng *rand.Rand) {
+	t.Helper()
+	ctx := t.Context()
+	for i := range fleet {
+		c := &fleet[i]
+		specChanged := false
+		if rng.IntN(12) == 0 {
+			if c.Labels == nil {
+				c.Labels = make(map[string]string)
+			}
+			if c.Labels[api.PinVersionLabel] != "" {
+				delete(c.Labels, api.PinVersionLabel)
+			} else {
+				c.Labels[api.PinVersionLabel] = exampleVersions()[rng.IntN(3)].Version
+			}
+			specChanged = true
+		}
+		if rng.IntN(10) == 0 {
+			c.Spec.DisableUpgrades = !c.Spec.DisableUpgrades
+			specChanged = true
+		}
+		if specChanged {
+			if err := s.db.Update(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		active, reserved := claims[string(c.UID)]
+		if !reserved {
+			if rng.IntN(7) == 0 {
+				c.Status.CompletedRelease.Healthy = !c.Status.CompletedRelease.Healthy
+				if err := s.db.Status().Update(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			continue
+		}
+		at := metav1.NewTime(s.now)
+		feedback := c.Status.CompletedRelease
+		if feedback == nil || feedback.ChannelRelease != active.Target || !feedback.Healthy {
+			if rng.IntN(3) == 0 {
+				c.Status.Version = active.Target.Version
+				c.Status.CompletedRelease = &api.CompletedRelease{ChannelRelease: active.Target, CompletedAt: &at, HealthySince: &at, Healthy: true}
+			}
+		} else if rng.IntN(5) == 0 {
+			feedback.Healthy = false
+			feedback.HealthySince = nil
+		}
+		if err := s.db.Status().Update(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkInvariantFleetClaims(t *testing.T, tick int, fleet []api.Cluster, before map[string]api.Cluster, previous, claims map[string]api.ClusterUpgrade) {
+	t.Helper()
+	for _, cluster := range fleet {
+		uid := string(cluster.UID)
+		claim, reserved := claims[uid]
+		upgrade := cluster.Status.Upgrade
+		targeted := latestExampleCondition(cluster.Status.Conditions, api.TargetedForUpgrade)
+		if reserved != (upgrade != nil && upgrade.SoakedAt == nil) || reserved &&
+			(targeted == nil || targeted.Message != claim.Target.Version || !sameUpgrade(*upgrade, claim)) {
+			t.Fatalf("tick %d I2: reservation and active target disagree for %s", tick, uid)
+		}
+		if old, wasReserved := previous[uid]; wasReserved {
+			soaked := latestExampleCondition(cluster.Status.Conditions, api.UpgradeSuccessfulSoak)
+			if !reserved {
+				if upgrade == nil || upgrade.SoakedAt == nil || soaked == nil || soaked.Message != old.Target.Version {
+					t.Fatalf("tick %d I3: %s left the rollout without soaking %s", tick, uid, old.Target.Version)
+				}
+			}
+			if reserved && claim.Target != old.Target && cluster.Labels[api.PinVersionLabel] == "" {
+				if soaked == nil || soaked.Message != old.Target.Version || !soaked.LastTransitionTime.After(old.TargetedAt.Time) {
+					t.Fatalf("tick %d I4: %s changed its active target without a pin or soak", tick, uid)
+				}
+			}
+		}
+		if reserved && claim.PinVersion == "" && claim.Target.Version < cluster.Status.Version {
+			t.Fatalf("tick %d I5: %s targeted a downgrade from %s to %s", tick, uid, cluster.Status.Version, claim.Target.Version)
+		}
+		if _, wasReserved := previous[uid]; !wasReserved && reserved && claim.PinVersion == "" {
+			checkAutomaticAdmission(t, tick, uid, before, previous, claims)
+		}
+	}
+}
+
+func checkAutomaticAdmission(t *testing.T, tick int, uid string, before map[string]api.Cluster, previous, claims map[string]api.ClusterUpgrade) {
+	t.Helper()
+	input := before[uid]
+	if !input.Status.CompletedRelease.Healthy {
+		t.Fatalf("tick %d I25: unhealthy cluster %s started an automatic upgrade", tick, uid)
+	}
+	if input.Spec.DisableUpgrades {
+		t.Fatalf("tick %d I28: cluster %s started an automatic upgrade while disabled", tick, uid)
+	}
+	for other, waiting := range before {
+		_, alreadyHeld := previous[other]
+		_, gotSlot := claims[other]
+		pin := waiting.Labels[api.PinVersionLabel]
+		if !alreadyHeld && !gotSlot && pin != "" && waiting.Status.Version != pin {
+			t.Fatalf("tick %d I26: automatic upgrade passed over waiting pin on %s", tick, other)
 		}
 	}
 }
@@ -313,15 +329,12 @@ func TestUpgradeDesignMixedFleet(t *testing.T) {
 	if !exampleSeries(t, s.reg, "seaplane_channel_upgrades_started", map[string]string{"channel": fast.Name, "version": fastTarget.Version}) {
 		t.Fatal("deleting the fast cluster lost its recorded upgrade start")
 	}
-	for _, leg := range []*api.Channel{intermediate, destination} {
-		reportMoveExampleHealth(t, db, walker, *leg.Status.Default, s.now)
-		s.now = s.now.Add(s.r.MinReady)
-		checkSlot(nil, "", api.ChannelRelease{})
-		if leg == intermediate {
-			s.now = s.now.Add(time.Second)
-			checkSlot(walker, destination.Name, *destination.Status.Default)
-		}
-	}
+	reportMoveExampleHealth(t, db, walker, *intermediate.Status.Default, s.now)
+	s.now = s.now.Add(s.r.MinReady)
+	checkSlot(walker, destination.Name, *destination.Status.Default)
+	reportMoveExampleHealth(t, db, walker, *destination.Status.Default, s.now)
+	s.now = s.now.Add(s.r.MinReady)
+	checkSlot(nil, "", api.ChannelRelease{})
 	if err := db.Get(ctx, client.ObjectKeyFromObject(walker), walker); err != nil {
 		t.Fatal(err)
 	}

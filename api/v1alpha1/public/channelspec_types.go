@@ -10,7 +10,7 @@ import (
 type ChannelSpec struct {
 	// FeatureGates lists the account gates required to select the channel.
 	// +optional
-	FeatureGates []string `json:"feature_gates,omitempty"`
+	FeatureGates []string `json:"featureGates,omitempty"`
 	// MinVersion raises the default above the normal rollout offsets.
 	// +optional
 	MinVersion string `json:"minVersion,omitempty"`

@@ -42,7 +42,7 @@ spec:
               eolDate:
                 format: date-time
                 type: string
-              feature_gates:
+              featureGates:
                 description: FeatureGates lists the account gates required to select
                   the channel.
                 items:

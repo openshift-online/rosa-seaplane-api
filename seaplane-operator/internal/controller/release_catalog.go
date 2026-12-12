@@ -55,10 +55,10 @@ func NewReleaseCatalog(config ReleaseCatalogConfig, client *http.Client) (*Relea
 		return nil, fmt.Errorf("catalog requires channel rules and a non-negative day offset")
 	}
 	if len(config.DiscoveryChannels) > 0 && config.CincinnatiURL == "" {
-		return nil, fmt.Errorf("Cincinnati URL is required for channel discovery")
+		return nil, fmt.Errorf("channel discovery requires a Cincinnati URL")
 	}
 	if len(config.NightlyChannels) > 0 && config.SippyURL == "" {
-		return nil, fmt.Errorf("Sippy URL is required for nightly channels")
+		return nil, fmt.Errorf("nightly channels require a Sippy URL")
 	}
 	if config.Architecture == "" {
 		config.Architecture = "amd64"
@@ -107,20 +107,76 @@ type cincinnatiGraph struct {
 }
 
 func (s *ReleaseCatalog) Channels(ctx context.Context, now time.Time, published []api.Channel) ([]api.Channel, error) {
-	proof := s.config.Evidence
-	var proofErr error
-	if s.config.EvidenceURL != "" {
-		proof = make(map[string]PromotionEvidence)
-		if err := s.getJSON(ctx, s.config.EvidenceURL, &proof); err != nil {
-			proofErr = fmt.Errorf("load promotion evidence: %w", err)
+	proof, proofErr := s.evidence(ctx)
+	graphs, listed, discoveryErr := s.discover(ctx)
+	previous := make(map[string]*api.Channel, len(published))
+	names := make(map[string]bool)
+	for _, name := range slices.Concat(s.config.DiscoveryChannels, s.config.NightlyChannels) {
+		names[name] = true
+	}
+	for name := range listed {
+		names[name] = true
+	}
+	for i := range published {
+		channel := &published[i]
+		previous[channel.Name] = channel
+		if channel.Labels[channelCatalogLabel] == "true" {
+			names[channel.Name] = true
 		}
 	}
+
+	var channels []api.Channel
+	reconcileErr := errors.Join(proofErr, discoveryErr)
+	for name := range names {
+		prior := previous[name]
+		rule := s.rule(name)
+		owned := prior != nil && prior.Labels[channelCatalogLabel] == "true"
+		group, major, minor, valid := api.ChannelMinor(name)
+		if !valid || (rule == nil && !owned) {
+			continue
+		}
+		channel := api.Channel{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{channelCatalogLabel: "true"}}}
+		if prior != nil {
+			channel.Spec = prior.Spec
+		}
+		// D1 and G3: an unreadable source leaves the published selection intact.
+		if proofErr != nil || (group != "nightly" && discoveryErr != nil) {
+			markCatalogUnreadable(&channel, prior)
+			channels = append(channels, channel)
+			continue
+		}
+		isListed, err := s.readChannel(ctx, &channel, group, major, minor, graphs, listed[name], proof)
+		if err != nil {
+			markCatalogUnreadable(&channel, prior)
+			reconcileErr = errors.Join(reconcileErr, err)
+		} else if isListed || owned {
+			s.publishSelection(&channel, prior, rule, isListed, group, proof, now)
+		} else {
+			continue
+		}
+		channels = append(channels, channel)
+	}
+	slices.SortFunc(channels, func(a, b api.Channel) int { return strings.Compare(a.Name, b.Name) })
+	return channels, reconcileErr
+}
+
+func (s *ReleaseCatalog) evidence(ctx context.Context) (map[string]PromotionEvidence, error) {
+	if s.config.EvidenceURL == "" {
+		return s.config.Evidence, nil
+	}
+	proof := make(map[string]PromotionEvidence)
+	if err := s.getJSON(ctx, s.config.EvidenceURL, &proof); err != nil {
+		return nil, fmt.Errorf("load promotion evidence: %w", err)
+	}
+	return proof, nil
+}
+
+// G2: discovery uses the configured entry points and their graph membership.
+func (s *ReleaseCatalog) discover(ctx context.Context) (map[string]cincinnatiGraph, map[string]bool, error) {
 	graphs := make(map[string]cincinnatiGraph)
 	listed := make(map[string]bool)
-	names := make(map[string]bool)
 	var discoveryErr error
 	for _, name := range s.config.DiscoveryChannels {
-		names[name] = true
 		graph, err := s.graph(ctx, name)
 		if err != nil {
 			if !errors.Is(err, errSourceNotListed) {
@@ -131,114 +187,79 @@ func (s *ReleaseCatalog) Channels(ctx context.Context, now time.Time, published 
 		graphs[name], listed[name] = graph, true
 		for _, node := range graph.Nodes {
 			for _, candidate := range strings.Split(node.Metadata["io.openshift.upgrades.graph.release.channels"], ",") {
-				candidate = strings.TrimSpace(candidate)
-				listed[candidate], names[candidate] = true, true
+				if name := strings.TrimSpace(candidate); name != "" {
+					listed[name] = true
+				}
 			}
 		}
 	}
+	return graphs, listed, discoveryErr
+}
 
-	previous := make(map[string]*api.Channel, len(published))
-	for i := range published {
-		channel := &published[i]
-		previous[channel.Name] = channel
-		if channel.Labels[channelCatalogLabel] == "true" {
-			names[channel.Name] = true
+func (s *ReleaseCatalog) readChannel(ctx context.Context, channel *api.Channel, group string, major, minor int, graphs map[string]cincinnatiGraph, listed bool, proof map[string]PromotionEvidence) (bool, error) {
+	if group == "nightly" {
+		if !slices.Contains(s.config.NightlyChannels, channel.Name) {
+			return false, nil
+		}
+		err := s.nightlies(ctx, channel, major, minor, proof)
+		if errors.Is(err, errSourceNotListed) {
+			return false, nil
+		}
+		return len(channel.Status.Releases) != 0, err
+	}
+	if !listed {
+		return false, nil
+	}
+	graph, loaded := graphs[channel.Name]
+	if !loaded {
+		var err error
+		graph, err = s.graph(ctx, channel.Name)
+		if errors.Is(err, errSourceNotListed) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
 		}
 	}
-	for _, name := range s.config.NightlyChannels {
-		names[name] = true
-	}
+	s.readGraph(channel, graph, uint(major), uint(minor))
+	return true, nil
+}
 
-	var channels []api.Channel
-	reconcileErr := errors.Join(proofErr, discoveryErr)
-	for name := range names {
-		group, major, minor, ok := api.ChannelMinor(name)
-		if !ok {
-			continue
-		}
-		prior := previous[name]
-		rule := s.rule(name)
-		if rule == nil && (prior == nil || prior.Labels[channelCatalogLabel] != "true") {
-			continue
-		}
-		channel := api.Channel{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{channelCatalogLabel: "true"}}}
-		if prior != nil {
-			channel.Spec = prior.Spec
-		}
-		isListed := listed[name]
-		sourceErr := proofErr
-		switch {
-		case sourceErr != nil:
-		case group == "nightly":
-			isListed = false
-			if slices.Contains(s.config.NightlyChannels, name) {
-				sourceErr = s.nightlies(ctx, &channel, major, minor, proof)
-				if errors.Is(sourceErr, errSourceNotListed) {
-					sourceErr = nil
-				}
-				isListed = len(channel.Status.Releases) != 0
-			}
-		case discoveryErr != nil:
-			sourceErr = discoveryErr
-		case isListed:
-			graph, loaded := graphs[name]
-			if !loaded {
-				graph, sourceErr = s.graph(ctx, name)
-			}
-			if errors.Is(sourceErr, errSourceNotListed) {
-				sourceErr, isListed = nil, false
-			}
-			if sourceErr == nil && isListed {
-				s.readGraph(&channel, graph, uint(major), uint(minor))
-			}
-		}
-		if sourceErr != nil {
-			if prior != nil {
-				channel.Status = *prior.Status.DeepCopy()
-			}
-			channel.Status.Conditions = []metav1.Condition{
-				catalogCondition(api.ChannelCatalogReady, false, "SourcesReadable", "SourceUnreadable"),
-			}
-			if proofErr == nil && discoveryErr == nil || group == "nightly" && proofErr == nil {
-				reconcileErr = errors.Join(reconcileErr, sourceErr)
-			}
-			channels = append(channels, channel)
-			continue
-		}
-		if !isListed && (prior == nil || prior.Labels[channelCatalogLabel] != "true") {
-			continue
-		}
-		if rule != nil {
-			channel.Spec = rule.ChannelSpec
-		}
-		channel.Status.Conditions = []metav1.Condition{
-			catalogCondition(api.ChannelListed, isListed, "InReleaseSource", "RemovedFromReleaseSource"),
-			catalogCondition(api.ChannelAllowed, rule != nil, "MatchesAllowlist", "NoAllowlistMatch"),
-			catalogCondition(api.ChannelCatalogReady, true, "SourcesReadable", "SourceUnreadable"),
-		}
-		if isListed {
-			if channel.Status.ListedSince == nil {
-				channel.Status.ListedSince = make(map[string]metav1.Time, len(channel.Status.Releases))
-			}
-			for _, release := range channel.Status.Releases {
-				date := channel.Status.ListedSince[release.Version]
-				if prior != nil && date.IsZero() {
-					date = prior.Status.ListedSince[release.Version]
-				}
-				if date.IsZero() {
-					date = metav1.NewTime(now.Truncate(time.Second))
-				}
-				channel.Status.ListedSince[release.Version] = date
-			}
-			if rule != nil {
-				channel.Status.Default, channel.Status.FloorUnavailable = chooseDefaultRelease(channel.Status, proof,
-					rule.ZOffset, s.config.RegionalDayOffset, rule.MinVersion, now, group == "nightly" || group == "candidate")
-			}
-		}
-		channels = append(channels, channel)
+func markCatalogUnreadable(channel, prior *api.Channel) {
+	if prior != nil {
+		channel.Status = *prior.Status.DeepCopy()
 	}
-	slices.SortFunc(channels, func(a, b api.Channel) int { return strings.Compare(a.Name, b.Name) })
-	return channels, reconcileErr
+	channel.Status.Conditions = []metav1.Condition{
+		catalogCondition(api.ChannelCatalogReady, false, "SourcesReadable", "SourceUnreadable"),
+	}
+}
+
+// G3 and D3: publish the channel's source and allowlist state, retain listing
+// timestamps, then compute the current default from the observed inputs.
+func (s *ReleaseCatalog) publishSelection(channel, prior *api.Channel, rule *ReleaseChannelRule, listed bool, group string, proof map[string]PromotionEvidence, now time.Time) {
+	channel.Status.Conditions = []metav1.Condition{
+		catalogCondition(api.ChannelListed, listed, "InReleaseSource", "RemovedFromReleaseSource"),
+		catalogCondition(api.ChannelAllowed, rule != nil, "MatchesAllowlist", "NoAllowlistMatch"),
+		catalogCondition(api.ChannelCatalogReady, true, "SourcesReadable", "SourceUnreadable"),
+	}
+	if rule != nil {
+		channel.Spec = rule.ChannelSpec
+	}
+	if !listed {
+		return
+	}
+	channel.Status.ListedSince = make(map[string]metav1.Time, len(channel.Status.Releases))
+	for _, release := range channel.Status.Releases {
+		date := metav1.NewTime(now.Truncate(time.Second))
+		if prior != nil && !prior.Status.ListedSince[release.Version].Time.IsZero() {
+			date = prior.Status.ListedSince[release.Version]
+		}
+		channel.Status.ListedSince[release.Version] = date
+	}
+	if rule != nil {
+		channel.Status.Default, channel.Status.FloorUnavailable = chooseDefaultRelease(channel.Status, proof,
+			rule.ZOffset, s.config.RegionalDayOffset, rule.MinVersion, now, group == "nightly" || group == "candidate")
+	}
 }
 
 func catalogCondition(kind string, ok bool, yes, no string) metav1.Condition {
@@ -346,39 +367,54 @@ func (s *ReleaseCatalog) getJSON(ctx context.Context, endpoint string, out any) 
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+type catalogCandidate struct {
+	release           api.ChannelRelease
+	version           *version.Version
+	conflictingImages bool
+}
+
+func (option catalogCandidate) usable(excluded []string) bool {
+	return option.release.Image != "" && !option.conflictingImages && !slices.Contains(excluded, option.release.Version)
+}
+
 func chooseDefaultRelease(status api.ChannelStatus, proof map[string]PromotionEvidence, zOffset, dayOffset int, floor string, now time.Time, countReleases bool) (*api.ChannelRelease, bool) {
-	type candidate struct {
-		release           api.ChannelRelease
-		version           *version.Version
-		conflictingImages bool
-	}
-	releases := make(map[string]candidate)
+	releases, newestPatch := indexCatalogReleases(status.Releases, countReleases)
+	ordered := orderCatalogReleases(releases)
+	landing := landingIndex(ordered, newestPatch, zOffset, countReleases)
+	normal := selectCatalogDefault(ordered[landing:], status, proof, dayOffset, now)
+	floorOption := releases[floor]
+	return applyCatalogFloor(normal, floorOption, floor, proof, status.ExcludedVersions, countReleases)
+}
+
+func indexCatalogReleases(list []api.ChannelRelease, countReleases bool) (map[string]catalogCandidate, uint) {
+	releases := make(map[string]catalogCandidate)
 	var newestPatch uint
-	for _, release := range status.Releases {
+	for _, release := range list {
 		v, err := version.ParseSemantic(release.Version)
 		if err != nil || (!countReleases && v.PreRelease() != "") {
 			continue
 		}
-		if first, listed := releases[release.Version]; listed {
-			if first.release.Image == "" {
-				first.release.Image = release.Image
-			} else if release.Image != "" && first.release.Image != release.Image {
-				first.conflictingImages = true
-			}
-			releases[release.Version] = first
-		} else {
-			releases[release.Version] = candidate{release: release, version: v}
+		option, listed := releases[release.Version]
+		switch {
+		case !listed:
+			option = catalogCandidate{release: release, version: v}
+		case option.release.Image == "":
+			option.release.Image = release.Image
+		case release.Image != "" && option.release.Image != release.Image:
+			option.conflictingImages = true
 		}
+		releases[release.Version] = option
 		newestPatch = max(newestPatch, v.Patch())
 	}
-	usable := func(option candidate) bool {
-		return option.release.Image != "" && !option.conflictingImages && !slices.Contains(status.ExcludedVersions, option.release.Version)
-	}
-	ordered := make([]candidate, 0, len(releases))
+	return releases, newestPatch
+}
+
+func orderCatalogReleases(releases map[string]catalogCandidate) []catalogCandidate {
+	ordered := make([]catalogCandidate, 0, len(releases))
 	for _, option := range releases {
 		ordered = append(ordered, option)
 	}
-	slices.SortFunc(ordered, func(a, b candidate) int {
+	slices.SortFunc(ordered, func(a, b catalogCandidate) int {
 		switch {
 		case a.version.LessThan(b.version):
 			return 1
@@ -388,31 +424,41 @@ func chooseDefaultRelease(status api.ChannelStatus, proof map[string]PromotionEv
 			return strings.Compare(a.release.Version, b.release.Version)
 		}
 	})
-	start := zOffset
-	if !countReleases {
-		start = len(ordered)
-		if uint(zOffset) <= newestPatch {
-			landing := newestPatch - uint(zOffset)
-			for i, option := range ordered {
-				if option.version.Patch() <= landing {
-					start = i
-					break
-				}
+	return ordered
+}
+
+// D4: stable channels count patch numbers. Prerelease channels count releases.
+func landingIndex(ordered []catalogCandidate, newestPatch uint, offset int, countReleases bool) int {
+	if countReleases {
+		return min(offset, len(ordered))
+	}
+	if uint(offset) <= newestPatch {
+		for i, option := range ordered {
+			if option.version.Patch() <= newestPatch-uint(offset) {
+				return i
 			}
 		}
 	}
-	var normal *candidate
+	return len(ordered)
+}
+
+// D2, D3 and D5: find the first eligible payload at or below the landing point.
+func selectCatalogDefault(ordered []catalogCandidate, status api.ChannelStatus, proof map[string]PromotionEvidence, dayOffset int, now time.Time) *catalogCandidate {
 	deadline := now.UTC().AddDate(0, 0, -dayOffset)
-	for i := start; i < len(ordered); i++ {
-		option := &ordered[i]
+	for i, option := range ordered {
 		evidence, present := upgrades.EvidenceFor(proof, option.release)
 		listed := status.ListedSince[option.release.Version]
-		if usable(*option) && present && evidence.Passed &&
-			(dayOffset == 0 || !listed.IsZero() && !listed.Time.After(deadline)) {
-			normal = option
-			break
+		if option.usable(status.ExcludedVersions) && present && evidence.Passed &&
+			(dayOffset == 0 || !listed.IsZero() && !listed.After(deadline)) {
+			return &ordered[i]
 		}
 	}
+	return nil
+}
+
+// D6 and D7: the exact floor can bypass offsets and missing CI evidence,
+// while an unavailable floor leaves the normal selection in place.
+func applyCatalogFloor(normal *catalogCandidate, option catalogCandidate, floor string, proof map[string]PromotionEvidence, excluded []string, countReleases bool) (*api.ChannelRelease, bool) {
 	var target *api.ChannelRelease
 	if normal != nil {
 		target = &normal.release
@@ -427,9 +473,8 @@ func chooseDefaultRelease(status api.ChannelStatus, proof map[string]PromotionEv
 	if normal != nil && !normal.version.LessThan(minimum) {
 		return target, false
 	}
-	option, listed := releases[floor]
 	evidence, present := upgrades.EvidenceFor(proof, option.release)
-	if listed && usable(option) && (!present || evidence.Passed) {
+	if option.usable(excluded) && (!present || evidence.Passed) {
 		return &option.release, false
 	}
 	return target, true

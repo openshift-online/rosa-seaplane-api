@@ -19,7 +19,7 @@ func ciExampleRows(t *testing.T, prefix string) [][]string {
 	var content []byte
 	var err error
 	if path == "" {
-		content, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md")
+		content, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md") //nolint:misspell // The sibling worktree has this literal directory name.
 		if os.IsNotExist(err) {
 			content, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
 		}
@@ -190,53 +190,58 @@ func TestUpgradeDesignCIResults(t *testing.T) {
 			default:
 				t.Fatalf("unsupported CI fixture %q", row[1])
 			}
-			proof, err := LatestEvidence(runs)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, present := EvidenceFor(proof, target)
-			wantPresent, wantPassed := true, true
-			switch row[2] {
-			case "passed":
-			case "none, which is not a pass":
-				wantPresent = false
-			case "failed":
-				wantPassed = false
-			case "the run is pending; the payload result is unchanged":
-				run := runs[len(runs)-1]
-				state, err := run.State()
-				if err != nil || state != RunPending || run.FinishedAt != nil {
-					t.Fatalf("last run state = %s, err=%v, finished=%v", state, err, run.FinishedAt)
-				}
-				previous, err := LatestEvidence(runs[:len(runs)-1])
-				if err != nil {
-					t.Fatal(err)
-				}
-				prior, ok := EvidenceFor(previous, target)
-				if present != ok || got != prior {
-					t.Fatalf("pending run changed evidence from %+v to %+v", prior, got)
-				}
-				wantPresent, wantPassed = ok, prior.Passed
-			case "the run has failed":
-				wantPassed = false
-				run := runs[len(runs)-1]
-				state, err := run.State()
-				if err != nil || state != RunFailed || run.FinishedAt == nil || len(run.Results) != 1 || len(run.Pairs) < 2 {
-					t.Fatalf("run with unfinished pairings = %s, err=%v", state, err)
-				}
-				more := TestResult{TestPair: run.Pairs[1], Passed: true}
-				if revert, err := run.Record(ciExampleStart.Add(time.Hour), []TestResult{more}); err != nil || revert != nil || len(run.Results) != 1 {
-					t.Fatalf("late pairing changed a terminal run or repeated its revert: %v, %v", revert, err)
-				}
-			default:
-				t.Fatalf("unsupported CI outcome %q", row[2])
-			}
-			if present != wantPresent || present && got.Passed != wantPassed {
-				t.Fatalf("%s: evidence = %+v, present=%t (%s)", row[1], got, present, row[2])
-			}
-			if _, other := EvidenceFor(proof, api.ChannelRelease{Version: target.Version, Image: "other-image"}); other {
-				t.Fatal("evidence was applied to a different payload with the same version")
-			}
+			checkCIResultExample(t, row[1], row[2], target, runs)
 		})
+	}
+}
+
+func checkCIResultExample(t *testing.T, scenario, result string, target api.ChannelRelease, runs []Run) {
+	t.Helper()
+	proof, err := LatestEvidence(runs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, present := EvidenceFor(proof, target)
+	wantPresent, wantPassed := true, true
+	switch result {
+	case "passed":
+	case "none, which is not a pass":
+		wantPresent = false
+	case "failed":
+		wantPassed = false
+	case "the run is pending; the payload result is unchanged":
+		run := runs[len(runs)-1]
+		state, err := run.State()
+		if err != nil || state != RunPending || run.FinishedAt != nil {
+			t.Fatalf("last run state = %s, err=%v, finished=%v", state, err, run.FinishedAt)
+		}
+		previous, err := LatestEvidence(runs[:len(runs)-1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		prior, ok := EvidenceFor(previous, target)
+		if present != ok || got != prior {
+			t.Fatalf("pending run changed evidence from %+v to %+v", prior, got)
+		}
+		wantPresent, wantPassed = ok, prior.Passed
+	case "the run has failed":
+		wantPassed = false
+		run := runs[len(runs)-1]
+		state, err := run.State()
+		if err != nil || state != RunFailed || run.FinishedAt == nil || len(run.Results) != 1 || len(run.Pairs) < 2 {
+			t.Fatalf("run with unfinished pairings = %s, err=%v", state, err)
+		}
+		more := TestResult{TestPair: run.Pairs[1], Passed: true}
+		if revert, err := run.Record(ciExampleStart.Add(time.Hour), []TestResult{more}); err != nil || revert != nil || len(run.Results) != 1 {
+			t.Fatalf("late pairing changed a terminal run or repeated its revert: %v, %v", revert, err)
+		}
+	default:
+		t.Fatalf("unsupported CI outcome %q", result)
+	}
+	if present != wantPresent || present && got.Passed != wantPassed {
+		t.Fatalf("%s: evidence = %+v, present=%t (%s)", scenario, got, present, result)
+	}
+	if _, other := EvidenceFor(proof, api.ChannelRelease{Version: target.Version, Image: "other-image"}); other {
+		t.Fatal("evidence was applied to a different payload with the same version")
 	}
 }

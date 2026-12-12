@@ -27,7 +27,7 @@ import (
 
 const (
 	exampleChannel         = "stable-4.20"
-	workingUpgradeExamples = "../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md"
+	workingUpgradeExamples = "../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md" //nolint:misspell // The sibling worktree has this literal directory name.
 )
 
 var exampleEpoch = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
@@ -201,20 +201,12 @@ var exampleAge = regexp.MustCompile(`([0-9]+) days? old`)
 var exampleReleaseItem = regexp.MustCompile(`[0-9]+(?: _\([^)]*\)_)?`)
 var examplePreviousDefault = regexp.MustCompile(`^_\(Cincinnati unreachable; the default was ([0-9]+)\)_$`)
 
-func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
+func defaultExampleInputs(t *testing.T, releases string, channel, fast *api.Channel) ([]string, []map[string]string, []map[string]string, map[string]PromotionEvidence, bool) {
 	t.Helper()
-	id, releases, offset, days, floor, want, rules := cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]
-	channel := newExampleChannel(exampleChannel, "99", nil)
-	channel.Labels = map[string]string{channelCatalogLabel: "true"}
-	channel.Status.ListedSince = make(map[string]metav1.Time)
-	fast := newExampleChannel("fast-4.20", "99", nil)
-	fast.Labels = channel.Labels
-	fast.Status.ListedSince = make(map[string]metav1.Time)
 	streams := []string{channel.Name}
 	var nodes, edges []map[string]string
 	evidence := make(map[string]PromotionEvidence)
 	outage := examplePreviousDefault.FindStringSubmatch(releases)
-	withCluster := !strings.Contains(releases, "no cluster uses the channel")
 	releases, gated := strings.CutSuffix(releases, "; _the channel requires a feature gate_")
 	if gated {
 		channel.Spec.FeatureGates = []string{"example-gate"}
@@ -261,6 +253,20 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 			}
 		}
 	}
+	return streams, nodes, edges, evidence, outage != nil
+}
+
+func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
+	t.Helper()
+	id, releases, offset, days, floor, want, rules := cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]
+	channel := newExampleChannel(exampleChannel, "99", nil)
+	channel.Labels = map[string]string{channelCatalogLabel: "true"}
+	channel.Status.ListedSince = make(map[string]metav1.Time)
+	fast := newExampleChannel("fast-4.20", "99", nil)
+	fast.Labels = channel.Labels
+	fast.Status.ListedSince = make(map[string]metav1.Time)
+	withCluster := !strings.Contains(releases, "no cluster uses the channel")
+	streams, nodes, edges, evidence, outage := defaultExampleInputs(t, releases, channel, fast)
 	floor = strings.Trim(strings.SplitN(floor, " _(", 2)[0], "`")
 	switch {
 	case floor == "–":
@@ -287,7 +293,7 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 		if !slices.Contains(streams, req.URL.Query().Get("channel")) {
 			t.Fatalf("unexpected Cincinnati request %s", req.URL)
 		}
-		if outage != nil {
+		if outage {
 			return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 unavailable", Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(graph))}, nil
@@ -315,14 +321,13 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 		if id == "13" {
 			target := exampleRelease("15")
 			running.Status.Upgrade = &api.ClusterUpgrade{Target: target, Channel: exampleChannel, TargetedAt: metav1.NewTime(exampleEpoch.Add(-time.Hour))}
-			running.Status.UpgradeStarts = []api.UpgradeStart{{Channel: exampleChannel, Version: target.Version}}
 		}
 		objects = append(objects, running)
 	}
 	db := exampleClient(t, objects...)
 	reconciler := ChannelReconciler{Client: db, Catalog: catalog, Clock: func() time.Time { return exampleEpoch }}
-	if err := reconciler.Reconcile(t.Context()); (err != nil) != (outage != nil) {
-		t.Fatalf("reconcile error = %v, unavailable source = %v", err, outage != nil)
+	if err := reconciler.Reconcile(t.Context()); (err != nil) != (outage) {
+		t.Fatalf("reconcile error = %v, unavailable source = %v", err, outage)
 	}
 	if err := db.Get(t.Context(), api.ChannelKey(exampleChannel), channel); err != nil {
 		t.Fatal(err)
@@ -330,19 +335,7 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 	expectDefault, severity, _ := strings.Cut(want, " (")
 	severity = strings.TrimSuffix(severity, ")")
 	blocked := expectDefault == "none, blocked"
-	selectable := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable)
-	if blocked {
-		if channel.Status.Default != nil || channel.HasUsableDefault() || selectable == nil ||
-			selectable.Status != metav1.ConditionFalse || selectable.Reason != "NoDefault" {
-			t.Errorf("%s: channel not blocked with NoDefault: %+v", rules, channel.Status)
-		}
-	} else {
-		exampleInt(t, expectDefault)
-		if expected := exampleRelease(expectDefault); channel.Status.Default == nil || *channel.Status.Default != expected ||
-			!channel.HasUsableDefault() || selectable == nil || selectable.Status != metav1.ConditionTrue {
-			t.Errorf("%s: channel status = %+v, want selectable default %+v", rules, channel.Status, expected)
-		}
-	}
+	checkExampleDefault(t, channel, expectDefault, rules, blocked)
 	if len(streams) > 1 {
 		if err := db.Get(t.Context(), api.ChannelKey(fast.Name), fast); err != nil {
 			t.Fatal(err)
@@ -354,6 +347,11 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 	reg := prometheus.NewRegistry()
 	scheduler := UpgradeReconciler{Client: db, Metrics: NewUpgradeMetrics(reg),
 		Clock: func() time.Time { return exampleEpoch }, SuccessfulTimeout: 45 * time.Second}
+	if id == "13" {
+		if err := scheduler.persistUpgradeStart(t.Context(), "example", api.ClusterUpgrade{Target: exampleRelease("15"), Channel: exampleChannel}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := scheduler.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -367,6 +365,31 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 			t.Errorf("%s: blocked channel moved or targeted an existing cluster: %+v", rules, existing)
 		}
 	}
+	checkDefaultExampleMetrics(t, metrics, channel, rules, severity, floor, id, blocked, outage)
+	if !outage {
+		checkDefaultIndependentOfPrevious(t, db, channel, &reconciler)
+	}
+}
+
+func checkExampleDefault(t *testing.T, channel *api.Channel, expectDefault, rules string, blocked bool) {
+	t.Helper()
+	selectable := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable)
+	if blocked {
+		if channel.Status.Default != nil || channel.HasUsableDefault() || selectable == nil ||
+			selectable.Status != metav1.ConditionFalse || selectable.Reason != "NoDefault" {
+			t.Errorf("%s: channel not blocked with NoDefault: %+v", rules, channel.Status)
+		}
+	} else {
+		exampleInt(t, expectDefault)
+		if expected := exampleRelease(expectDefault); channel.Status.Default == nil || *channel.Status.Default != expected ||
+			!channel.HasUsableDefault() || selectable == nil || selectable.Status != metav1.ConditionTrue {
+			t.Errorf("%s: channel status = %+v, want selectable default %+v", rules, channel.Status, expected)
+		}
+	}
+}
+
+func checkDefaultExampleMetrics(t *testing.T, metrics map[string]float64, channel *api.Channel, rules, severity, floor, id string, blocked, outage bool) {
+	t.Helper()
 	wantFloor := severity == "page" && !blocked
 	if (metrics["seaplane_channel_hotfix_floor_unavailable/"+floor] == 1) != wantFloor {
 		t.Errorf("%s: hotfix page = %t, want %t", rules, !wantFloor, wantFloor)
@@ -385,30 +408,32 @@ func runDefaultExample(t *testing.T, cells []string, platformRisk string) {
 	} else if metrics["seaplane_channel_default_unavailable/critical"] != 0 || metrics["seaplane_channel_default_unavailable/warning"] != 0 {
 		t.Error("channel with a default emitted a missing-default signal")
 	}
-	if (metrics["seaplane_channel_release_source_unreadable/"] == 1) != (outage != nil) {
+	if (metrics["seaplane_channel_release_source_unreadable/"] == 1) != (outage) {
 		t.Errorf("%s: unexpected source warning state", rules)
 	}
 	if id == "13" && (metrics["seaplane_channel_upgrades_started/4.20.15"] != 1 || metrics["seaplane_channel_upgrades_stuck/4.20.15"] != 1) {
 		t.Error("expected a 100% stuck ratio to exercise the SLO example")
 	}
+}
+
+func checkDefaultIndependentOfPrevious(t *testing.T, db client.Client, channel *api.Channel, reconciler *ChannelReconciler) {
+	t.Helper()
 	// I9 and D9: current healthy inputs produce the same result from a
 	// different prior default, including in the SLO breach example.
-	if outage == nil {
-		previous := channel.DeepCopy()
-		other := exampleRelease("98")
-		channel.Status.Default = &other
-		if err := db.Status().Update(t.Context(), channel); err != nil {
-			t.Fatal(err)
-		}
-		if err := reconciler.Reconcile(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Get(t.Context(), api.ChannelKey(exampleChannel), channel); err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(channel.Status, previous.Status) {
-			t.Errorf("changing the previous default changed the published status: %+v, want %+v", channel.Status, previous.Status)
-		}
+	previous := channel.DeepCopy()
+	other := exampleRelease("98")
+	channel.Status.Default = &other
+	if err := db.Status().Update(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconciler.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(t.Context(), api.ChannelKey(exampleChannel), channel); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(channel.Status, previous.Status) {
+		t.Errorf("changing the previous default changed the published status: %+v, want %+v", channel.Status, previous.Status)
 	}
 }
 

@@ -50,7 +50,7 @@ func readUpgradeExampleTables(t *testing.T) string {
 	var document []byte
 	var err error
 	if path == "" {
-		document, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md")
+		document, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md") //nolint:misspell // The sibling worktree has this literal directory name.
 		if os.IsNotExist(err) {
 			document, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
 		}
@@ -119,6 +119,99 @@ func runInstallExample(t *testing.T, cells []string) {
 	default:
 		t.Fatalf("unsupported install request %q", request)
 	}
+	want := installExampleOutcome(t, request, outcome, cells[3], raw, initial, selected)
+	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel, &v1.AccountFeatureGate{
+		ObjectMeta: metav1.ObjectMeta{Name: "features", Namespace: accountNamespace},
+		Spec:       v1.AccountFeatureGateSpec{FeatureGates: grants, AccountID: testAccountID},
+	}).Build()
+	logger := slog.Default()
+	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger, WithUpgradeTestControls(true))
+	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"name": name}, "spec": spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.Create(w, httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body)).WithContext(ctx))
+	wantStatus := http.StatusCreated
+	if patch == "" && want.cause != "" {
+		wantStatus = http.StatusUnprocessableEntity
+	}
+	if w.Code != wantStatus {
+		t.Fatalf("%s: create returned %d, want %d: %s", cells[1], w.Code, wantStatus, w.Body)
+	}
+	if wantStatus != http.StatusCreated {
+		assertUpgradeRejection(t, w, want.field, want.cause)
+		return
+	}
+	read := func() v1.Cluster {
+		t.Helper()
+		var cluster v1.Cluster
+		if err := db.Get(ctx, client.ObjectKey{Namespace: accountNamespace, Name: name}, &cluster); err != nil {
+			t.Fatal(err)
+		}
+		return cluster
+	}
+	cluster := read()
+	if cluster.Spec.Channel != channel.Name || cluster.Spec.HostedCluster.Release.Image != want.image ||
+		cluster.Labels[v1.PinVersionLabel] != want.pin || cluster.Spec.DisableUpgrades != want.disabled {
+		t.Fatalf("%s: wrong stored installation: %+v", outcome, cluster)
+	}
+	if patch == "" {
+		return
+	}
+	checkInstallExamplePatch(t, h, read, request, outcome, selected.Version, patch, want)
+}
+
+func checkInstallExamplePatch(t *testing.T, h *ClusterHandler, read func() v1.Cluster, request, outcome, selectedVersion, patch string, want installExpectation) {
+	t.Helper()
+	const name = "example"
+	ctx := testContext(testAccountID)
+	patchPin := func(rawJSON string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPatch, "/api/v0/clusters/"+name, strings.NewReader(`{"spec":{"pinVersion":`+rawJSON+`}}`)).WithContext(ctx)
+		req = mux.SetURLVars(req, map[string]string{"id": name})
+		result := httptest.NewRecorder()
+		h.Update(result, req)
+		return result
+	}
+	patched := patchPin(fmt.Sprintf("%q", patch))
+	wantStatus, wantPin := http.StatusOK, patch
+	if want.cause != "" {
+		wantStatus, wantPin = http.StatusUnprocessableEntity, want.pin
+	}
+	if patched.Code != wantStatus {
+		t.Fatalf("%s: patch returned %d, want %d: %s", request, patched.Code, wantStatus, patched.Body)
+	}
+	if want.cause != "" {
+		if got := assertUpgradeRejection(t, patched, want.field, want.cause); want.message != "" && got.Message != want.message {
+			t.Fatalf("pin rejected for %q, want %q", got.Message, want.message)
+		}
+	}
+	cluster := read()
+	if cluster.Labels[v1.PinVersionLabel] != wantPin || cluster.Spec.HostedCluster.Release.Image != want.image {
+		t.Fatal("patch did not update only the pin for the operator")
+	}
+	if outcome == "the cluster is upgraded to 4.20.15" {
+		if wantPin != selectedVersion {
+			t.Fatalf("documented patch must pin %s, got %s", selectedVersion, wantPin)
+		}
+		if cleared := patchPin(`""`); cleared.Code != http.StatusOK {
+			t.Fatalf("clear pin: %d %s", cleared.Code, cleared.Body)
+		}
+		if _, exists := read().Labels[v1.PinVersionLabel]; exists {
+			t.Fatal("clearing the pin left the SRE pin label")
+		}
+	}
+}
+
+type installExpectation struct {
+	image, pin, field, message string
+	cause                      metav1.CauseType
+	disabled                   bool
+}
+
+func installExampleOutcome(t *testing.T, request, outcome, rules, raw string, initial, selected v1.ChannelRelease) installExpectation {
+	t.Helper()
 	var cause metav1.CauseType
 	var field, rule, initialPin, message string
 	wantImage, disabled := selected.Image, false
@@ -150,84 +243,10 @@ func runInstallExample(t *testing.T, cells []string) {
 	default:
 		t.Fatalf("unsupported install result %q", outcome)
 	}
-	if cause != "" && firstExampleRule(cells[3]) != rule {
-		t.Fatalf("fixture expects rejection under %s, documented rules are %s", rule, cells[3])
+	if cause != "" && firstExampleRule(rules) != rule {
+		t.Fatalf("fixture expects rejection under %s, documented rules are %s", rule, rules)
 	}
-	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel, &v1.AccountFeatureGate{
-		ObjectMeta: metav1.ObjectMeta{Name: "features", Namespace: accountNamespace},
-		Spec:       v1.AccountFeatureGateSpec{FeatureGates: grants, AccountID: testAccountID},
-	}).Build()
-	logger := slog.Default()
-	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger, WithUpgradeTestControls(true))
-	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"name": name}, "spec": spec})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := httptest.NewRecorder()
-	h.Create(w, httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body)).WithContext(ctx))
-	wantStatus := http.StatusCreated
-	if patch == "" && cause != "" {
-		wantStatus = http.StatusUnprocessableEntity
-	}
-	if w.Code != wantStatus {
-		t.Fatalf("%s: create returned %d, want %d: %s", cells[1], w.Code, wantStatus, w.Body)
-	}
-	if wantStatus != http.StatusCreated {
-		assertUpgradeRejection(t, w, field, cause)
-		return
-	}
-	read := func() v1.Cluster {
-		t.Helper()
-		var cluster v1.Cluster
-		if err := db.Get(ctx, client.ObjectKey{Namespace: accountNamespace, Name: name}, &cluster); err != nil {
-			t.Fatal(err)
-		}
-		return cluster
-	}
-	cluster := read()
-	if cluster.Spec.Channel != channel.Name || cluster.Spec.HostedCluster.Release.Image != wantImage ||
-		cluster.Labels[v1.PinVersionLabel] != initialPin || cluster.Spec.DisableUpgrades != disabled {
-		t.Fatalf("%s: wrong stored installation: %+v", outcome, cluster)
-	}
-	if patch == "" {
-		return
-	}
-	patchPin := func(rawJSON string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPatch, "/api/v0/clusters/"+name, strings.NewReader(`{"spec":{"pinVersion":`+rawJSON+`}}`)).WithContext(ctx)
-		req = mux.SetURLVars(req, map[string]string{"id": name})
-		result := httptest.NewRecorder()
-		h.Update(result, req)
-		return result
-	}
-	patched := patchPin(fmt.Sprintf("%q", patch))
-	wantStatus, wantPin := http.StatusOK, patch
-	if cause != "" {
-		wantStatus, wantPin = http.StatusUnprocessableEntity, initialPin
-	}
-	if patched.Code != wantStatus {
-		t.Fatalf("%s: patch returned %d, want %d: %s", cells[1], patched.Code, wantStatus, patched.Body)
-	}
-	if cause != "" {
-		if got := assertUpgradeRejection(t, patched, field, cause); message != "" && got.Message != message {
-			t.Fatalf("pin rejected for %q, want %q", got.Message, message)
-		}
-	}
-	cluster = read()
-	if cluster.Labels[v1.PinVersionLabel] != wantPin || cluster.Spec.HostedCluster.Release.Image != wantImage {
-		t.Fatal("patch did not update only the pin for the operator")
-	}
-	if outcome == "the cluster is upgraded to 4.20.15" {
-		if wantPin != selected.Version {
-			t.Fatalf("documented patch must pin %s, got %s", selected.Version, wantPin)
-		}
-		if cleared := patchPin(`""`); cleared.Code != http.StatusOK {
-			t.Fatalf("clear pin: %d %s", cleared.Code, cleared.Body)
-		}
-		if _, exists := read().Labels[v1.PinVersionLabel]; exists {
-			t.Fatal("clearing the pin left the SRE pin label")
-		}
-	}
+	return installExpectation{image: wantImage, pin: initialPin, disabled: disabled, field: field, cause: cause, message: message}
 }
 
 func firstExampleRule(rules string) string {
