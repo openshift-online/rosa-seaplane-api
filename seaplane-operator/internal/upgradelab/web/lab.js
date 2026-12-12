@@ -3,12 +3,16 @@
 const $ = id => document.getElementById(id);
 const clockFormat = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false});
 const versionOrder = new Intl.Collator(undefined, {numeric: true});
+const millisecondsPerDay = 86_400_000;
 let state = {channels: [], clusters: [], policies: {}, settings: {}};
 let currentTab = "fleet";
 let selectedCluster = "";
 let releases = [];
 let loadedReleaseChannel = "";
+let loadedSourceMode = "";
 let releaseRequest = 0;
+let releaseSignature = "";
+let publishingRelease = false;
 let fleetSignature = "";
 let toastTimer;
 let detailSignature = "";
@@ -181,9 +185,33 @@ function clusterStatusVariant(status) {
   return "";
 }
 
+function displayCatalogTime(timestamp) {
+  return new Date(timestamp).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+function dayOffsetStatus(listedSince) {
+  if (!state.dayOffset) return {label: "Off"};
+  if (!listedSince || !state.catalogNow) return {label: "Awaiting catalog"};
+  const clearsAt = Date.parse(listedSince) + state.dayOffset * millisecondsPerDay;
+  const daysLeft = Math.ceil((clearsAt - Date.parse(state.catalogNow)) / millisecondsPerDay);
+  if (daysLeft <= 0) return {label: "Cleared", variant: "good"};
+  return {
+    label: daysLeft + (daysLeft === 1 ? " day left" : " days left"),
+    variant: "warn",
+    clearsAt: displayCatalogTime(clearsAt),
+  };
+}
+
 function drawFleet() {
   const filter = $("cluster-filter").value.toLowerCase();
-  const signature = JSON.stringify([state.channels, filter, state.clusters.map(row => [
+  const waiting = new Map();
+  for (const channel of state.channels) {
+    if (channel.latestVersion && channel.latestVersion !== channel.default?.version) {
+      const delay = dayOffsetStatus(channel.latestListedSince);
+      if (delay.clearsAt) waiting.set(channel.name, delay);
+    }
+  }
+  const signature = JSON.stringify([state.channels, [...waiting], filter, state.clusters.map(row => [
     row.name, row.channel, row.version, row.desired, row.status, row.hasSlot, row.armed
   ])]);
   if (signature === fleetSignature) return;
@@ -200,7 +228,12 @@ function drawFleet() {
     const tr = el("tr");
     cell(tr, channel);
     const config = channelRow(channel);
-    cell(tr, config?.latestVersion ? badge(config.latestVersion) : "—");
+    const latest = cell(tr, config?.latestVersion ? badge(config.latestVersion) : "—");
+    const delay = waiting.get(channel);
+    if (delay) {
+      latest.append(el("small", "Day-offset · " + delay.label, "release-detail"));
+      latest.title = "Clears day-offset " + delay.clearsAt;
+    }
     cell(tr, config?.default?.version ? badge(config.default.version, config.selectable ? "good" : "warn") : "—");
     const running = cell(tr, "");
     if (!versions.size) running.append(el("span", "—", "quiet"));
@@ -256,22 +289,58 @@ async function loadReleases() {
     const next = await request("/lab/releases/" + encodeURIComponent(channel));
     if (id !== releaseRequest) return;
     releases = next;
-    suggestReleaseVersion(channel);
-    $("source-mode").elements.mode.value = channelRow(channel)?.mode || "online";
+    const mode = channelRow(channel)?.mode || "online";
+    const channelChanged = loadedReleaseChannel !== channel;
+    if (channelChanged || loadedSourceMode !== mode) {
+      $("source-mode").elements.mode.value = mode;
+      loadedSourceMode = mode;
+    }
+    loadedReleaseChannel = channel;
+    fillReleaseTargets(channel);
+    suggestReleaseVersion(channel, channelChanged);
     drawReleases();
   } catch (error) { notify(error.message, true); }
 }
 
-function suggestReleaseVersion(channel) {
-  // The server returns all channel releases in descending version order.
-  const latest = releases.find(row => /^\d+\.\d+\.\d+(?:\+[\w.-]+)?$/.test(row.version));
+function fillReleaseTargets(channel) {
+  const field = $("release-targets");
+  const choices = channelRow(channel)?.releaseChannels || [channel];
+  const signature = choices.join(",");
+  if (field.dataset.options === signature) return;
+  field.dataset.options = signature;
+  field.replaceChildren(...choices.map(name => {
+    const label = el("label");
+    const input = el("input");
+    input.type = "checkbox";
+    input.name = "channels";
+    input.value = name;
+    input.defaultChecked = true;
+    label.append(input, document.createTextNode(name));
+    return label;
+  }));
+}
+
+function selectedReleaseTargets() {
+  return [...$("release-targets").querySelectorAll("input:checked")].map(input => input.value);
+}
+
+function suggestReleaseVersion(channel, channelChanged = false) {
+  if (loadedReleaseChannel !== channel) return;
+  const targets = selectedReleaseTargets();
+  const form = $("new-release");
+  form.querySelector("button").disabled = publishingRelease || !state.ready || state.replaying > 0 || !targets.length;
+  if (!targets.length) return;
+  const stablePatch = /^\d+\.\d+\.(\d+)(?:\+[\w.-]+)?$/;
+  const ownLatest = releases.find(row => stablePatch.test(row.version))?.version;
+  const patches = targets.map(target => {
+    const latest = target === channel ? ownLatest : channelRow(target)?.latestVersion;
+    return Number(stablePatch.exec(latest || "")?.[1] ?? -1);
+  });
   const minor = channel.slice(channel.lastIndexOf("-") + 1);
-  const patch = latest ? Number(latest.version.split("+")[0].split(".")[2]) + 1 : 0;
-  const next = minor + "." + patch;
-  const input = $("new-release").elements.version;
-  if (loadedReleaseChannel !== channel || !input.value || input.value === input.placeholder) input.value = next;
+  const next = minor + "." + (Math.max(-1, ...patches) + 1);
+  const input = form.elements.version;
+  if ((channelChanged || !input.value || input.value === input.placeholder) && input.value !== next) input.value = next;
   input.placeholder = next;
-  loadedReleaseChannel = channel;
 }
 
 async function performRelease(channel, data, control) {
@@ -285,13 +354,37 @@ async function performRelease(channel, data, control) {
 
 function drawReleases() {
   const channel = $("release-channel").value;
+  if (channel !== loadedReleaseChannel) return;
   const filter = $("release-filter").value.toLowerCase();
+  const published = channelRow(channel);
+  const matching = releases.filter(row => row.version.includes(filter) || row.image.toLowerCase().includes(filter));
+  const delays = matching.map(release => {
+    if (published?.mode && published.mode !== "online") return {label: "—"};
+    return dayOffsetStatus(release.listedSince);
+  });
+  const defaultRelease = published?.default;
+  const minimum = state.policies[channel]?.minVersion;
+  const signature = JSON.stringify([channel, matching, delays, defaultRelease, minimum]);
+  if (signature === releaseSignature) return;
+  releaseSignature = signature;
   const rows = document.createDocumentFragment();
-  for (const release of releases.filter(row => row.version.includes(filter) || row.image.toLowerCase().includes(filter))) {
+  for (const [index, release] of matching.entries()) {
     const tr = el("tr");
     const version = el("span", release.version, "mono");
     version.title = release.image;
-    cell(tr, version);
+    const releaseCell = cell(tr, version);
+    const selected = release.version === defaultRelease?.version && release.image === defaultRelease?.image;
+    if (selected) releaseCell.append(el("small", "Default Z", "release-detail"));
+    const delay = delays[index];
+    const bypassed = selected && minimum === release.version && delay.clearsAt;
+    const dayOffset = cell(tr, badge(bypassed ? "Hotfix floor" : delay.label, bypassed ? "good" : delay.variant));
+    const listed = release.listedSince && displayCatalogTime(release.listedSince);
+    if (delay.clearsAt) {
+      dayOffset.append(el("small", (bypassed ? "Ordinary delay ends " : "Clears ") + delay.clearsAt, "release-detail"));
+      dayOffset.title = "Listed since " + listed;
+    } else if (listed && delay.label !== "—") {
+      dayOffset.append(el("small", "Listed " + listed, "release-detail"));
+    }
     const exclusion = release.excluded ? "Locally excluded" : release.blocked ? "Blocked by graph" : "Clear";
     cell(tr, badge(exclusion, exclusion === "Clear" ? "" : "bad"));
     const ci = el("select");
@@ -483,6 +576,7 @@ document.querySelectorAll("[data-tab]").forEach(item => item.addEventListener("c
 $("cluster-filter").addEventListener("input", drawFleet);
 $("release-channel").addEventListener("change", loadReleases);
 $("release-filter").addEventListener("input", drawReleases);
+$("release-targets").addEventListener("change", () => suggestReleaseVersion($("release-channel").value));
 $("policy-channel").addEventListener("change", loadPolicy);
 $("metric-filter").addEventListener("input", drawMetrics);
 $("clock-toggle").addEventListener("click", () => clockChange(state.paused ? "run" : "pause"));
@@ -541,12 +635,18 @@ $("source-mode").addEventListener("submit", event => {
 $("new-release").addEventListener("submit", async event => {
   event.preventDefault();
   const channel = $("release-channel").value;
-  if (!channel || loadedReleaseChannel !== channel) return;
+  const channels = selectedReleaseTargets();
+  if (!channel || loadedReleaseChannel !== channel || publishingRelease || !channels.length) return;
   const form = event.target.elements;
   const version = form.version.value.trim() || form.version.placeholder;
-  if (await performRelease(channel, {kind: "add-release", version, image: form.image.value.trim(), ci: form.ci.value}, event.submitter)) {
-    event.target.reset();
-    form.version.value = form.version.placeholder;
+  publishingRelease = true;
+  try {
+    if (await performRelease(channel, {kind: "add-release", channels, version, image: form.image.value.trim(), ci: form.ci.value}, event.submitter) && $("release-channel").value === channel) {
+      event.target.reset();
+    }
+  } finally {
+    publishingRelease = false;
+    suggestReleaseVersion($("release-channel").value);
   }
 });
 $("policy").addEventListener("submit", event => {
@@ -598,9 +698,9 @@ async function poll() {
     const wasReady = state.ready;
     await refreshState();
     if (state.ready && !wasReady) {
-      if (currentTab === "cincinnati") await loadReleases();
       if (currentTab === "gitops") loadPolicy();
     }
+    if (currentTab === "cincinnati" && state.ready) await loadReleases();
     if (currentTab === "observability") await loadMonitoring();
   } catch {
     $("banner").textContent = "Waiting for the local lab to respond…";

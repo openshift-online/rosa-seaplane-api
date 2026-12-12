@@ -20,6 +20,7 @@ type viewState struct {
 	Ready       bool                     `json:"ready"`
 	Now         time.Time                `json:"now"`
 	CatalogDate string                   `json:"catalogDate"`
+	CatalogNow  time.Time                `json:"catalogNow"`
 	CapturedAt  time.Time                `json:"capturedAt"`
 	Revision    int                      `json:"revision"`
 	ZOffsets    tierOffsets              `json:"zOffsets"`
@@ -39,22 +40,25 @@ type viewState struct {
 }
 
 type channelView struct {
-	Name          string              `json:"name"`
-	LatestVersion string              `json:"latestVersion,omitempty"`
-	Default       *api.ChannelRelease `json:"default,omitempty"`
-	Previous      string              `json:"previous,omitempty"`
-	Selectable    bool                `json:"selectable"`
-	Reason        string              `json:"reason,omitempty"`
-	Mode          string              `json:"mode"`
+	Name              string              `json:"name"`
+	ReleaseChannels   []string            `json:"releaseChannels"`
+	LatestVersion     string              `json:"latestVersion,omitempty"`
+	LatestListedSince *metav1.Time        `json:"latestListedSince,omitempty"`
+	Default           *api.ChannelRelease `json:"default,omitempty"`
+	Previous          string              `json:"previous,omitempty"`
+	Selectable        bool                `json:"selectable"`
+	Reason            string              `json:"reason,omitempty"`
+	Mode              string              `json:"mode"`
 }
 
 type releaseView struct {
-	Version  string `json:"version"`
-	Image    string `json:"image"`
-	Excluded bool   `json:"excluded"`
-	Blocked  bool   `json:"blocked"`
-	CI       string `json:"ci"`
-	Evidence string `json:"evidence"`
+	Version     string       `json:"version"`
+	Image       string       `json:"image"`
+	ListedSince *metav1.Time `json:"listedSince,omitempty"`
+	Excluded    bool         `json:"excluded"`
+	Blocked     bool         `json:"blocked"`
+	CI          string       `json:"ci"`
+	Evidence    string       `json:"evidence"`
 }
 
 type clusterView struct {
@@ -95,10 +99,11 @@ func (l *lab) updateView(ctx context.Context) {
 		l.view.Error = err.Error()
 		return
 	}
+	catalogNow := l.catalogNow()
 	l.view = viewState{
 		RunID: l.runID, Ready: l.ready, Now: l.sim.Clock.Now(), CapturedAt: l.source.capturedAt,
-		CatalogDate: l.catalogNow().Format("2006-01-02"),
-		Revision:    l.source.revision, ZOffsets: l.source.zOffsets, DayOffset: l.source.dayOffset,
+		CatalogDate: catalogNow.Format("2006-01-02"), CatalogNow: catalogNow,
+		Revision: l.source.revision, ZOffsets: l.source.zOffsets, DayOffset: l.source.dayOffset,
 		MaxFleet: maxFleet, Settings: l.settings,
 		SlotsUsed: len(slots), Channels: channels, Clusters: make([]clusterView, 0, len(fleet.Items)),
 		Policies: maps.Clone(l.source.policies), Paused: l.paused, Replaying: len(l.replay),
@@ -139,13 +144,14 @@ func (l *lab) readChannels(ctx context.Context) ([]channelView, error) {
 	out := make([]channelView, 0, len(l.source.names))
 	for _, name := range l.source.names {
 		channel := channels[name]
-		row := channelView{Name: name, Default: channel.Status.Default, Mode: l.source.mode[name]}
+		row := channelView{Name: name, ReleaseChannels: l.source.releaseChannels(name), Default: channel.Status.Default, Mode: l.source.mode[name]}
 		if row.Mode == "" {
 			row.Mode = "online"
 		}
 		if row.Mode == "online" {
 			if releases := l.source.releases(name); len(releases) > 0 {
 				row.LatestVersion = releases[0].Version
+				row.LatestListedSince = listedSince(channel.Status, row.LatestVersion)
 			}
 		}
 		if condition := meta.FindStatusCondition(channel.Status.Conditions, api.ChannelSelectable); condition != nil {
@@ -159,6 +165,13 @@ func (l *lab) readChannels(ctx context.Context) ([]channelView, error) {
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+func listedSince(status api.ChannelStatus, release string) *metav1.Time {
+	if listed := status.ListedSince[release]; !listed.IsZero() {
+		return &listed
+	}
+	return nil
 }
 
 func (l *lab) clusterRow(c *api.Cluster, slot bool) clusterView {
@@ -268,8 +281,9 @@ func (l *lab) releaseRows(ctx context.Context, channel string) ([]releaseView, e
 			result = "pending"
 		}
 		output = append(output, releaseView{
-			Version: node.Version, Image: node.Image, Excluded: l.source.exclusions[channel][node.Version],
-			Blocked: slices.Contains(current.Status.ExcludedVersions, node.Version), CI: result, Evidence: evidence,
+			Version: node.Version, Image: node.Image, ListedSince: listedSince(current.Status, node.Version),
+			Excluded: l.source.exclusions[channel][node.Version],
+			Blocked:  slices.Contains(current.Status.ExcludedVersions, node.Version), CI: result, Evidence: evidence,
 		})
 	}
 	return output, nil

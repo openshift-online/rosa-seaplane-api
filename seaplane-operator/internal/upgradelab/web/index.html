@@ -14,9 +14,16 @@
       <a class="brand" href="/" aria-label="Upgrade Lab home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Upgrade Lab</a>
       <span class="environment"><span class="dot"></span> Local simulation</span>
       <div class="clock">
-        <time id="clock-time">Starting…</time>
-        <button id="clock-toggle" class="button secondary small" disabled>Pause</button>
-        <button id="clock-step" class="button secondary small" disabled>Step 1s</button>
+        <div class="clock-controls">
+          <time id="clock-time">Starting…</time>
+          <button id="clock-toggle" class="button secondary small" disabled>Pause</button>
+          <button id="clock-step" class="button secondary small" disabled>Step 1s</button>
+        </div>
+        <form id="advance-date" class="catalog-advance">
+          <time id="catalog-date" title="Catalog date in UTC" aria-label="Catalog date">—</time>
+          <label><span>Days</span><input name="days" type="number" min="1" max="365" value="1" required></label>
+          <button type="submit" class="button secondary small" disabled>Advance date</button>
+        </form>
       </div>
     </div>
   </header>
@@ -93,7 +100,7 @@
           <label class="filter"><span class="sr-only">Filter releases</span><input id="release-filter" type="search" placeholder="Filter releases"></label>
         </div>
         <div class="table-wrap release-list">
-          <table><thead><tr><th>Release</th><th>Exclusion</th><th>CI evidence</th><th class="right">Action</th></tr></thead><tbody id="release-rows"></tbody></table>
+          <table><thead><tr><th>Release</th><th>Day-offset</th><th>Exclusion</th><th>CI evidence</th><th class="right">Action</th></tr></thead><tbody id="release-rows"></tbody></table>
         </div>
         <details class="add-release">
           <summary>Add a release</summary>
@@ -101,7 +108,11 @@
             <label><span>Version</span><input name="version"></label>
             <label class="grow"><span>Image (optional)</span><input name="image" placeholder="Use a simulated image"></label>
             <label><span>CI result</span><select name="ci"><option value="passed">Passed</option><option value="pending">Pending</option><option value="failed">Failed</option></select></label>
-            <button type="submit" class="button primary">Add &amp; publish</button>
+            <fieldset class="release-targets">
+              <legend>Publish to</legend>
+              <div id="release-targets" class="checks"></div>
+            </fieldset>
+            <button type="submit" class="button primary" disabled>Add &amp; publish</button>
           </form>
         </details>
       </div>
@@ -143,14 +154,6 @@
       <div class="panel publication">
         <h2>Published channel</h2>
         <dl><dt>Channel</dt><dd id="pub-channel">—</dd><dt>Default Z</dt><dd id="pub-default">—</dd><dt>Previous default</dt><dd id="pub-previous">—</dd><dt>Configured Z-offset</dt><dd id="pub-offset">—</dd><dt>Selectability</dt><dd id="pub-reason">—</dd></dl>
-        <section class="catalog-clock">
-          <h3>Catalog date</h3>
-          <time id="catalog-date">—</time>
-          <form id="advance-date" class="inline-form">
-            <label class="count"><span>Days</span><input name="days" type="number" min="1" max="365" value="1" required></label>
-            <button type="submit" class="button secondary">Advance date</button>
-          </form>
-        </section>
       </div>
     </section>
     <section id="observability" class="page" hidden>

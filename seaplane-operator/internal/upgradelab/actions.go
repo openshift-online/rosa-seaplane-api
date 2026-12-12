@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type action struct {
 	Kind             string             `json:"kind"`
 	Name             string             `json:"name,omitempty"`
 	Channel          string             `json:"channel,omitempty"`
+	Channels         []string           `json:"channels,omitempty"`
 	Count            int                `json:"count,omitempty"`
 	Version          string             `json:"version,omitempty"`
 	Image            string             `json:"image,omitempty"`
@@ -192,14 +194,18 @@ func (l *lab) addRelease(a action) ([]string, error) {
 	if !belongsTo(a.Channel, node) {
 		return nil, fmt.Errorf("%s is outside the minor version of %s", a.Version, a.Channel)
 	}
-	if _, found := l.source.release(a.Channel, a.Version); found {
-		return nil, fmt.Errorf("%s already exists on %s", a.Version, a.Channel)
+	available := l.source.releaseChannels(a.Channel)
+	targets, err := publicationTargets(a, available)
+	if err != nil {
+		return nil, err
 	}
 	var added []string
-	for _, channel := range l.source.publicationChannels(a.Channel) {
+	for _, channel := range available {
 		existing, found := l.source.release(channel, a.Version)
 		if !found {
-			added = append(added, channel)
+			if slices.Contains(targets, channel) {
+				added = append(added, channel)
+			}
 			continue
 		}
 		if node.Image == "" {
@@ -208,6 +214,9 @@ func (l *lab) addRelease(a action) ([]string, error) {
 		if node.Image != existing.Image {
 			return nil, fmt.Errorf("%s already uses a different image on %s", a.Version, channel)
 		}
+	}
+	if len(added) == 0 {
+		return nil, fmt.Errorf("%s already exists on the selected channels", a.Version)
 	}
 	if node.Image == "" {
 		node.Image = "registry.example.invalid/upgrade-lab/release:" + a.Version
@@ -224,6 +233,26 @@ func (l *lab) addRelease(a action) ([]string, error) {
 	l.sim.VersionsByImage[node.Image] = node.Version
 	l.source.setEvidence(node, a.CI)
 	return added, nil
+}
+
+func publicationTargets(a action, available []string) ([]string, error) {
+	targets := a.Channels
+	if targets == nil {
+		// Older scenario exports used the selected channel to choose the tiers.
+		if strings.HasPrefix(a.Channel, "fast-") {
+			return []string{a.Channel}, nil
+		}
+		return available, nil
+	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("select at least one tier to publish to")
+	}
+	for _, target := range targets {
+		if !slices.Contains(available, target) {
+			return nil, fmt.Errorf("%s is outside the available channels for %s", target, a.Channel)
+		}
+	}
+	return targets, nil
 }
 
 func (l *lab) applyPolicy(a action) (string, error) {

@@ -3,6 +3,7 @@ package upgradelab
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const graphPath = "/api/upgrades_info/v1/graph"
@@ -26,6 +28,9 @@ const membershipKey = "io.openshift.upgrades.graph.release.channels"
 
 //go:embed cincinnati-amd64.json.gz
 var embeddedSeed []byte
+
+//go:embed cincinnati-listing-history.json
+var embeddedListingHistory []byte
 
 type graphNode struct {
 	Version  string            `json:"version"`
@@ -120,6 +125,36 @@ func newSources() (*sources, map[string]string, error) {
 	return s, versions, s.publish()
 }
 
+// Seed the observations a running catalog would already have for the captured
+// releases. Simulated additions go through the ordinary first-observation path.
+func (s *sources) seedReleaseListingHistory(ctx context.Context, db client.Client) error {
+	var history struct {
+		Channels map[string]map[string]metav1.Time `json:"channels"`
+	}
+	if err := json.Unmarshal(embeddedListingHistory, &history); err != nil {
+		return fmt.Errorf("decode Cincinnati listing history: %w", err)
+	}
+	for _, name := range s.names {
+		listed := make(map[string]metav1.Time)
+		for _, release := range s.releases(name) {
+			observed := history.Channels[name][release.Version]
+			if observed.IsZero() {
+				observed = metav1.NewTime(s.capturedAt)
+			}
+			listed[release.Version] = observed
+		}
+		channel := &api.Channel{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.ChannelNamespace}}
+		if err := db.Create(ctx, channel); err != nil {
+			return fmt.Errorf("create seeded channel %s: %w", name, err)
+		}
+		channel.Status.ListedSince = listed
+		if err := db.Status().Update(ctx, channel); err != nil {
+			return fmt.Errorf("seed listing timestamps for %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func evidenceKey(node graphNode) string { return node.Version + "@" + node.Image }
 
 func belongsTo(name string, node graphNode) bool {
@@ -164,32 +199,14 @@ func (s *sources) release(name, v string) (graphNode, bool) {
 	return graphNode{}, false
 }
 
-func (s *sources) pairedChannel(name string) string {
-	group, minor, _ := strings.Cut(name, "-")
-	var pair string
-	switch group {
-	case "stable":
-		pair = "eus-" + minor
-	case "eus":
-		pair = "stable-" + minor
-	}
-	if _, exists := s.graphs[pair]; exists {
-		return pair
-	}
-	return ""
-}
-
-// Fast can receive a release first. Stable and EUS publish the same release
-// to each other and to the fast channel for that minor, when present.
-func (s *sources) publicationChannels(name string) []string {
-	channels := []string{name}
-	if pair := s.pairedChannel(name); pair != "" {
-		channels = append(channels, pair)
-	}
-	group, minor, _ := strings.Cut(name, "-")
-	fast := "fast-" + minor
-	if _, exists := s.graphs[fast]; exists && (group == "stable" || group == "eus") {
-		channels = append(channels, fast)
+func (s *sources) releaseChannels(name string) []string {
+	_, major, minor, _ := api.ChannelMinor(name)
+	var channels []string
+	for _, candidate := range s.names {
+		_, candidateMajor, candidateMinor, valid := api.ChannelMinor(candidate)
+		if valid && candidateMajor == major && candidateMinor == minor {
+			channels = append(channels, candidate)
+		}
 	}
 	return channels
 }

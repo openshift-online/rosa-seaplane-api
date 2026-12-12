@@ -135,11 +135,10 @@ Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
 1. In **Fleet**, provision 20 clusters on `stable-4.20` and wait for them to install.
 2. Select a cluster and arm a failure on its next upgrade.
 3. In **Cincinnati & CI**, open **Add a release** and click **Add & publish**.
-   The form prefills the next patch for the selected channel. Publishing to
-   stable or EUS also publishes to the other available tiers for that minor.
-   Publishing to fast affects fast alone. The seed uses Cincinnati's amd64
-   graphs and simulated CI results. A pending retest preserves the last
-   finished result.
+   All available tiers for that minor are checked by default. Clear any tier
+   you want to publish to later. The form prefills the next patch across the
+   checked tiers. The seed uses Cincinnati's amd64 graphs and simulated CI
+   results. A pending retest preserves the last finished result.
 4. Watch the distribution by Z and the five regional slots. Open
    **Observability** to see a stuck or soak-stuck alert. Open its cluster and
    select **Recover now**. Prometheus evaluates the resulting metric change,
@@ -153,9 +152,13 @@ Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
 The lab uses one simulated management cluster with up to 99 HCP slots. **Timing &
 limits** controls installation, upgrade and soak seconds, the stuck timeout,
 the regional upgrade cap, and the default provision count (10). **Pause** and
-**Step 1s** control the simulated clock. In **GitOps**, use **Advance date** to
+**Step 1s** control the simulated clock. Use **Advance date** in the header to
 age releases by days for the regional day-offset. Install, upgrade and soak
-timers continue at their configured pace.
+timers continue at their configured pace. **Cincinnati & CI** shows when a
+release was listed and when its day-offset clears. The seeded releases use
+promotion times from the [upstream channel history](../internal/upgradelab/cincinnati-listing-history.json).
+A simulated release starts aging when the lab catalog first observes it.
+**Fleet distribution** shows the remaining wait for each Latest Z.
 
 **Observability** also shows searchable metric samples, links to the local
 Prometheus query UI, and serves raw metrics at `/metrics`. Prometheus scrapes

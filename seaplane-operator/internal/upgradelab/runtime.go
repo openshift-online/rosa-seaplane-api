@@ -109,6 +109,9 @@ func newLab(ctx context.Context, base string, services *localServices, logger *s
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := source.seedReleaseListingHistory(ctx, mgr.GetClient()); err != nil {
+		return nil, nil, nil, err
+	}
 	apiServer, err := newPlatformAPI(ctx, mgr.GetClient(), services.dynamo, logger)
 	if err != nil {
 		return nil, nil, nil, err

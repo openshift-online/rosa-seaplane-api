@@ -20,7 +20,7 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.dayOffset = 2
-	initialDate := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	initialDate := s.capturedAt
 	l := lab{source: s, sim: fleetsim.New(nil, "", versions, initialDate)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+graphPath, s.serveGraph)
@@ -34,6 +34,9 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.client = fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&api.Channel{}).Build()
+	if err := s.seedReleaseListingHistory(t.Context(), l.client); err != nil {
+		t.Fatal(err)
+	}
 	catalog, err := s.catalog(server.URL, initialDate)
 	if err != nil {
 		t.Fatal(err)
@@ -76,9 +79,17 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 		}
 	}
 	newest, previous := s.releases(seedChannel)[0].Version, s.releases(seedChannel)[1].Version
-	checkVersions(newest, "", "")
-	advance(2)
 	checkVersions(newest, previous, newest)
+	var stable, eus api.Channel
+	for name, channel := range map[string]*api.Channel{seedChannel: &stable, "eus-4.20": &eus} {
+		if err := l.client.Get(t.Context(), api.ChannelKey(name), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stableListed, eusListed := stable.Status.ListedSince[newest], eus.Status.ListedSince[newest]
+	if want := time.Date(2026, 12, 8, 19, 27, 33, 0, time.UTC); !stableListed.Time.Equal(want) || !eusListed.After(stableListed.Time) {
+		t.Fatalf("seeded listing times for %s: stable %s, EUS %s", newest, stableListed.Time, eusListed.Time)
+	}
 	const next = "4.20.50"
 	if _, err := l.perform(t.Context(), action{Kind: "add-release", Channel: seedChannel, Version: next, CI: "passed"}); err != nil {
 		t.Fatal(err)
@@ -86,6 +97,23 @@ func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 	// Advance immediately, before the next scheduled catalog publication.
 	advance(1)
 	checkVersions(next, newest, newest)
+	observed := initialDate
+	rows, err := l.releaseRows(t.Context(), seedChannel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest := rows[0]; latest.Version != next || latest.ListedSince == nil || !latest.ListedSince.Time.Equal(observed) {
+		t.Fatalf("release view lost first observation %s: %+v", observed, latest)
+	}
+	channels, err := l.readChannels(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range channels {
+		if row.Name == seedChannel && (row.LatestVersion != next || row.LatestListedSince == nil || !row.LatestListedSince.Time.Equal(observed)) {
+			t.Errorf("fleet view lost first observation %s: %+v", observed, row)
+		}
+	}
 	advance(1)
 	checkVersions(next, newest, next)
 }
@@ -120,6 +148,44 @@ func TestPublishToFastThenPromoteTheSamePayload(t *testing.T) {
 		if node, _ := s.release(name, next); node.Image != image {
 			t.Errorf("%s image = %q, want %q", name, node.Image, image)
 		}
+	}
+}
+
+func TestPublishToSelectedTiers(t *testing.T) {
+	s, versions, err := newSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := lab{source: s, sim: fleetsim.New(nil, "", versions, time.Now())}
+	const next = "4.20.50"
+	const image = "registry.example.invalid/fast:" + next
+	add := func(channel string, targets []string, payload string) error {
+		_, err := l.perform(t.Context(), action{
+			Kind: "add-release", Channel: channel, Channels: targets, Version: next, Image: payload, CI: "passed",
+		})
+		return err
+	}
+	for _, targets := range [][]string{{}, {"fast-4.20", "stable-4.22"}} {
+		if err := add(seedChannel, targets, image); err == nil {
+			t.Fatalf("accepted invalid targets %v", targets)
+		}
+	}
+	if err := add(seedChannel, []string{"fast-4.20"}, image); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{seedChannel, "eus-4.20"} {
+		if _, present := s.release(name, next); present {
+			t.Errorf("release was published to the unchecked channel %s", name)
+		}
+	}
+	if err := add("fast-4.20", []string{seedChannel}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if stable, _ := s.release(seedChannel, next); stable.Image != image {
+		t.Errorf("stable promotion image = %q, want %q", stable.Image, image)
+	}
+	if _, present := s.release("eus-4.20", next); present {
+		t.Error("the promotion published to the unchecked EUS channel")
 	}
 }
 
