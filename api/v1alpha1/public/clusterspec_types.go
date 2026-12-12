@@ -10,6 +10,24 @@ import (
 // metadata.Name is the client-chosen account-scoped name; metadata.Namespace
 // is account-<accountID>.
 type ClusterSpec struct {
+	// Channel selects the regional OpenShift release stream for this cluster.
+	// +seaplane:write-mode=mutable
+	// +optional
+	Channel string `json:"channel,omitempty"`
+	// UpgradeAcknowledgements records confirmations supplied by the customer.
+	// +seaplane:write-mode=mutable
+	// +optional
+	UpgradeAcknowledgements []string `json:"upgradeAcknowledgements,omitempty"`
+	// DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+	// +seaplane:write-mode=mutable
+	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// +optional
+	DisableUpgrades bool `json:"disableUpgrades,omitempty"`
+	// InstallPinVersion pins the initial release for an entitled test cluster.
+	// +seaplane:write-mode=immutable
+	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// +optional
+	InstallPinVersion string `json:"installPinVersion,omitempty"`
 	// DeleteProtection prevents accidental deletion when enabled.
 	// +seaplane:write-mode=mutable
 	// +optional

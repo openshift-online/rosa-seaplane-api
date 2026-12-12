@@ -93,6 +93,37 @@ paths:
                 $ref: "#/components/schemas/ListVPCsResponse"
         default:
           $ref: "#/components/responses/AccountAccessError"
+  /channels:
+    get:
+      operationId: listChannels
+      description: Lists release channels available to the caller in this region.
+      responses:
+        "200":
+          description: Selectable regional release channels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                        default:
+                          type: object
+                          required: [version, image]
+                          properties:
+                            version:
+                              type: string
+                            image:
+                              type: string
+        default:
+          $ref: "#/components/responses/AuthzError"
   /authz/policies:
     description: >-
       Administrators manage policies and permissions for their AWS account.
@@ -1430,6 +1461,9 @@ components:
                   The Platform API accepts this value on writes and redacts it in its responses.
               maxLength: 1.048576e+06
               type: string
+          channel:
+              description: Channel selects the regional OpenShift release stream for this cluster.
+              type: string
           controlPlaneUpgradePolicy:
               description: ControlPlaneUpgradePolicy is the control plane upgrade policy defined by the user.
               properties:
@@ -1499,6 +1533,9 @@ components:
           deleteProtection:
               description: DeleteProtection prevents accidental deletion when enabled.
               type: boolean
+          disableUpgrades:
+              description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+              type: boolean
           dnsReservationId:
               description: |-
                   DNSReservationID is the UID of an account-scoped DNSReservation to bind to
@@ -1511,6 +1548,9 @@ components:
               type: string
           hostedCluster:
               $ref: '#/components/schemas/HostedClusterSpecPassthrough'
+          installPinVersion:
+              description: InstallPinVersion pins the initial release for an entitled test cluster.
+              type: string
           oidcConfigId:
               description: |-
                   OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
@@ -1544,6 +1584,11 @@ components:
                   rendered limit.
               maxProperties: 23
               type: object
+          upgradeAcknowledgements:
+              description: UpgradeAcknowledgements records confirmations supplied by the customer.
+              items:
+                  type: string
+              type: array
       required:
           - hostedCluster
       type: object
@@ -1681,6 +1726,9 @@ components:
                           The Platform API accepts this value on writes and redacts it in its responses.
                       maxLength: 1.048576e+06
                       type: string
+                  channel:
+                      description: Channel selects the regional OpenShift release stream for this cluster.
+                      type: string
                   controlPlaneUpgradePolicy:
                       description: ControlPlaneUpgradePolicy is the control plane upgrade policy defined by the user.
                       properties:
@@ -1749,6 +1797,9 @@ components:
                             rule: self.scheduleType != 'Automatic' || has(self.upgradeScope)
                   deleteProtection:
                       description: DeleteProtection prevents accidental deletion when enabled.
+                      type: boolean
+                  disableUpgrades:
+                      description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
                       type: boolean
                   dnsReservationId:
                       description: |-
@@ -4248,6 +4299,9 @@ components:
                           - platform
                           - release
                       type: object
+                  installPinVersion:
+                      description: InstallPinVersion pins the initial release for an entitled test cluster.
+                      type: string
                   oidcConfigId:
                       description: |-
                           OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
@@ -4281,6 +4335,11 @@ components:
                           rendered limit.
                       maxProperties: 23
                       type: object
+                  upgradeAcknowledgements:
+                      description: UpgradeAcknowledgements records confirmations supplied by the customer.
+                      items:
+                          type: string
+                      type: array
               required:
                   - hostedCluster
               type: object
@@ -4380,6 +4439,11 @@ components:
                                   When the ScheduleType is "automatic" it will be calculated from the Schedule cron expression.
                               format: date-time
                               type: string
+                      type: object
+                  eligibleChannels:
+                      additionalProperties:
+                          type: string
+                      description: EligibleChannels maps selectable upgrade channels to their current target version.
                       type: object
                   observedGeneration:
                       description: ObservedGeneration is the most recent generation observed by the controller.
@@ -4584,6 +4648,9 @@ components:
                                       The Platform API accepts this value on writes and redacts it in its responses.
                                   maxLength: 1.048576e+06
                                   type: string
+                              channel:
+                                  description: Channel selects the regional OpenShift release stream for this cluster.
+                                  type: string
                               controlPlaneUpgradePolicy:
                                   description: ControlPlaneUpgradePolicy is the control plane upgrade policy defined by the user.
                                   properties:
@@ -4652,6 +4719,9 @@ components:
                                         rule: self.scheduleType != 'Automatic' || has(self.upgradeScope)
                               deleteProtection:
                                   description: DeleteProtection prevents accidental deletion when enabled.
+                                  type: boolean
+                              disableUpgrades:
+                                  description: DisableUpgrades suspends new managed upgrades for an entitled test cluster.
                                   type: boolean
                               dnsReservationId:
                                   description: |-
@@ -7151,6 +7221,9 @@ components:
                                       - platform
                                       - release
                                   type: object
+                              installPinVersion:
+                                  description: InstallPinVersion pins the initial release for an entitled test cluster.
+                                  type: string
                               oidcConfigId:
                                   description: |-
                                       OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
@@ -7184,6 +7257,11 @@ components:
                                       rendered limit.
                                   maxProperties: 23
                                   type: object
+                              upgradeAcknowledgements:
+                                  description: UpgradeAcknowledgements records confirmations supplied by the customer.
+                                  items:
+                                      type: string
+                                  type: array
                           required:
                               - hostedCluster
                           type: object
@@ -7283,6 +7361,11 @@ components:
                                               When the ScheduleType is "automatic" it will be calculated from the Schedule cron expression.
                                           format: date-time
                                           type: string
+                                  type: object
+                              eligibleChannels:
+                                  additionalProperties:
+                                      type: string
+                                  description: EligibleChannels maps selectable upgrade channels to their current target version.
                                   type: object
                               observedGeneration:
                                   description: ObservedGeneration is the most recent generation observed by the controller.
@@ -8218,6 +8301,9 @@ components:
                       description: Replicas is the latest observed number of nodes in the pool.
                       format: int32
                       type: integer
+                  version:
+                      description: Version is the observed OpenShift version of the worker pool.
+                      type: string
               type: object
       required:
           - spec
@@ -8968,6 +9054,9 @@ components:
                                   description: Replicas is the latest observed number of nodes in the pool.
                                   format: int32
                                   type: integer
+                              version:
+                                  description: Version is the observed OpenShift version of the worker pool.
+                                  type: string
                           type: object
                   required:
                       - spec
@@ -10394,6 +10483,11 @@ components:
                       format: date-time
                       type: string
               type: object
+          eligibleChannels:
+              additionalProperties:
+                  type: string
+              description: EligibleChannels maps selectable upgrade channels to their current target version.
+              type: object
           observedGeneration:
               description: ObservedGeneration is the most recent generation observed by the controller.
               format: int64
@@ -10599,6 +10693,9 @@ components:
               description: Replicas is the latest observed number of nodes in the pool.
               format: int32
               type: integer
+          version:
+              description: Version is the observed OpenShift version of the worker pool.
+              type: string
       type: object
 
     OidcConfig:

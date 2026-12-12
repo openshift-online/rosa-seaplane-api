@@ -1,0 +1,79 @@
+{
+  "gitOps": {
+    "architecture": "amd64",
+    "discoveryChannels": ["stable-4.20"],
+    "regionalDayOffset": 0,
+    "rules": [{ "match": "stable-4\\.20", "zOffset": 0 }]
+  },
+  "ciEvidence": {
+    "4.20.13": { "image": "quay.io/example/ocp-release:4.20.13", "passed": true },
+    "4.20.14": { "image": "quay.io/example/ocp-release:4.20.14", "passed": true },
+    "4.21.7": { "image": "quay.io/example/ocp-release:4.21.7", "passed": true }
+  },
+  "installSeconds": 5,
+  "upgradeSeconds": 15,
+  "soakSeconds": 60,
+  "successfulTimeoutSeconds": 45,
+  "hostedEvents": {
+    "failed-then-recovered": [
+      { "afterSeconds": 55, "phase": "Failed" },
+      { "afterSeconds": 90, "phase": "Completed" }
+    ],
+    "interrupted-soak": [
+      { "afterSeconds": 15, "phase": "Completed" },
+      { "afterSeconds": 45, "phase": "Unhealthy" },
+      { "afterSeconds": 75, "phase": "Completed" }
+    ]
+  },
+  "cincinnati": {
+    "baseline": {
+      "arch=amd64&channel=stable-4.20": {
+        "nodes": [{ "version": "4.20.13", "payload": "quay.io/example/ocp-release:4.20.13" }]
+      }
+    },
+    "published": {
+      "arch=amd64&channel=stable-4.20": {
+        "nodes": [
+          { "version": "4.20.13", "payload": "quay.io/example/ocp-release:4.20.13" },
+          { "version": "4.20.14", "payload": "quay.io/example/ocp-release:4.20.14" }
+        ]
+      }
+    },
+    "y-upgrade": {
+      "arch=amd64&channel=stable-4.20": {
+        "nodes": [{ "version": "4.20.13", "payload": "quay.io/example/ocp-release:4.20.13" }]
+      },
+      "arch=amd64&channel=stable-4.21": {
+        "nodes": [{ "version": "4.21.7", "payload": "quay.io/example/ocp-release:4.21.7" }]
+      }
+    },
+    "y-upgrade-excluded": {
+      "arch=amd64&channel=stable-4.20": {
+        "nodes": [{ "version": "4.20.13", "payload": "quay.io/example/ocp-release:4.20.13" }]
+      },
+      "arch=amd64&channel=stable-4.21": {
+        "nodes": [{ "version": "4.21.7", "payload": "quay.io/example/ocp-release:4.21.7" }],
+        "conditionalEdges": [
+          {
+            "edges": [{ "from": "4.20.13", "to": "4.21.7" }],
+            "risks": [{ "name": "WalkthroughPlatformRisk", "matchingRules": [{ "type": "PromQL" }] }]
+          }
+        ]
+      }
+    },
+    "excluded": {
+      "arch=amd64&channel=stable-4.20": {
+        "nodes": [
+          { "version": "4.20.13", "payload": "quay.io/example/ocp-release:4.20.13" },
+          { "version": "4.20.14", "payload": "quay.io/example/ocp-release:4.20.14" }
+        ],
+        "conditionalEdges": [
+          {
+            "edges": [{ "from": "4.20.13", "to": "4.20.14" }],
+            "risks": [{ "name": "SimulatedRegression", "matchingRules": [{ "type": "Always" }] }]
+          }
+        ]
+      }
+    }
+  }
+}

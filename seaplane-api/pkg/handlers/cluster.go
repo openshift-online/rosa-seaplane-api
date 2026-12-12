@@ -44,6 +44,7 @@ type ClusterHandler struct {
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
 	gateResolver             *requestfeaturegate.Resolver
+	upgradeTestControls      bool
 	// serviceImageContentSources are platform-owned sources customer mirrors
 	// must not collide with; the set is used for O(1) collision checks.
 	serviceImageContentSources []hypershiftv1beta1.ImageContentSource
@@ -88,6 +89,10 @@ func WithProtectedRepositoryPrefixes(prefixes []string) ClusterHandlerOption {
 		}
 		h.protectedRepositoryPrefixes = append([]string(nil), prefixes...)
 	}
+}
+
+func WithUpgradeTestControls(enabled bool) ClusterHandlerOption {
+	return func(h *ClusterHandler) { h.upgradeTestControls = enabled }
 }
 
 func WithServiceImageContentSources(sources []hypershiftv1beta1.ImageContentSource) ClusterHandlerOption {
@@ -241,6 +246,10 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 		req.Spec.OidcConfigID = string(oidcConfig.UID)
 	}
 	cr := seaplanedb.PublicToInternalCluster(req, accountID)
+	if apiErr := h.resolveInstallRelease(ctx, cr, featureGateContext, req.Spec.HostedCluster.Release.Image != ""); apiErr != nil {
+		writeAPIError(w, *apiErr, h.logger)
+		return
+	}
 	cr.Spec.HostedClusterName = req.Name
 	if dnsReservation != nil {
 		cr.Spec.HostedClusterName = dnsReservation.Status.InternalHostedClusterName
@@ -510,6 +519,9 @@ func (h *ClusterHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	attempt.Finish(authz.OutcomeAllow, authz.StageNone)
 
+	if cr.Spec.Channel != "" && cr.Status.Version != "" {
+		cr.Status.EligibleChannels = h.eligibleChannels(ctx, cr)
+	}
 	if err := api.Write(w, http.StatusOK, seaplanedb.InternalToPublicCluster(cr)); err != nil {
 		h.logger.Error("failed to write response", "error", err)
 	}
@@ -671,6 +683,10 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	}
 	// Authorize the stored snapshot and every changed-field action before its CAS write.
 	if !authorizeResource(w, r, h.authorizer, h.logger, authz.UpdateCluster, h.clusterResource(cr), clusterUpdateActions(&cr.Spec, &candidate.Spec)...) {
+		return nil, errResponded
+	}
+	if apiErr := h.validateChannelUpdate(ctx, cr, candidate, featureGateContext); apiErr != nil {
+		writeAPIError(w, *apiErr, h.logger)
 		return nil, errResponded
 	}
 	if clusterTagsSupplied(rawSpec) {

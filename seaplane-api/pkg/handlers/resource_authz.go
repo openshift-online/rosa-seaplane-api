@@ -121,7 +121,8 @@ func clusterUpdateActions(old, candidate *v1.ClusterSpec) []authz.Action {
 	if !reflect.DeepEqual(old.HostedCluster.Configuration, candidate.HostedCluster.Configuration) {
 		actions = append(actions, authz.UpdateClusterConfig)
 	}
-	if !reflect.DeepEqual(old.HostedCluster.Release, candidate.HostedCluster.Release) ||
+	if old.Channel != candidate.Channel || old.DisableUpgrades != candidate.DisableUpgrades ||
+		!reflect.DeepEqual(old.HostedCluster.Release, candidate.HostedCluster.Release) ||
 		!reflect.DeepEqual(old.ControlPlaneUpgradePolicy, candidate.ControlPlaneUpgradePolicy) {
 		actions = append(actions, authz.UpdateClusterVersion)
 	}

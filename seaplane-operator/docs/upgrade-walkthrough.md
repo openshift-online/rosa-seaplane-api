@@ -1,0 +1,103 @@
+# One cluster, one Z upgrade
+
+Run the happy path from `seaplane-operator` with Podman running.
+
+```bash
+go test -race -count=1 -v ./test -ginkgo.focus 'single-cluster upgrade walkthrough'
+```
+
+The `Walkthrough` report prints the inputs, the actual Postgres Channel row before and after the bump, the desired image, the running version, and the upgrade conditions. The test runs the real Platform API create handler and operator controllers against Postgres and DynamoDB Local. It serves Cincinnati from a fixture and simulates HostedCluster feedback with a test clock. [Fixture](../test/testdata/single-cluster-upgrade.json) · [Test](../test/single_cluster_upgrade_test.go)
+
+## The run
+
+1. **Load the inputs.** GitOps selects `stable-4.20` with a Z offset and day offset of zero. Cincinnati lists `4.20.13`. The CI fixture records passing results for both payloads.
+2. **Read the Channel row.** The Channel controller publishes `4.20.13` as the default. The row below shows the `spec` and `status` columns with abbreviated pullspecs.
+
+   ```yaml
+   name: stable-4.20
+   spec: {}
+   status:
+     default: {version: 4.20.13, image: ocp-release:4.20.13}
+     releases:
+       - {version: 4.20.13, image: ocp-release:4.20.13}
+   ```
+
+3. **Create the cluster.** The create request sets `spec.channel: stable-4.20` and leaves the image unset. The API reads the default and sets `spec.hostedCluster.release.image` to the `4.20.13` pullspec. The simulator completes the install and the controller reports `status.version: 4.20.13`.
+4. **Publish a new Z.** Cincinnati adds `4.20.14`. GitOps stays the same. The same Channel row now has `4.20.14` in `status.default` and both entries in `status.releases`. The cluster is still on `4.20.13`.
+
+   ```diff
+   status:
+   -  default: {version: 4.20.13, image: ocp-release:4.20.13}
+   +  default: {version: 4.20.14, image: ocp-release:4.20.14}
+      releases:
+        - {version: 4.20.13, image: ocp-release:4.20.13}
+   +    - {version: 4.20.14, image: ocp-release:4.20.14}
+   ```
+
+5. **Schedule the upgrade.** The Upgrade controller sees `4.20.13` behind the default, reserves a slot, and records `TargetedForUpgrade` for `4.20.14`.
+6. **Send the new image.** The scheduler writes the new `spec.hostedCluster.release.image`. The Cluster controller sends it through DynamoDB. HostedCluster history becomes `Partial` while the running version still shows `4.20.13`.
+7. **Observe completion.** The simulator reports `4.20.14` completed and healthy. `status.version` moves to `4.20.14` and the scheduler records `UpgradeSuccessful`.
+8. **Finish the soak.** After one minute on the test clock, the scheduler records `UpgradeSuccessfulSoak`. The cluster is `Ready` on `4.20.14`, available, and healthy.
+
+| Checkpoint | Desired image | Running version | Upgrade conditions present |
+| --- | --- | --- | --- |
+| Installed | `4.20.13` | `4.20.13` | None |
+| Upgrade in progress | `4.20.14` | `4.20.13` | `TargetedForUpgrade` |
+| Completed | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessful` |
+| Soaked | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessfulSoak` |
+
+## Y+1 upgrade
+
+Run the Y+1 walkthrough from `seaplane-operator`. [Test](../test/single_cluster_y_upgrade_test.go)
+
+```bash
+go test -race -count=1 -v ./test -ginkgo.focus 'single-cluster Y\+1 upgrade walkthrough'
+```
+
+The cluster installs at `4.20.13`. The test publishes `stable-4.21` with default `4.21.7`, then sends the channel change through the Platform API update handler.
+
+| Request or checkpoint | Expected result |
+| --- | --- |
+| Caller has `UpdateCluster` only | HTTP 403. The caller needs `UpdateClusterVersion`. |
+| Required acknowledgment is missing | HTTP 422. |
+| Cincinnati reports a platform risk for `4.21.7` | HTTP 422. The destination has no eligible default. |
+| Test worker status reports `4.18.11` | HTTP 422. Moving to `4.21` would put workers three minors behind. |
+| Both grants, acknowledgment, eligible default, and workers on `4.20` | HTTP 200. The Upgrade controller targets `4.21.7` and sends it through DynamoDB Local. |
+| HostedCluster completes and soaks | The cluster is `Ready` on `4.21.7` with `UpgradeSuccessfulSoak`, and the regional slot is released. |
+
+## Non-happy paths
+
+Run the variants from `seaplane-operator`. They reuse the same fixture, Postgres checkpoints, and test clock. [Tests](../test/single_cluster_failures_test.go)
+
+```bash
+go test -race -count=1 -v ./test -ginkgo.focus 'Single-cluster non-happy paths'
+```
+
+| Change one input | Expected result |
+| --- | --- |
+| CI evidence is missing or failed, or Cincinnati excludes the new Z | The normal candidate remains the default. An excluded hotfix floor pages SRE and keeps that candidate. When the offsets leave no candidate, the channel is blocked for new installs. Restoring eligibility resumes rollout. |
+| HostedCluster stalls, sends stale feedback, then fails | The target and regional slot survive a scheduler restart. The timeout gauge stays raised until valid completion, and the slot stays held through soak. |
+| HostedCluster loses health during soak | The soak gauge is raised and the slot stays held. Recovery starts a fresh full soak. |
+| A pin is unknown, then replaced by a valid pin | The unknown pin leaves the active target in place. The valid pin changes the target in the same slot. Unpinning resumes automatic rollout. |
+
+The pin case replays the persisted label change from an approved action. ZOA approval is outside this fixture.
+
+## Design examples
+
+Run the Default Z table, lifecycle timelines, and randomized invariants without containers from `seaplane-operator`.
+
+```bash
+go test -race -count=1 -v ./internal/controller -run '^TestUpgradeDesign'
+```
+
+The tests read `cluster-upgrades-examples.md` from the sibling design worktree when it is available. Set `SEAPLANE_UPGRADE_EXAMPLES` to an absolute path for another checkout. Standalone runs use the table [snapshot](../internal/controller/testdata/cluster-upgrades-examples.md). Update that snapshot when the design tables change.
+
+Each numbered Default Z row is a subtest. Each timeline checks every checkpoint against the live reconciler's persisted conditions, desired image, reservations, and metrics. The suite also checks the rules on seeded scenarios.
+
+Run the M1–M21 channel change examples from `seaplane-api`.
+
+```bash
+go test -race -count=1 -v ./pkg/handlers -run '^TestUpgradeDesignChannelMoves$'
+```
+
+The operator suite also runs the EUS walk, F1–F12 flip decisions, and EOL timelines with an injected notifier. The SRE override examples exercise the admission policy with acknowledgements skipped.

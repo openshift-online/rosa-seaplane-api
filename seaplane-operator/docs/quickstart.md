@@ -106,6 +106,8 @@ Create a test Cluster CR (namespace = AWS account ID) and verify the operator cr
 
 ## Run the fleet simulation locally
 
+Start with the [single-cluster upgrade walkthrough](upgrade-walkthrough.md) to see how a Cincinnati change reaches one cluster.
+
 With Podman running, start the simulation from the `seaplane-operator` directory.
 
 ```bash
@@ -114,4 +116,27 @@ go test -race -count=1 -v ./test -ginkgo.focus 'Fleet simulation'
 
 The suite starts local Postgres and DynamoDB containers. Edit [`fleet-simulation.json`](../test/testdata/fleet-simulation.json) to change simulated install and upgrade times, release snapshots, GitOps revisions, or pin events. Clusters cycle through the fixture profiles. An empty event list for a release simulates a stall.
 
-The default run covers one install and upgrade plus two 100-cluster runs. Set `SEAPLANE_FLEET_SIM_BENCHMARK=1` to also measure 1,000 clusters.
+Set `SEAPLANE_FLEET_SIM_BENCHMARK=1` to also measure 1,000 clusters.
+
+## Configure a regional upgrade smoke test
+
+Set these operator Helm values in the test region. Use the actual pullspec for the target payload. Both controllers run in the existing operator's first replica.
+
+```yaml
+upgradeChannels:
+  - name: stable-4.20
+    version: 4.20.14
+    image: <target-payload-pullspec>
+upgrades:
+  maxConcurrent: 1
+  minReadyDuration: 1m
+  successfulTimeout: 1h
+```
+
+Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, start on a lower Z and then update the seeded default. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
+
+Use `upgradeReleaseCatalog` to calculate defaults from Cincinnati and Sippy. Set the discovery streams, per-channel `rules`, regional day offset, and `evidenceURL`. The evidence endpoint returns a map from version to `image`, `passed`, and `releasedAt`. Use the same payload pullspec in the release catalog and CI evidence.
+
+## Build a CI release matrix
+
+From `seaplane-api`, run `go run ./cmd/upgrade-matrix < input.json`. Pass `regions`, `inventory`, `target` with `version` and `image`, and `includePriorMinor` for candidate runs. Each regional inventory document contains `region`, `running`, and `pinned`. Supply `results` and `releasedAt` on the second invocation to produce promotion evidence for the catalog.

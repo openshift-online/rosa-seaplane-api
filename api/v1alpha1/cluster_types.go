@@ -41,6 +41,25 @@ const HostedClusterNamePending = "uid-pending"
 // metadata.Name is the client-chosen account-scoped name; metadata.Namespace
 // is account-<accountID>.
 type ClusterSpec struct {
+	// Channel selects the regional OpenShift release stream for this cluster.
+	// +seaplane:write-mode=mutable
+	// +optional
+	Channel string `json:"channel,omitempty"`
+	// UpgradeAcknowledgements records confirmations supplied by the customer.
+	// +seaplane:write-mode=mutable
+	// +optional
+	UpgradeAcknowledgements []string `json:"upgradeAcknowledgements,omitempty"`
+	// DisableUpgrades suspends new managed upgrades for an entitled test cluster.
+	// +seaplane:write-mode=mutable
+	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// +optional
+	DisableUpgrades bool `json:"disableUpgrades,omitempty"`
+	// InstallPinVersion pins the initial release for an entitled test cluster.
+	// +seaplane:write-mode=immutable
+	// +openshift:enable:FeatureGate=ClusterUpgradeTestControls
+	// +optional
+	InstallPinVersion string `json:"installPinVersion,omitempty"`
+
 	// DeleteProtection prevents accidental deletion when enabled.
 	// +seaplane:write-mode=mutable
 	// +optional
@@ -163,6 +182,30 @@ type ClusterStatus struct {
 	// Version is the running OpenShift version.
 	// +optional
 	Version string `json:"version,omitempty"`
+
+	// EligibleChannels maps selectable upgrade channels to their current target version.
+	// +optional
+	EligibleChannels map[string]string `json:"eligibleChannels,omitempty"`
+
+	// CompletedRelease is the latest explicit HostedCluster completion.
+	// +k8s:openapi-gen=false
+	// +optional
+	CompletedRelease *CompletedRelease `json:"completedRelease,omitempty"`
+
+	// Upgrade records the active or most recent managed upgrade.
+	// +k8s:openapi-gen=false
+	// +optional
+	Upgrade *ClusterUpgrade `json:"upgrade,omitempty"`
+
+	// UpgradeStarts records the releases this cluster has been targeted for.
+	// +k8s:openapi-gen=false
+	// +optional
+	UpgradeStarts []UpgradeStart `json:"upgradeStarts,omitempty"`
+
+	// EOLNotice records the customer notice for the scheduled channel migration.
+	// +k8s:openapi-gen=false
+	// +optional
+	EOLNotice *EOLNotice `json:"eolNotice,omitempty"`
 
 	// PlacementRef references the Placement that assigned this cluster to a management cluster.
 	// +optional

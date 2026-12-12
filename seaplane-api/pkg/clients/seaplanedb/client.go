@@ -231,6 +231,31 @@ func (c *Client) ListClusters(ctx context.Context) (*seaplanev1alpha1.ClusterLis
 	return &list, nil
 }
 
+func (c *Client) GetChannel(ctx context.Context, name string) (*seaplanev1alpha1.Channel, error) {
+	var channel seaplanev1alpha1.Channel
+	if err := c.client.Get(ctx, seaplanev1alpha1.ChannelKey(name), &channel); err != nil {
+		return nil, err
+	}
+	return &channel, nil
+}
+
+func (c *Client) ListChannels(ctx context.Context) ([]seaplanev1alpha1.Channel, error) {
+	var channels seaplanev1alpha1.ChannelList
+	if err := c.client.List(ctx, &channels, client.InNamespace(seaplanev1alpha1.ChannelNamespace)); err != nil {
+		return nil, err
+	}
+	return channels.Items, nil
+}
+
+// ListRegionalClusters is for the platform-only CI inventory endpoint.
+func (c *Client) ListRegionalClusters(ctx context.Context) ([]seaplanev1alpha1.Cluster, error) {
+	var clusters seaplanev1alpha1.ClusterList
+	if err := c.client.List(ctx, &clusters); err != nil {
+		return nil, err
+	}
+	return clusters.Items, nil
+}
+
 // UpdateCluster CAS-updates a cluster the caller owns; it never moves ownership.
 func (c *Client) UpdateCluster(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
 	if err := validateOwnedSnapshot(ctx, cluster); err != nil {

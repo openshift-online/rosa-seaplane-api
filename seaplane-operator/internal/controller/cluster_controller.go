@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	configv1 "github.com/openshift/api/config/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1292,20 +1293,13 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 		log.V(1).Info("ReadDesire status not yet available", "error", readErr)
 	}
 
-	var hc struct {
-		Status struct {
-			Conditions []metav1.Condition `json:"conditions"`
-			Version    struct {
-				History []struct {
-					Version string `json:"version"`
-				} `json:"history"`
-			} `json:"version"`
-			ControlPlaneEndpoint hypershiftv1beta1.APIEndpoint `json:"controlPlaneEndpoint"`
-		} `json:"status"`
-	}
+	var hc *hypershiftv1beta1.HostedCluster
 	if readStatus != nil && readStatus.KubeContent != nil {
-		if err := json.Unmarshal(readStatus.KubeContent.Raw, &hc); err != nil {
+		var observed hypershiftv1beta1.HostedCluster
+		if err := json.Unmarshal(readStatus.KubeContent.Raw, &observed); err != nil {
 			log.Error(err, "Failed to unmarshal HostedCluster status")
+		} else {
+			hc = &observed
 		}
 	}
 
@@ -1322,7 +1316,10 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 			meta.SetStatusCondition(&latest.Status.Conditions, syncedCond)
 		}
 
-		if readStatus != nil && readStatus.KubeContent != nil {
+		available := meta.FindStatusCondition(latest.Status.Conditions, "Available")
+		// A delayed read of an older HostedCluster generation must not
+		// replace current health, especially when a pin returns to an old image.
+		if hc != nil && (available == nil || hc.Generation == 0 || available.ObservedGeneration <= hc.Generation) {
 			for _, cond := range hc.Status.Conditions {
 				if cond.Type == "Available" || cond.Type == "Degraded" {
 					meta.SetStatusCondition(&latest.Status.Conditions, cond)
@@ -1331,9 +1328,7 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 			if hc.Status.ControlPlaneEndpoint.Host != "" {
 				latest.Status.ControlPlaneEndpoint = hc.Status.ControlPlaneEndpoint
 			}
-			if len(hc.Status.Version.History) > 0 {
-				latest.Status.Version = hc.Status.Version.History[0].Version
-			}
+			observeClusterRelease(&latest.Status, hc)
 		}
 
 		if meta.IsStatusConditionTrue(latest.Status.Conditions, "Available") &&
@@ -1347,6 +1342,45 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 	}); err != nil {
 		log.Error(err, "Failed to update cluster status from DynamoDB feedback")
 	}
+}
+
+func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) {
+	observed := hc.Status.Version
+	if observed == nil || len(observed.History) == 0 {
+		status.CompletedRelease = nil
+		return
+	}
+	for _, entry := range observed.History {
+		if entry.State == configv1.CompletedUpdate || entry.State == "" {
+			status.Version = entry.Version
+			break
+		}
+	}
+	head := observed.History[0]
+	if head.State != configv1.CompletedUpdate || head.Image == "" || head.CompletionTime == nil ||
+		(observed.ObservedGeneration != 0 && observed.ObservedGeneration != hc.Generation) {
+		status.CompletedRelease = nil
+		return
+	}
+	available := meta.FindStatusCondition(hc.Status.Conditions, "Available")
+	degraded := meta.FindStatusCondition(hc.Status.Conditions, "Degraded")
+	release := &seaplanev1alpha1.CompletedRelease{
+		ChannelRelease:     seaplanev1alpha1.ChannelRelease{Version: head.Version, Image: head.Image},
+		ObservedGeneration: observed.ObservedGeneration,
+		CompletedAt:        head.CompletionTime,
+	}
+	if available != nil && available.Status == metav1.ConditionTrue && (degraded == nil || degraded.Status == metav1.ConditionFalse) {
+		release.Healthy = true
+		healthySince := *head.CompletionTime
+		if available.LastTransitionTime.After(healthySince.Time) {
+			healthySince = available.LastTransitionTime
+		}
+		if degraded != nil && degraded.LastTransitionTime.After(healthySince.Time) {
+			healthySince = degraded.LastTransitionTime
+		}
+		release.HealthySince = &healthySince
+	}
+	status.CompletedRelease = release
 }
 
 func (r *ClusterReconciler) setSyncedCondition(ctx context.Context, cluster *seaplanev1alpha1.Cluster, cond metav1.Condition) {

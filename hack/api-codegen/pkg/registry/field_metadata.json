@@ -190,6 +190,12 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
+    "fieldPath": "spec.channel",
+    "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
     "fieldPath": "spec.creatorARN",
     "writeMode": "service-set",
     "hidden": true,
@@ -199,6 +205,13 @@
   {
     "fieldPath": "spec.deleteProtection",
     "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.disableUpgrades",
+    "writeMode": "mutable",
+    "featureGate": "ClusterUpgradeTestControls",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
@@ -820,6 +833,13 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
+    "fieldPath": "spec.installPinVersion",
+    "writeMode": "immutable",
+    "featureGate": "ClusterUpgradeTestControls",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
     "fieldPath": "spec.oidcConfigId",
     "writeMode": "immutable",
     "ownerType": "Cluster",
@@ -841,6 +861,36 @@
     "fieldPath": "spec.tags",
     "writeMode": "mutable",
     "resettable": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.upgradeAcknowledgements",
+    "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.completedRelease",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.eolNotice",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.upgrade",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.upgradeStarts",
+    "hidden": true,
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },

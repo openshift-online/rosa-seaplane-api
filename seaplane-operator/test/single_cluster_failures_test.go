@@ -1,0 +1,243 @@
+package integration
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+var _ = Describe("Single-cluster non-happy paths", func() {
+	It("withholds a release for missing CI, failed CI, and Cincinnati exclusions", func(ctx SpecContext) {
+		s := newUpgradeScenario(ctx)
+		s.publish("baseline", initialFleetVersion)
+		s.install("")
+
+		By("Publishing the new payload before CI has passed")
+		evidence := s.fixture.CIEvidence[targetFleetVersion]
+		delete(s.fixture.CIEvidence, targetFleetVersion)
+		s.publish("published", initialFleetVersion)
+		s.reconcile()
+		s.expectCluster("CI missing", initialFleetVersion, initialFleetVersion, "", 0)
+		failed := evidence
+		failed.Passed = false
+		s.fixture.CIEvidence[targetFleetVersion] = failed
+		s.publish("published", initialFleetVersion)
+		s.reconcile()
+		s.expectCluster("CI failed", initialFleetVersion, initialFleetVersion, "", 0)
+
+		By("Passing CI while Cincinnati excludes the payload")
+		s.fixture.CIEvidence[targetFleetVersion] = evidence
+		channel := s.publish("excluded", initialFleetVersion)
+		Expect(channel.ExcludedVersions).To(ConsistOf(targetFleetVersion))
+		s.reconcile()
+		s.expectCluster("Excluded after CI passed", initialFleetVersion, initialFleetVersion, "", 0)
+		s.expectGauge("seaplane_channel_excluded_version", 1)
+
+		By("Raising the GitOps minimum to the excluded release")
+		s.fixture.GitOps.Rules[0].MinVersion = targetFleetVersion
+		s.publish("excluded", initialFleetVersion)
+		s.reconcile()
+		s.expectGauge("seaplane_channel_hotfix_floor_unavailable", 1)
+		s.expectCluster("Unmet hotfix floor keeps the normal default", initialFleetVersion, initialFleetVersion, "", 0)
+
+		By("Backing off past the oldest listed release")
+		s.fixture.GitOps.Rules[0].ZOffset = 2
+		s.publish("excluded", "")
+		s.reconcile()
+		s.expectGauge("seaplane_channel_hotfix_floor_unavailable", 1)
+		s.expectCluster("No usable default", initialFleetVersion, initialFleetVersion, "", 0)
+		s.expectSlot("")
+		result := postWalkthroughCluster(ctx, newTestCluster("no-default"), s.stream.Name)
+		Expect(result.Code).To(Equal(http.StatusUnprocessableEntity), result.Body.String())
+		Expect(result.Body.String()).To(ContainSubstring("channel has no installable default release"))
+		s.log("Install with no default returned HTTP %d.", result.Code)
+
+		By("Restoring the release and completing the upgrade")
+		s.fixture.GitOps.Rules[0].ZOffset = 0
+		s.startUpgrade()
+		s.expectGauge("seaplane_channel_hotfix_floor_unavailable", 0)
+		s.advance(s.mock.behavior.upgradeAfter)
+		s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.advance(s.soak)
+		s.reconcile()
+		s.expectStable(targetFleetVersion)
+
+		By("Excluding the running release and confirming the lower default does not downgrade it")
+		s.fixture.GitOps.Rules[0].MinVersion = ""
+		s.publish("excluded", initialFleetVersion)
+		s.reconcile()
+		s.expectStable(targetFleetVersion)
+		s.expectSlot("")
+	}, SpecTimeout(2*time.Minute))
+
+	It("holds a stalled or failed upgrade through stale feedback and restart", func(ctx SpecContext) {
+		s := newUpgradeScenario(ctx)
+		s.publish("baseline", initialFleetVersion)
+		s.install("failed-then-recovered")
+		installed := s.mock.hosted.DeepCopy()
+		s.startUpgrade()
+
+		By("Replaying the old completion at the timeout and restarting the scheduler")
+		s.advance(s.upgrades.SuccessfulTimeout)
+		Expect(s.sim.writeStatus(ctx, s.mock.readID, installed)).To(Succeed())
+		s.startScheduler()
+		s.reconcile()
+		s.expectCluster("Stalled after restart and stale completion", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
+		s.expectGauge("seaplane_channel_upgrades_stuck", 1)
+		s.expectSlot(targetFleetVersion)
+
+		By("Reporting failure, then a valid completion for the target")
+		s.advance(10 * time.Second)
+		s.awaitStatus(initialFleetVersion, hostedFailed, s.mock.hosted.Generation)
+		s.reconcile()
+		s.expectCluster("Failed", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
+		s.expectGauge("seaplane_channel_upgrades_stuck", 1)
+		s.expectSlot(targetFleetVersion)
+		s.advance(35 * time.Second)
+		s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.expectCluster("Recovered and healthy", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
+		s.expectSlot(targetFleetVersion)
+		s.reconcile()
+		s.expectGauge("seaplane_channel_upgrades_stuck", 0)
+		s.advance(s.soak)
+		s.reconcile()
+		s.expectStable(targetFleetVersion)
+		s.expectSlot("")
+	}, SpecTimeout(2*time.Minute))
+
+	It("restarts the soak after the target loses health", func(ctx SpecContext) {
+		s := newUpgradeScenario(ctx)
+		s.publish("baseline", initialFleetVersion)
+		s.install("interrupted-soak")
+		s.startUpgrade()
+		s.advance(15 * time.Second)
+		s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.expectCluster("First healthy completion", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
+
+		By("Losing health halfway through the soak")
+		s.advance(30 * time.Second)
+		s.awaitStatus(targetFleetVersion, hostedUnhealthy, s.mock.hosted.Generation)
+		s.reconcile()
+		s.reconcile()
+		s.expectCluster("Soak interrupted", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
+		s.expectGauge("seaplane_channel_upgrades_soak_stuck", 1)
+		s.expectSlot(targetFleetVersion)
+
+		By("Recovering at the original soak deadline and waiting a fresh full soak")
+		s.advance(30 * time.Second)
+		s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.advance(s.soak - time.Second)
+		s.reconcile()
+		s.expectCluster("One second left in the new soak", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
+		s.expectGauge("seaplane_channel_upgrades_soak_stuck", 1)
+		s.expectSlot(targetFleetVersion)
+		s.advance(time.Second)
+		s.reconcile()
+		s.expectStable(targetFleetVersion)
+		s.expectGauge("seaplane_channel_upgrades_soak_stuck", 0)
+		s.expectSlot("")
+	}, SpecTimeout(2*time.Minute))
+
+	It("keeps the active target for an unresolved pin and replaces it for a valid pin", func(ctx SpecContext) {
+		s := newUpgradeScenario(ctx)
+		s.publish("baseline", initialFleetVersion)
+		s.install("")
+		previousInstall := s.mock.hosted.DeepCopy()
+		s.startUpgrade()
+		s.advance(time.Second)
+
+		By("Applying a pin with no known image during the upgrade")
+		s.pin("4.20.99")
+		s.reconcile()
+		s.expectCluster("Unknown pin", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
+		s.expectGauge("seaplane_cluster_upgrade_target_unresolved", 1)
+		s.expectSlot(targetFleetVersion)
+
+		By("Pinning the prior payload and proving the old install cannot complete the new attempt")
+		s.pin(initialFleetVersion)
+		s.reconcile()
+		s.awaitDesire(initialFleetVersion)
+		s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.hosted.Generation)
+		Expect(s.sim.writeStatus(ctx, s.mock.readID, previousInstall)).To(Succeed())
+		s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.hosted.Generation)
+		s.reconcile()
+		s.expectCluster("Retargeted in the same slot", initialFleetVersion, initialFleetVersion, initialFleetVersion, 1)
+		s.expectGauge("seaplane_cluster_upgrade_target_unresolved", 0)
+		s.expectSlot(initialFleetVersion)
+		s.advance(s.mock.behavior.upgradeAfter)
+		s.awaitStatus(initialFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.advance(s.soak)
+		s.reconcile()
+		s.expectStable(initialFleetVersion)
+		s.expectSlot("")
+
+		By("Removing the pin to resume automatic rollout")
+		s.pin("")
+		s.reconcile()
+		s.expectCluster("Automatic rollout resumed", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
+		s.expectGauge("seaplane_cluster_pin_active", 0)
+		s.expectSlot(targetFleetVersion)
+		s.awaitDesire(targetFleetVersion)
+		s.advance(s.mock.behavior.upgradeAfter)
+		s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+		s.reconcile()
+		s.advance(s.soak)
+		s.reconcile()
+		s.expectStable(targetFleetVersion)
+		s.expectSlot("")
+	}, SpecTimeout(2*time.Minute))
+})
+
+func (s *upgradeScenario) startUpgrade() {
+	s.publish("published", targetFleetVersion)
+	s.reconcile()
+	s.expectCluster("Targeted", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
+	s.awaitDesire(targetFleetVersion)
+	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.hosted.Generation)
+}
+
+func (s *upgradeScenario) pin(version string) {
+	Expect(s.inputs.apply(s.ctx, fleetFixtureStep{Pin: &fleetPin{Version: version}}, k8sClient, s.cluster)).To(Succeed())
+}
+
+func (s *upgradeScenario) expectGauge(name string, want float64) {
+	families, err := s.registry.Gather()
+	Expect(err).NotTo(HaveOccurred())
+	var value float64
+	for _, family := range families {
+		if family.GetName() == name {
+			for _, metric := range family.Metric {
+				value += metric.GetGauge().GetValue()
+			}
+		}
+	}
+	Expect(value).To(Equal(want), name)
+	s.log("%s=%g", name, value)
+}
+
+func (s *upgradeScenario) expectSlot(version string) {
+	var index api.Index
+	Expect(client.IgnoreNotFound(k8sClient.Get(s.ctx, client.ObjectKey{Namespace: "seaplane-upgrades", Name: "regional-capacity"}, &index))).To(Succeed())
+	var claims map[string]api.ClusterUpgrade
+	if value := index.Annotations["seaplane.io/upgrade-reservations"]; value != "" {
+		Expect(json.Unmarshal([]byte(value), &claims)).To(Succeed())
+	}
+	if version == "" {
+		Expect(claims).To(BeEmpty())
+		s.log("No regional slot held.")
+		return
+	}
+	Expect(claims).To(HaveLen(1))
+	Expect(claims[string(s.readCluster().UID)].Target.Version).To(Equal(version))
+	s.log("Regional slot held for %s.", version)
+}

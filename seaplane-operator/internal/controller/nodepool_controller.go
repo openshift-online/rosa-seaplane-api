@@ -357,12 +357,14 @@ func (r *NodePoolReconciler) updateStatusFromDynamo(ctx context.Context, nodePoo
 
 	var npConditions []metav1.Condition
 	var npReplicas *int32
+	var npVersion string
 	var hasObservedStatus bool
 	if readStatus != nil && readStatus.KubeContent != nil {
 		var np struct {
 			Status struct {
 				Conditions []metav1.Condition `json:"conditions"`
 				Replicas   *int32             `json:"replicas"`
+				Version    string             `json:"version"`
 			} `json:"status"`
 		}
 		if err := json.Unmarshal(readStatus.KubeContent.Raw, &np); err != nil {
@@ -370,6 +372,7 @@ func (r *NodePoolReconciler) updateStatusFromDynamo(ctx context.Context, nodePoo
 		} else {
 			npConditions = np.Status.Conditions
 			npReplicas = np.Status.Replicas
+			npVersion = np.Status.Version
 			hasObservedStatus = true
 		}
 	}
@@ -390,6 +393,7 @@ func (r *NodePoolReconciler) updateStatusFromDynamo(ctx context.Context, nodePoo
 		}
 		if hasObservedStatus {
 			latest.Status.Replicas = npReplicas
+			latest.Status.Version = npVersion
 		}
 		if meta.IsStatusConditionTrue(latest.Status.Conditions, "Ready") {
 			latest.Status.Phase = seaplanev1alpha1.NodePoolPhaseReady

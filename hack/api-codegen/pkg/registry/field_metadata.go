@@ -223,6 +223,12 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
+		"spec.channel": {
+			FieldPath: "spec.channel",
+			WriteMode: Mutable,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
 		"spec.creatorARN": {
 			FieldPath: "spec.creatorARN",
 			WriteMode: ServiceSet,
@@ -235,6 +241,13 @@ var FieldRegistry = TypedFieldRegistry{
 			WriteMode: Mutable,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.disableUpgrades": {
+			FieldPath:   "spec.disableUpgrades",
+			WriteMode:   Mutable,
+			FeatureGate: "ClusterUpgradeTestControls",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
 		},
 		"spec.dnsReservationId": {
 			FieldPath: "spec.dnsReservationId",
@@ -853,6 +866,13 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
+		"spec.installPinVersion": {
+			FieldPath:   "spec.installPinVersion",
+			WriteMode:   Immutable,
+			FeatureGate: "ClusterUpgradeTestControls",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
+		},
 		"spec.oidcConfigId": {
 			FieldPath: "spec.oidcConfigId",
 			WriteMode: Immutable,
@@ -877,6 +897,36 @@ var FieldRegistry = TypedFieldRegistry{
 			Resettable: true,
 			OwnerType:  "Cluster",
 			OwnerGVK:   "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.upgradeAcknowledgements": {
+			FieldPath: "spec.upgradeAcknowledgements",
+			WriteMode: Mutable,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.completedRelease": {
+			FieldPath: "status.completedRelease",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.eolNotice": {
+			FieldPath: "status.eolNotice",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.upgrade": {
+			FieldPath: "status.upgrade",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.upgradeStarts": {
+			FieldPath: "status.upgradeStarts",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
 	},
 	"ClusterAuthentication": {

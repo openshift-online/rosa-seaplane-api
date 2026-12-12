@@ -42,6 +42,11 @@ app:
   # collide with. Each entry uses the HyperShift imageContentSources shape.
   serviceImageContentSources: []
 
+  # Enable only in non-production. The caller also needs its account gate.
+  clusterUpgradeTestControls: false
+  # Exact authenticated gateway principal ARNs allowed to query fleet inventory.
+  upgradeInventoryCallers: []
+
   # ECR mirror entries applied by the operator. Their sources are reserved in
   # admission so customer mirrors cannot exceed the render-time entry limit.
   ecrMirror:

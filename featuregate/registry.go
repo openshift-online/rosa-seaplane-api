@@ -4,6 +4,14 @@ import "sort"
 
 // SeaplaneFeatureGates is the canonical registry of Seaplane feature gates.
 var SeaplaneFeatureGates = map[string]FeatureGateInfo{
+	"ClusterUpgradeTestControls": {
+		Stage:       DevPreview,
+		Description: "Allow internal cluster release overrides, install pins, and suspended upgrades.",
+	},
+	"PrivateUpgradeChannels": {
+		Stage:       DevPreview,
+		Description: "Allow selection of private upgrade channels.",
+	},
 	"SeaplaneEtcdConfig": {
 		Stage:       GA,
 		Description: "Allows customers to configure etcd settings",

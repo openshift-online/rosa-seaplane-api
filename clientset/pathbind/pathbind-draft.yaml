@@ -40,7 +40,17 @@ resources:
               operations:
                 - create
                 - update
+            - path: spec.channel
+              goType: string
+              operations:
+                - create
+                - update
             - path: spec.deleteProtection
+              goType: boolean
+              operations:
+                - create
+                - update
+            - path: spec.disableUpgrades
               goType: boolean
               operations:
                 - create
@@ -374,6 +384,10 @@ resources:
               operations:
                 - create
                 - update
+            - path: spec.installPinVersion
+              goType: string
+              operations:
+                - create
             - path: spec.oidcConfigId
               goType: string
               operations:
@@ -394,6 +408,11 @@ resources:
                 - create
                 - update
               resettable: true
+            - path: spec.upgradeAcknowledgements
+              goType: array(string)
+              operations:
+                - create
+                - update
     nodePool:
         sdkType: v1alpha1.NodePool
         fields:

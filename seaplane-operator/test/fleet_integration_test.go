@@ -37,6 +37,7 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		images, versions := fleetReleaseImages(fixture)
 		cluster := newTestCluster("simulated-hcp")
+		cluster.Spec.Channel = "stable-4.20"
 		cluster.Spec.HostedCluster.Release.Image = images[initialFleetVersion]
 		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
 
@@ -71,7 +72,19 @@ var _ = Describe("Fleet simulation", func() {
 		awaitObservedRelease(initialFleetVersion)
 		installed := readSimulatedHostedCluster(specCtx, mc, mock.readID)
 
-		Expect(setFleetImage(specCtx, k8sClient, client.ObjectKeyFromObject(cluster), images[targetFleetVersion])).To(Succeed())
+		key := seaplanev1alpha1.ChannelKey(cluster.Spec.Channel)
+		channelController := &controller.ChannelReconciler{Client: k8sClient, Channels: []seaplanev1alpha1.Channel{{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name},
+			Status: seaplanev1alpha1.ChannelStatus{Default: &seaplanev1alpha1.ChannelRelease{
+				Version: targetFleetVersion, Image: images[targetFleetVersion],
+			}},
+		}}}
+		Expect(channelController.Reconcile(specCtx)).To(Succeed())
+		var published seaplanev1alpha1.Channel
+		Expect(k8sClient.Get(specCtx, key, &published)).To(Succeed())
+		Expect(published.Status.Default).To(Equal(channelController.Channels[0].Status.Default))
+		upgrade := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.clock.Now, MinReady: time.Minute}
+		Expect(upgrade.Reconcile(specCtx)).To(Succeed())
 		awaitDesiredRelease(targetFleetVersion)
 		progress := readSimulatedHostedCluster(specCtx, mc, mock.readID)
 		Expect(progress.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
@@ -93,6 +106,18 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(completed.Status.Version.History[0].Version).To(Equal(targetFleetVersion))
 		Expect(completed.Status.Version.ObservedGeneration).To(Equal(progress.Generation))
 		awaitObservedRelease(targetFleetVersion)
+		Expect(upgrade.Reconcile(specCtx)).To(Succeed())
+		var upgraded seaplanev1alpha1.Cluster
+		Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &upgraded)).To(Succeed())
+		Expect(upgraded.Spec.HostedCluster.Release.Image).To(Equal(images[targetFleetVersion]))
+		Expect(upgraded.Status.Upgrade.SuccessfulAt).NotTo(BeNil())
+		Expect(upgraded.Status.Upgrade.SoakedAt).To(BeNil())
+		Expect(sim.advance(specCtx, time.Minute)).To(Succeed())
+		restarted := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.clock.Now, MinReady: time.Minute}
+		Expect(restarted.Reconcile(specCtx)).To(Succeed())
+		Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &upgraded)).To(Succeed())
+		Expect(upgraded.Status.Upgrade.SoakedAt).NotTo(BeNil())
+		Expect(k8sClient.Delete(specCtx, &published)).To(Succeed())
 	}, SpecTimeout(time.Minute))
 
 	It("replays a 100-cluster mixed scenario twice", func(specCtx SpecContext) {
@@ -100,6 +125,87 @@ var _ = Describe("Fleet simulation", func() {
 		second := replayMixedFleet(specCtx, 100, "second")
 		Expect(second).To(Equal(first))
 	}, SpecTimeout(5*time.Minute))
+
+	It("honors the regional cap across schedulers and keeps an in-flight target through an exclusion", func(ctx SpecContext) {
+		storage := newFleetDB("managed")
+		fixture, err := loadFleetFixture()
+		Expect(err).NotTo(HaveOccurred())
+		images, _ := fleetReleaseImages(fixture)
+		fixtureReplay := newFleetFixtureReplay(fixture)
+		DeferCleanup(fixtureReplay.server.Close)
+		proof := make(map[string]controller.PromotionEvidence, len(images))
+		for version, image := range images {
+			proof[version] = controller.PromotionEvidence{Image: image, Passed: true}
+		}
+		key := seaplanev1alpha1.ChannelKey("stable-4.20")
+		catalog, err := controller.NewReleaseCatalog(controller.ReleaseCatalogConfig{
+			CincinnatiURL: fixtureReplay.server.URL, DiscoveryChannels: []string{key.Name}, Evidence: proof,
+			Rules: []controller.ReleaseChannelRule{{Match: `stable-4\.20`}},
+		}, fixtureReplay.server.Client())
+		Expect(err).NotTo(HaveOccurred())
+		publish := &controller.ChannelReconciler{Client: storage, Catalog: catalog}
+		var keys []client.ObjectKey
+		for index := range 3 {
+			cluster := newTestCluster(fmt.Sprintf("managed-%d", index))
+			cluster.Spec.Channel = key.Name
+			cluster.Spec.HostedCluster.Release.Image = images[initialFleetVersion]
+			Expect(storage.Create(ctx, cluster)).To(Succeed())
+			cluster.Status.Phase = seaplanev1alpha1.ClusterPhaseReady
+			cluster.Status.Version = initialFleetVersion
+			cluster.Status.Conditions = []metav1.Condition{{Type: "Available", Status: metav1.ConditionTrue, Reason: "Ready"}}
+			cluster.Status.CompletedRelease = &seaplanev1alpha1.CompletedRelease{
+				ChannelRelease: seaplanev1alpha1.ChannelRelease{Version: initialFleetVersion, Image: images[initialFleetVersion]}, Healthy: true,
+			}
+			Expect(storage.Status().Update(ctx, cluster)).To(Succeed())
+			keys = append(keys, client.ObjectKeyFromObject(cluster))
+		}
+		replay := func(name, want string) {
+			for _, step := range fixture.Steps {
+				if step.Name == name {
+					step.Pin = nil
+					Expect(fixtureReplay.apply(ctx, step, storage, keys[0])).To(Succeed())
+				}
+			}
+			Expect(publish.Reconcile(ctx)).To(Succeed())
+			var stream seaplanev1alpha1.Channel
+			Expect(storage.Get(ctx, key, &stream)).To(Succeed())
+			Expect(stream.Status.Default.Version).To(Equal(want))
+		}
+		replay(fixture.Steps[1].Name, targetFleetVersion)
+		scheduler := func() *controller.UpgradeReconciler {
+			return &controller.UpgradeReconciler{Client: storage, MaxConcurrent: 1}
+		}
+		var workers sync.WaitGroup
+		var results [2]error
+		for i := range results {
+			workers.Go(func() { results[i] = scheduler().Reconcile(ctx) })
+		}
+		workers.Wait()
+		Expect(results).To(Equal([2]error{}))
+		assertTargets := func(version string) client.ObjectKey {
+			var count int
+			var targeted client.ObjectKey
+			for _, key := range keys {
+				var cluster seaplanev1alpha1.Cluster
+				Expect(storage.Get(ctx, key, &cluster)).To(Succeed())
+				if cluster.Status.Upgrade != nil {
+					count++
+					targeted = key
+					Expect(cluster.Status.Upgrade.Target.Version).To(Equal(version))
+					Expect(cluster.Spec.HostedCluster.Release.Image).To(Equal(images[version]))
+				}
+			}
+			Expect(count).To(Equal(1))
+			return targeted
+		}
+		targeted := assertTargets(targetFleetVersion)
+		replay(fixture.Steps[2].Name, initialFleetVersion)
+		Expect(scheduler().Reconcile(ctx)).To(Succeed())
+		Expect(assertTargets(targetFleetVersion)).To(Equal(targeted))
+		Expect(fixtureReplay.apply(ctx, fixture.Steps[2], storage, targeted)).To(Succeed())
+		Expect(scheduler().Reconcile(ctx)).To(Succeed())
+		Expect(assertTargets(initialFleetVersion)).To(Equal(targeted))
+	}, SpecTimeout(time.Minute))
 
 	It("measures the 1000-cluster mixed scenario", func(specCtx SpecContext) {
 		if os.Getenv("SEAPLANE_FLEET_SIM_BENCHMARK") != "1" {
@@ -174,13 +280,7 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 
 	// Each run uses its own schema and DynamoDB tables. Calling the same
 	// reconciler directly makes delivery deterministic and avoids poll delays.
-	schema := "fleet_sim_" + run
-	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD=test", pgContainerName,
-		"psql", "-h", "127.0.0.1", "-U", "test", "-d", "pgruntime_test", "-v", "ON_ERROR_STOP=1", "-c", "CREATE SCHEMA "+schema)
-	Expect(err).NotTo(HaveOccurred(), "%s", output)
-	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: postgresDSN + "&search_path=" + schema})
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(closeStorage)
+	storage := newFleetDB(run)
 	managementCluster := "test-mc-fleet-" + run
 	createTables(dynamoDBCli, managementCluster)
 	reconciler := &controller.ClusterReconciler{
@@ -245,6 +345,17 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 		{hostedCompleted: 2 * group, hostedProgressing: group, hostedFailed: group, hostedUnhealthy: group},
 	}))
 	return outcomes
+}
+
+func newFleetDB(run string) client.Client {
+	schema := "fleet_sim_" + run
+	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD=test", pgContainerName,
+		"psql", "-h", "127.0.0.1", "-U", "test", "-d", "pgruntime_test", "-v", "ON_ERROR_STOP=1", "-c", "CREATE SCHEMA "+schema)
+	Expect(err).NotTo(HaveOccurred(), "%s", output)
+	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: postgresDSN + "&search_path=" + schema})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(closeStorage)
+	return storage
 }
 
 func seedFleetCluster(ctx context.Context, c client.Client, managementCluster string, index int, image string) *seaplanev1alpha1.Cluster {

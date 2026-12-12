@@ -40,6 +40,10 @@ spec:
             - --hcp-slot-count={{ required "hcpSlotCount is required" .Values.hcpSlotCount }}
             - --health-probe-bind-address=:8081
             - --metrics-bind-address=:8080
+            {{- if or .Values.upgradeChannels .Values.upgradeReleaseCatalog }}
+            - --upgrade-min-ready-duration={{ .Values.upgrades.minReadyDuration }}
+            - --upgrade-successful-timeout={{ .Values.upgrades.successfulTimeout }}
+            {{- end }}
           env:
             - name: POSTGRES_DSN
               valueFrom:
@@ -50,6 +54,18 @@ spec:
               value: {{ .Values.replicaCount | quote }}
             - name: INSTALLER_ROLE_CONFIG_FILE
               value: /etc/seaplane-operator/installer-role/config.yaml
+            {{- with .Values.upgradeChannels }}
+            - name: UPGRADE_CHANNELS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.upgradeReleaseCatalog }}
+            - name: UPGRADE_RELEASE_CATALOG
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- if or .Values.upgradeChannels .Values.upgradeReleaseCatalog }}
+            - name: MAX_CONCURRENT_UPGRADES
+              value: {{ .Values.upgrades.maxConcurrent | quote }}
+            {{- end }}
             {{- if .Values.alertmanager.url }}
             - name: ALERTMANAGER_URL
               value: {{ .Values.alertmanager.url | quote }}

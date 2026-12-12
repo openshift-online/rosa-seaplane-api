@@ -1,0 +1,245 @@
+package controller
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	"github.com/prometheus/client_golang/prometheus"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// I9 and I16 are covered by the Channel publish assertions in TestUpgradeDesignDefault.
+func TestUpgradeDesignDefaultInvariants(t *testing.T) {
+	rng := rand.New(rand.NewPCG(20, 14))
+	for trial := range 300 {
+		var releases []api.ChannelRelease
+		var excluded []string
+		proof := make(map[string]PromotionEvidence)
+		listed := make(map[string]metav1.Time)
+		for i := range rng.IntN(10) {
+			if rng.IntN(5) == 0 {
+				continue
+			}
+			release := exampleRelease(strconv.Itoa(10 + i))
+			releases = append(releases, release)
+			listed[release.Version] = metav1.NewTime(exampleEpoch.Add(-time.Duration(rng.IntN(8)) * 24 * time.Hour))
+			if rng.IntN(4) == 0 {
+				excluded = append(excluded, release.Version)
+			}
+			if rng.IntN(4) != 0 {
+				proof[release.Version] = PromotionEvidence{Image: release.Image, Passed: rng.IntN(4) != 0}
+			}
+		}
+		z, days := rng.IntN(5), rng.IntN(6)
+		floor := ""
+		if rng.IntN(2) == 0 {
+			floor = exampleRelease(strconv.Itoa(10 + rng.IntN(10))).Version
+		}
+		status := api.ChannelStatus{Releases: releases, ExcludedVersions: excluded, ListedSince: listed}
+		target, page := chooseDefaultRelease(status, proof, z, days, floor, exampleEpoch)
+		if want := floor != "" && (target == nil || target.Version < floor); page != want {
+			t.Fatalf("trial %d I12: floor %s, selected %+v, page = %t, want %t", trial, floor, target, page, want)
+		}
+		if target != nil {
+			if slices.Contains(excluded, target.Version) {
+				t.Fatalf("trial %d I10: selected excluded release %s", trial, target.Version)
+			}
+			if evidence, exists := proof[target.Version]; (exists && !evidence.Passed) || (!exists && target.Version != floor) {
+				t.Fatalf("trial %d I11: selected %s without usable evidence", trial, target.Version)
+			}
+			if floor == "" {
+				newest, chosen := releases[len(releases)-1].Version, target.Version
+				if exampleInt(t, chosen[5:]) > exampleInt(t, newest[5:])-z {
+					t.Fatalf("trial %d I13: selected %s above Z-offset %d of %v", trial, target.Version, z, releases)
+				}
+				if listed[target.Version].Time.After(exampleEpoch.Add(-time.Duration(days) * 24 * time.Hour)) {
+					t.Fatalf("trial %d I14: selected %s before the %d-day delay", trial, target.Version, days)
+				}
+			}
+		}
+		// All generated patches are two digits, so lexical order is numeric.
+		later, _ := chooseDefaultRelease(status, proof, z, days+1, floor, exampleEpoch)
+		if later != nil && (target == nil || later.Version > target.Version) {
+			t.Fatalf("trial %d I15: increasing day-offset selected %v after %v", trial, later, target)
+		}
+	}
+}
+
+func TestUpgradeDesignFleetInvariants(t *testing.T) {
+	for seed := uint64(1); seed <= 8; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			runUpgradeInvariantFleet(t, rand.New(rand.NewPCG(20, seed)))
+		})
+	}
+}
+
+func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
+	t.Helper()
+	ctx := t.Context()
+	channel := newExampleChannel(exampleChannel, "15", exampleVersions())
+	objects := []client.Object{channel}
+	for i := range 8 {
+		cluster := newExampleCluster(fmt.Sprintf("cluster-%d", i), exampleChannel, "13")
+		if i%2 == 0 {
+			cluster.Labels[api.PinVersionLabel] = exampleRelease("14").Version
+		}
+		objects = append(objects, cluster)
+	}
+	s := upgradeTimeline{channel: channel, db: exampleClient(t, objects...), now: exampleEpoch}
+	s.restart()
+	s.r.MaxConcurrent = 1 + rng.IntN(3)
+	claims := make(map[string]api.ClusterUpgrade)
+	var fleet api.ClusterList
+	starts := make(map[string]float64)
+	for tick := range 45 {
+		s.now = s.now.Add(15 * time.Second)
+		if rng.IntN(5) == 0 {
+			target := exampleVersions()[rng.IntN(3)]
+			channel.Status.Default = &target
+			if err := s.db.Status().Update(ctx, channel); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.db.List(ctx, &fleet); err != nil {
+			t.Fatal(err)
+		}
+		for i := range fleet.Items {
+			c := &fleet.Items[i]
+			if rng.IntN(12) == 0 {
+				if c.Labels == nil {
+					c.Labels = make(map[string]string)
+				}
+				if c.Labels[api.PinVersionLabel] != "" {
+					delete(c.Labels, api.PinVersionLabel)
+				} else {
+					c.Labels[api.PinVersionLabel] = exampleVersions()[rng.IntN(3)].Version
+				}
+				if err := s.db.Update(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			active, reserved := claims[string(c.UID)]
+			if !reserved {
+				continue
+			}
+			at := metav1.NewTime(s.now)
+			feedback := c.Status.CompletedRelease
+			if feedback == nil || feedback.ChannelRelease != active.Target || !feedback.Healthy {
+				if rng.IntN(3) == 0 {
+					c.Status.Version = active.Target.Version
+					c.Status.CompletedRelease = &api.CompletedRelease{ChannelRelease: active.Target, CompletedAt: &at, HealthySince: &at, Healthy: true}
+				}
+			} else if rng.IntN(5) == 0 {
+				feedback.Healthy = false
+				feedback.HealthySince = nil
+			}
+			if err := s.db.Status().Update(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		previous := claims
+		claims, _ = s.reconcile(t)
+		if len(claims) > s.r.MaxConcurrent {
+			t.Fatalf("tick %d I1: %d reservations at cap %d", tick, len(claims), s.r.MaxConcurrent)
+		}
+		if err := s.db.List(ctx, &fleet); err != nil {
+			t.Fatal(err)
+		}
+		for _, cluster := range fleet.Items {
+			uid := string(cluster.UID)
+			claim, reserved := claims[uid]
+			upgrade := cluster.Status.Upgrade
+			targeted := latestExampleCondition(cluster.Status.Conditions, api.TargetedForUpgrade)
+			if reserved != (upgrade != nil && upgrade.SoakedAt == nil) || reserved &&
+				(targeted == nil || targeted.Message != claim.Target.Version || !sameUpgrade(*upgrade, claim)) {
+				t.Fatalf("tick %d I2: reservation and active target disagree for %s", tick, uid)
+			}
+			if old, wasReserved := previous[uid]; wasReserved {
+				soaked := latestExampleCondition(cluster.Status.Conditions, api.UpgradeSuccessfulSoak)
+				if !reserved {
+					if upgrade == nil || upgrade.SoakedAt == nil || soaked == nil || soaked.Message != old.Target.Version {
+						t.Fatalf("tick %d I3: %s left the rollout without soaking %s", tick, uid, old.Target.Version)
+					}
+				}
+				if reserved && claim.Target != old.Target && cluster.Labels[api.PinVersionLabel] == "" {
+					if soaked == nil || soaked.Message != old.Target.Version || !soaked.LastTransitionTime.After(old.TargetedAt.Time) {
+						t.Fatalf("tick %d I4: %s changed its active target without a pin or soak", tick, uid)
+					}
+				}
+			}
+			if reserved && claim.PinVersion == "" && claim.Target.Version < cluster.Status.Version {
+				t.Fatalf("tick %d I5: %s targeted a downgrade from %s to %s", tick, uid, cluster.Status.Version, claim.Target.Version)
+			}
+		}
+		stalls := exampleStallSeries(t, s.reg)
+		for _, states := range stalls {
+			if states == 3 {
+				t.Fatalf("tick %d I6: stuck and soak_stuck emitted together: %v", tick, stalls)
+			}
+		}
+		values := upgradeExampleMetrics(t, s.reg)
+		for _, release := range exampleVersions() {
+			key := "seaplane_channel_upgrades_started/" + release.Version
+			if values[key] < starts[key] {
+				t.Fatalf("tick %d I7: %s fell from %g to %g", tick, key, starts[key], values[key])
+			}
+		}
+		starts = values
+		if tick%5 == 0 {
+			capacity := s.r.MaxConcurrent
+			var history api.IndexList
+			if err := s.db.List(ctx, &history, client.InNamespace(upgradeStartsNamespace)); err != nil {
+				t.Fatal(err)
+			}
+			s.restart()
+			s.r.MaxConcurrent = capacity
+			if err := s.r.Metrics.setFleet(fleet.Items, []api.Channel{*channel}, nil, nil, history.Items, s.now, s.r.SuccessfulTimeout); err != nil {
+				t.Fatal(err)
+			}
+			if restarted := exampleStallSeries(t, s.reg); !reflect.DeepEqual(stalls, restarted) {
+				t.Fatalf("tick %d I8: restart changed stalls from %v to %v", tick, stalls, restarted)
+			}
+			for _, release := range exampleVersions() {
+				key := "seaplane_channel_upgrades_started/" + release.Version
+				if after := upgradeExampleMetrics(t, s.reg)[key]; after != starts[key] {
+					t.Fatalf("tick %d I8: restart changed %s from %g to %g", tick, key, starts[key], after)
+				}
+			}
+		}
+	}
+}
+
+func exampleStallSeries(t *testing.T, reg *prometheus.Registry) map[[3]string]int {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalls := make(map[[3]string]int)
+	for _, family := range families {
+		var state int
+		switch family.GetName() {
+		case "seaplane_channel_upgrades_stuck":
+			state = 1
+		case "seaplane_channel_upgrades_soak_stuck":
+			state = 2
+		default:
+			continue
+		}
+		for _, metric := range family.Metric {
+			labels := make(map[string]string)
+			for _, label := range metric.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			stalls[[3]string{labels["uuid"], labels["channel"], labels["version"]}] |= state
+		}
+	}
+	return stalls
+}
