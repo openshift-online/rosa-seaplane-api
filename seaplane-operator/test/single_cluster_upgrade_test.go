@@ -45,14 +45,14 @@ var _ = It("runs the single-cluster upgrade walkthrough", func(ctx SpecContext) 
 
 	By("6. Watch the new release image reach the hosted control plane")
 	s.awaitDesire(targetFleetVersion)
-	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.hosted.Generation)
-	progress := readSimulatedHostedCluster(ctx, mc, s.mock.readID)
+	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
+	progress := readSimulatedHostedCluster(ctx, mc, s.mock.ReadID)
 	Expect(progress.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
 	s.log("DynamoDB delivered %s. HostedCluster history=%s.", progress.Spec.Release.Image, progress.Status.Version.History[0].State)
 
 	By("7. Observe successful completion before the soak finishes")
-	s.advance(s.mock.behavior.upgradeAfter)
-	s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+	s.advance(s.mock.Behavior.UpgradeAfter)
+	s.awaitStatus(targetFleetVersion, hostedCompleted, s.mock.Hosted.Generation)
 	s.reconcile()
 	s.expectCluster("Completed and healthy", targetFleetVersion, targetFleetVersion, targetFleetVersion, 2)
 
@@ -122,7 +122,7 @@ func newUpgradeScenario(ctx SpecContext) *upgradeScenario {
 func (s *upgradeScenario) startScheduler() {
 	s.registry = prometheus.NewRegistry()
 	s.upgrades = controller.UpgradeReconciler{
-		Client: k8sClient, Clock: s.sim.clock.Now, MaxConcurrent: 1, MinReady: s.soak,
+		Client: k8sClient, Clock: s.sim.Clock.Now, MaxConcurrent: 1, MinReady: s.soak,
 		SuccessfulTimeout: time.Duration(s.fixture.Timeout) * time.Second,
 		Metrics:           controller.NewUpgradeMetrics(s.registry),
 	}
@@ -141,7 +141,7 @@ func (s *upgradeScenario) publish(snapshot, want string) api.ChannelStatus {
 	config.CincinnatiURL, config.Evidence = s.inputs.server.URL, s.fixture.CIEvidence
 	catalog, err := controller.NewReleaseCatalog(config, s.inputs.server.Client())
 	Expect(err).NotTo(HaveOccurred())
-	channels := &controller.ChannelReconciler{Client: k8sClient, Catalog: catalog, Clock: s.sim.clock.Now}
+	channels := &controller.ChannelReconciler{Client: k8sClient, Catalog: catalog, Clock: s.sim.Clock.Now}
 	Expect(channels.Reconcile(s.ctx)).To(Succeed())
 	return s.expectChannel(s.stream, want)
 }
@@ -183,24 +183,24 @@ func (s *upgradeScenario) finishInstall(response *httptest.ResponseRecorder, pro
 	if profile != "" {
 		events, ok := s.fixture.Events[profile]
 		Expect(ok).To(BeTrue(), "missing HostedCluster event profile %q", profile)
-		behavior.releases = map[string][]hostedStatusEvent{targetFleetVersion: {}}
+		behavior.Releases = map[string][]hostedStatusEvent{targetFleetVersion: {}}
 		for _, event := range events {
-			behavior.releases[targetFleetVersion] = append(behavior.releases[targetFleetVersion],
-				hostedStatusEvent{after: time.Duration(event.AfterSeconds) * time.Second, phase: event.Phase})
+			behavior.Releases[targetFleetVersion] = append(behavior.Releases[targetFleetVersion],
+				hostedStatusEvent{After: time.Duration(event.AfterSeconds) * time.Second, Phase: event.Phase})
 		}
 	}
-	s.mock = s.sim.addCluster(string(cluster.UID), behavior)
+	s.mock = s.sim.AddCluster(string(cluster.UID), behavior)
 	s.awaitDesire(initialFleetVersion)
-	s.advance(behavior.installAfter)
-	s.awaitStatus(initialFleetVersion, hostedCompleted, s.mock.hosted.Generation)
+	s.advance(behavior.InstallAfter)
+	s.awaitStatus(initialFleetVersion, hostedCompleted, s.mock.Hosted.Generation)
 	s.expectCluster("Installed", initialFleetVersion, initialFleetVersion, "", 0)
 }
 
 func (s *upgradeScenario) awaitDesire(version string) {
 	Eventually(func(g Gomega) {
-		g.Expect(s.sim.observeDesires(s.ctx)).To(Succeed())
-		g.Expect(s.mock.hosted).NotTo(BeNil())
-		g.Expect(s.mock.hosted.Spec.Release.Image).To(Equal(s.images[version]))
+		g.Expect(s.sim.ObserveDesires(s.ctx)).To(Succeed())
+		g.Expect(s.mock.Hosted).NotTo(BeNil())
+		g.Expect(s.mock.Hosted.Spec.Release.Image).To(Equal(s.images[version]))
 	}).WithContext(s.ctx).Should(Succeed())
 }
 
@@ -217,7 +217,7 @@ func (s *upgradeScenario) awaitStatus(version string, phase hostedPhase, generat
 }
 
 func (s *upgradeScenario) advance(duration time.Duration) {
-	Expect(s.sim.advance(s.ctx, duration)).To(Succeed())
+	Expect(s.sim.Advance(s.ctx, duration)).To(Succeed())
 }
 
 func (s *upgradeScenario) reconcile() {

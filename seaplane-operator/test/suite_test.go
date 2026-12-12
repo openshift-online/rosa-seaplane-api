@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	dynamodbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	seaplanedb "github.com/openshift-online/rosa-seaplane-api/seaplane-db"
@@ -33,6 +32,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
 	dynamo "github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo/statusstream"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/fleetsim"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/silence"
@@ -390,50 +390,5 @@ func removeContainer(tool, name string) {
 }
 
 func createTables(db *dynamodb.Client, managementCluster string) {
-	suffixes := []string{"-applydesires", "-readdesires"}
-	prefixes := []string{dynamo.SpecsPrefix(managementCluster), dynamo.StatusPrefix(managementCluster)}
-
-	for _, prefix := range prefixes {
-		for _, suffix := range suffixes {
-			tableName := prefix + suffix
-			input := &dynamodb.CreateTableInput{
-				TableName: aws.String(tableName),
-				AttributeDefinitions: []dynamodbtypes.AttributeDefinition{
-					{
-						AttributeName: aws.String("documentID"),
-						AttributeType: dynamodbtypes.ScalarAttributeTypeS,
-					},
-					{
-						AttributeName: aws.String("shard"),
-						AttributeType: dynamodbtypes.ScalarAttributeTypeS,
-					},
-					{
-						AttributeName: aws.String("updateTime"),
-						AttributeType: dynamodbtypes.ScalarAttributeTypeS,
-					},
-				},
-				KeySchema: []dynamodbtypes.KeySchemaElement{
-					{
-						AttributeName: aws.String("documentID"),
-						KeyType:       dynamodbtypes.KeyTypeHash,
-					},
-				},
-				GlobalSecondaryIndexes: []dynamodbtypes.GlobalSecondaryIndex{
-					{
-						IndexName: aws.String("updateTime-index"),
-						KeySchema: []dynamodbtypes.KeySchemaElement{
-							{AttributeName: aws.String("shard"), KeyType: dynamodbtypes.KeyTypeHash},
-							{AttributeName: aws.String("updateTime"), KeyType: dynamodbtypes.KeyTypeRange},
-						},
-						Projection: &dynamodbtypes.Projection{
-							ProjectionType: dynamodbtypes.ProjectionTypeAll,
-						},
-					},
-				},
-				BillingMode: dynamodbtypes.BillingModePayPerRequest,
-			}
-			_, err := db.CreateTable(context.Background(), input)
-			Expect(err).NotTo(HaveOccurred(), "create table %s", tableName)
-		}
-	}
+	Expect(fleetsim.CreateTables(ctx, db, managementCluster)).To(Succeed())
 }

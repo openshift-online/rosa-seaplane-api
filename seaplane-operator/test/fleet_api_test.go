@@ -8,11 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	dbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	. "github.com/onsi/gomega"
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
@@ -20,6 +15,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/handlers"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/fleetsim"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -78,47 +74,8 @@ func serveWalkthroughRequest(cluster *api.Cluster, handler http.HandlerFunc, req
 	return result
 }
 
-// Seed the grant in DynamoDB Local so the walkthrough uses the API's
-// real Cedar authorizer and Postgres write path.
 func seedFleetAuthorizer(ctx context.Context, account, arn, content string) *authz.Service {
-	prefix := "fleet-api-" + uuid.NewString()
-	config := authz.ServiceConfig{PolicyTable: prefix + "-policies", GlobalTable: prefix + "-global", RegionalTable: prefix + "-regional"}
-	for _, table := range []string{config.PolicyTable, config.GlobalTable, config.RegionalTable} {
-		_, err := dynamoDBCli.CreateTable(ctx, &dynamodb.CreateTableInput{
-			TableName: aws.String(table), BillingMode: dbtypes.BillingModePayPerRequest,
-			AttributeDefinitions: []dbtypes.AttributeDefinition{
-				{AttributeName: aws.String("pk"), AttributeType: dbtypes.ScalarAttributeTypeS},
-				{AttributeName: aws.String("sk"), AttributeType: dbtypes.ScalarAttributeTypeS},
-			},
-			KeySchema: []dbtypes.KeySchemaElement{
-				{AttributeName: aws.String("pk"), KeyType: dbtypes.KeyTypeHash},
-				{AttributeName: aws.String("sk"), KeyType: dbtypes.KeyTypeRange},
-			},
-		})
-		Expect(err).NotTo(HaveOccurred())
-	}
-	const id = "fleet-api-walkthrough"
-	policy := authz.StoredPolicy{
-		ID: id, OwnerAccountID: account, Revision: uuid.NewString(), Kind: authz.CustomPolicy,
-		Content: content,
-	}
-	attachment := authz.StoredAttachment{
-		ID: id, OwnerAccountID: account, Revision: uuid.NewString(),
-		AttachmentSpec: authz.AttachmentSpec{
-			Policy: authz.PolicyRef{ID: id, Kind: authz.CustomPolicy}, Scope: authz.GlobalScope, PrincipalARN: arn,
-		},
-	}
-	seed := func(table, pk, sk, revision string, record any) {
-		payload, err := json.Marshal(record)
-		Expect(err).NotTo(HaveOccurred())
-		item, err := attributevalue.MarshalMap(map[string]string{"pk": pk, "sk": sk, "revision": revision, "record": string(payload)})
-		Expect(err).NotTo(HaveOccurred())
-		_, err = dynamoDBCli.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String(table), Item: item})
-		Expect(err).NotTo(HaveOccurred())
-	}
-	seed(config.PolicyTable, "ACCOUNT#"+account, "POLICY#"+id, policy.Revision, policy)
-	seed(config.GlobalTable, "ACCOUNT#"+account+"#EXACT#"+arn, "ATTACHMENT#"+id, attachment.Revision, attachment)
-	authorizer, err := authz.NewService(dynamoDBCli, config, "us-east-1")
+	service, err := fleetsim.SeedAuthorizer(ctx, dynamoDBCli, account, arn, content)
 	Expect(err).NotTo(HaveOccurred())
-	return authorizer
+	return service
 }

@@ -1,5 +1,5 @@
 .PHONY: help build test test-unit test-integration lint clean \
-	build-seaplane-db build-operator build-api build-api-codegen \
+	build-seaplane-db build-operator build-api build-api-codegen upgrade-lab \
 	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
@@ -42,6 +42,7 @@ ROSA_SKIP       ?=
 ROSA_LABEL_FILTER ?=
 
 CONTAINER_ENGINE ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
+UPGRADE_LAB_PORT ?= 8086
 
 TOOLS_DIR        := ./hack/tools
 TOOLS_BIN_DIR    := $(TOOLS_DIR)/bin
@@ -125,6 +126,7 @@ help:
 	@echo "  test-e2e-rosa-cli    E2E rosa CLI (clones rosa repo, builds CLI, runs seaplane tests)"
 	@echo "                       Supports ROSA_FOCUS, ROSA_SKIP, ROSA_LABEL_FILTER"
 	@echo "  test-e2e-platform-monitoring  E2E monitoring"
+	@echo "  upgrade-lab          Run the interactive upgrade simulator locally"
 	@echo ""
 	@echo "Code Quality:"
 	@echo "  lint                 golangci-lint on all modules"
@@ -166,6 +168,9 @@ build-seaplane-db:
 build-operator:
 	cd seaplane-operator && go build -o ../bin/manager ./cmd/manager
 	cd seaplane-operator && go build -o ../bin/compactor ./cmd/compactor
+
+upgrade-lab:
+	go -C seaplane-operator run ./cmd/upgrade-lab -port "$(UPGRADE_LAB_PORT)" -container-engine "$(CONTAINER_ENGINE)"
 
 build-api:
 	cd seaplane-api && go build -o ../bin/rosa-seaplane-api ./cmd

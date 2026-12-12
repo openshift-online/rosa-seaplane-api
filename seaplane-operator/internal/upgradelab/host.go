@@ -1,0 +1,181 @@
+package upgradelab
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo/statusstream"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+)
+
+// labHost serves the same address across runs. Reset prepares isolated
+// storage before replacing the active run, so a failed start preserves it.
+type labHost struct {
+	ctx       context.Context
+	address   string
+	engine    string
+	logger    *slog.Logger
+	requests  sync.RWMutex
+	active    atomic.Pointer[labRun]
+	resetting atomic.Bool
+	failures  chan runFailure
+}
+
+type labRun struct {
+	services *localServices
+	lab      *lab
+	handler  http.Handler
+	manager  manager.Manager
+	stream   *statusstream.Manager
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+type runFailure struct {
+	run *labRun
+	err error
+}
+
+func (h *labHost) base() string { return "http://" + h.address }
+
+func (h *labHost) prepare(ctx context.Context) (*labRun, error) {
+	services := &localServices{engine: h.engine}
+	if err := services.start(ctx); err != nil {
+		services.close()
+		return nil, err
+	}
+	lab, mgr, stream, err := newLab(ctx, h.base(), services, h.logger)
+	if err != nil {
+		services.close()
+		return nil, err
+	}
+	lab.monitor, err = startMonitoring(ctx, services, lab.serveMetrics)
+	if err != nil {
+		services.close()
+		return nil, err
+	}
+	return &labRun{services: services, lab: lab, handler: lab.routes(), manager: mgr, stream: stream}, nil
+}
+
+func (run *labRun) start(parent context.Context, failures chan<- runFailure) {
+	ctx, cancel := context.WithCancel(parent)
+	run.cancel = cancel
+	run.done = make(chan struct{})
+	go func() {
+		defer close(run.done)
+		var workers sync.WaitGroup
+		workers.Go(func() {
+			if err := run.manager.Start(ctx); err != nil && ctx.Err() == nil {
+				select {
+				case failures <- runFailure{run: run, err: err}:
+				case <-ctx.Done():
+				}
+			}
+			cancel()
+		})
+		workers.Go(func() { run.stream.Run(ctx, time.Second) })
+		workers.Go(func() { run.lab.run(ctx) })
+		workers.Go(func() { run.lab.monitor.trackAlerts(ctx) })
+		workers.Wait()
+	}()
+}
+
+func (run *labRun) close() {
+	if run.cancel != nil {
+		run.cancel()
+		select {
+		case <-run.done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	_ = run.lab.monitor.scraper.Close()
+	run.services.close()
+}
+
+func (h *labHost) close() {
+	h.requests.Lock()
+	run := h.active.Swap(nil)
+	h.requests.Unlock()
+	if run != nil {
+		run.close()
+	}
+}
+
+func (h *labHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// All edits are confined to this loopback origin.
+	if r.Host != h.address || (r.Method == http.MethodPost && r.Header.Get("Origin") != "" && r.Header.Get("Origin") != h.base()) {
+		http.Error(w, "use the lab's loopback address", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost && r.URL.Path == "/lab/reset" {
+		h.reset(w, r)
+		return
+	}
+	// The catalog reads these routes while its controller holds the run
+	// mutex. Leave them available while reset waits for other requests.
+	if r.URL.Path != graphPath && r.URL.Path != evidencePath {
+		h.requests.RLock()
+		defer h.requests.RUnlock()
+	}
+	run := h.active.Load()
+	if run == nil {
+		reject(w, http.StatusServiceUnavailable, fmt.Errorf("the lab is stopping"))
+		return
+	}
+	if r.Method == http.MethodPost && h.resetting.Load() {
+		reject(w, http.StatusConflict, fmt.Errorf("wait for the reset to finish"))
+		return
+	}
+	run.handler.ServeHTTP(w, r)
+}
+
+func (h *labHost) reset(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if err := decode(w, r, &request); err != nil {
+		reject(w, http.StatusBadRequest, err)
+		return
+	}
+	if !request.Confirmed {
+		reject(w, http.StatusBadRequest, fmt.Errorf("confirm that you want to delete the current run"))
+		return
+	}
+	if !h.resetting.CompareAndSwap(false, true) {
+		reject(w, http.StatusConflict, fmt.Errorf("the lab is already resetting"))
+		return
+	}
+	defer h.resetting.Store(false)
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(h.ctx, cancel)
+	defer stop()
+	next, err := h.prepare(ctx)
+	if err != nil {
+		reject(w, http.StatusServiceUnavailable, fmt.Errorf("could not start a fresh run: %w", err))
+		return
+	}
+
+	h.requests.Lock()
+	old := h.active.Load()
+	if err := ctx.Err(); err != nil || old == nil {
+		h.requests.Unlock()
+		next.close()
+		reject(w, http.StatusServiceUnavailable, fmt.Errorf("reset was interrupted"))
+		return
+	}
+	old.cancel()
+	h.active.Store(next)
+	next.start(h.ctx, h.failures)
+	h.requests.Unlock()
+
+	old.close()
+	respond(w, http.StatusOK, map[string]string{"message": "Run reset"})
+}

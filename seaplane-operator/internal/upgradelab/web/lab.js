@@ -1,0 +1,589 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const clockFormat = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false});
+const versionOrder = new Intl.Collator(undefined, {numeric: true});
+let state = {channels: [], clusters: [], policies: {}, settings: {}};
+let currentTab = "fleet";
+let selectedCluster = "";
+let releases = [];
+let loadedReleaseChannel = "";
+let releaseRequest = 0;
+let fleetSignature = "";
+let toastTimer;
+let detailSignature = "";
+let stateRequest = 0;
+let renderedRequest = 0;
+let provisionDefault;
+let resetting = false;
+let monitoringRequest = 0;
+let alertSignature = "";
+let metricSignature = "";
+let metrics = [];
+
+function el(tag, value = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function badge(text, variant = "") {
+  return el("span", text, variant ? "badge " + variant : "badge");
+}
+
+function cell(row, value, className = "") {
+  const td = el("td", "", className);
+  if (value instanceof Node) td.append(value);
+  else td.textContent = value;
+  row.append(td);
+  return td;
+}
+
+function button(label, className, handler) {
+  const control = el("button", label, className);
+  control.type = "button";
+  control.addEventListener("click", handler);
+  return control;
+}
+
+function csv(value) { return value.split(",").map(item => item.trim()).filter(Boolean); }
+
+function displayTime(timestamp) {
+  const value = new Date(timestamp);
+  if (value.getUTCFullYear() > 2000) return clockFormat.format(value);
+  return "—";
+}
+
+function notify(message, failed = false) {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.classList.toggle("bad", failed);
+  toast.hidden = false;
+  if (toast.showPopover) {
+    toast.setAttribute("popover", "manual");
+    if (!toast.matches(":popover-open")) toast.showPopover();
+  }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
+    toast.hidden = true;
+  }, failed ? 7500 : 3600);
+}
+
+async function request(path, data) {
+  const options = data === undefined ? {} : {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data),
+  };
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body;
+    try { message = JSON.parse(body).error || body; } catch { /* plain HTTP error */ }
+    throw new Error(message.trim() || response.statusText);
+  }
+  return response.json();
+}
+
+async function perform(data, control) {
+  if (control) control.disabled = true;
+  try {
+    const result = await request("/lab/action", data);
+    notify(result.message);
+    await refreshState();
+    return true;
+  } catch (error) {
+    notify(error.message, true);
+    return false;
+  } finally {
+    if (control) control.disabled = false;
+  }
+}
+
+function fillChannelOptions(select, preferred = "stable-4.20") {
+  const names = state.channels.map(channel => channel.name);
+  const signature = names.join(",");
+  if (select.dataset.options === signature) return;
+  const previous = select.value;
+  select.replaceChildren(...names.map(name => new Option(name, name)));
+  select.value = names.includes(previous) ? previous : names.includes(preferred) ? preferred : names[0] || "";
+  select.dataset.options = signature;
+}
+
+function channelRow(name) { return state.channels.find(channel => channel.name === name); }
+
+async function refreshState() {
+  const id = ++stateRequest;
+  const next = await request("/lab/state");
+  if (id < renderedRequest) return;
+  renderedRequest = id;
+  if (state.runId && state.runId !== next.runId) {
+    provisionDefault = undefined;
+    alertSignature = metricSignature = "";
+    if ($("details").open) $("details").close();
+    if ($("timing").open) $("timing").close();
+  }
+  state = {...next, channels: next.channels || [], clusters: next.clusters || [], policies: next.policies || {}};
+  renderState();
+}
+
+function renderState() {
+  $("clock-time").textContent = state.ready ? displayTime(state.now) : "Starting…";
+  $("clock-toggle").textContent = state.paused ? "Resume" : "Pause";
+  $("clock-toggle").disabled = !state.ready;
+  $("clock-step").disabled = !state.ready;
+  $("fleet-size").textContent = state.ready ? state.clusters.length : "—";
+  $("stable").textContent = state.ready ? state.stable : "—";
+  $("slots").textContent = state.ready ? state.slotsUsed + " / " + state.settings.slots : "—";
+  $("revision").textContent = state.revision ? "r" + state.revision : "—";
+  $("fleet-meta").textContent = state.maxFleet ? "Local capacity · " + state.maxFleet : "Simulated clusters";
+  $("stable-meta").textContent = "Clusters with no active upgrade";
+  $("revision-meta").textContent = state.dayOffset ? state.dayOffset + " day regional offset" : "Immediate day offset";
+  $("catalog-date").textContent = state.catalogDate || "—";
+  if (state.capturedAt && state.ready) $("snapshot-note").textContent = "Cincinnati seed · " +
+    new Date(state.capturedAt).toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"}) + " · amd64";
+  const banner = state.error || state.sourceError || (state.replaying ? "Replaying " + state.replaying + " remaining actions" : "");
+  $("banner").textContent = banner;
+  $("banner").hidden = !banner;
+  $("export").hidden = !state.actionCount;
+  $("reset-open").disabled = !state.ready || resetting;
+  const count = $("provision").elements.count;
+  count.max = state.maxFleet || 99;
+  if (state.settings.defaultProvisionCount && provisionDefault !== state.settings.defaultProvisionCount) {
+    provisionDefault = state.settings.defaultProvisionCount;
+    count.value = provisionDefault;
+  }
+  $("provision").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  timingForm.querySelector("button").disabled = !state.ready;
+  $("policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  $("advance-date").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  $("import").disabled = !state.ready;
+  fillChannelOptions($("provision").elements.channel);
+  fillChannelOptions($("release-channel"));
+  fillChannelOptions($("policy-channel"));
+  if (currentTab === "fleet") drawFleet();
+  if (currentTab === "gitops") drawPublication();
+  if ($("details").open) drawDetails();
+}
+
+function clusterStatusVariant(status) {
+  if (status === "Stable") return "good";
+  if (["Stuck", "Unhealthy", "Soak interrupted"].includes(status)) return "bad";
+  if (["Queued", "Upgrading", "Soaking", "Installing"].includes(status)) return "warn";
+  return "";
+}
+
+function drawFleet() {
+  const filter = $("cluster-filter").value.toLowerCase();
+  const signature = JSON.stringify([state.channels, filter, state.clusters.map(row => [
+    row.name, row.channel, row.version, row.desired, row.status, row.hasSlot, row.armed
+  ])]);
+  if (signature === fleetSignature) return;
+  fleetSignature = signature;
+  const byChannel = new Map(state.channels.map(row => [row.name, new Map()]));
+  for (const cluster of state.clusters) {
+    if (!byChannel.has(cluster.channel)) byChannel.set(cluster.channel, new Map());
+    const counts = byChannel.get(cluster.channel);
+    const key = cluster.version || "Installing";
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const distribution = document.createDocumentFragment();
+  for (const [channel, versions] of byChannel.entries()) {
+    const tr = el("tr");
+    cell(tr, channel);
+    const config = channelRow(channel);
+    cell(tr, config?.default?.version ? badge(config.default.version, config.selectable ? "good" : "warn") : "—");
+    const running = cell(tr, "");
+    if (!versions.size) running.append(el("span", "—", "quiet"));
+    for (const [version, count] of [...versions].sort(([a],[b]) => versionOrder.compare(b,a))) {
+      const pair = el("span", "", "version-count");
+      pair.append(badge(version, version === config?.default?.version ? "good" : ""), el("b", "×" + count));
+      running.append(pair);
+    }
+    cell(tr, String([...versions.values()].reduce((sum, n) => sum + n, 0)), "right mono");
+    distribution.append(tr);
+  }
+  $("distribution").replaceChildren(distribution);
+  const matches = state.clusters.filter(row => [row.name, row.channel, row.version, row.status].some(term => term.toLowerCase().includes(filter)));
+  $("cluster-table").hidden = !matches.length;
+  $("cluster-empty").hidden = !!matches.length;
+  $("cluster-empty").textContent = state.clusters.length ? "No clusters match this filter." : "Provision clusters to start a rollout.";
+  const clusterRows = document.createDocumentFragment();
+  for (const row of matches) {
+    const tr = el("tr");
+    cell(tr, button(row.name, "link-button mono", () => openCluster(row.name)));
+    cell(tr, row.channel);
+    cell(tr, row.version || "—", "mono");
+    cell(tr, row.desired || "—", "mono");
+    const status = cell(tr, badge(row.status, clusterStatusVariant(row.status)));
+    if (row.armed) status.append(document.createTextNode(" "), badge("Fault armed", "warn"));
+    cell(tr, row.hasSlot ? badge("Held", "good") : "—");
+    clusterRows.append(tr);
+  }
+  $("cluster-rows").replaceChildren(clusterRows);
+}
+
+function showTab(tab) {
+  currentTab = tab;
+  for (const item of document.querySelectorAll("[data-tab]")) {
+    const active = item.dataset.tab === tab;
+    item.setAttribute("aria-selected", String(active));
+    $(item.dataset.tab).hidden = !active;
+  }
+  if (tab === "fleet") drawFleet();
+  if (tab === "cincinnati") loadReleases();
+  if (tab === "gitops") loadPolicy();
+  if (tab === "observability") loadMonitoring();
+}
+
+async function loadReleases() {
+  const channel = $("release-channel").value;
+  if (!channel) return;
+  const id = ++releaseRequest;
+  try {
+    const next = await request("/lab/releases/" + encodeURIComponent(channel));
+    if (id !== releaseRequest) return;
+    releases = next;
+    suggestReleaseVersion(channel);
+    $("source-mode").elements.mode.value = channelRow(channel)?.mode || "online";
+    drawReleases();
+  } catch (error) { notify(error.message, true); }
+}
+
+function suggestReleaseVersion(channel) {
+  // The server returns all channel releases in descending version order.
+  const latest = releases.find(row => /^\d+\.\d+\.\d+(?:\+[\w.-]+)?$/.test(row.version));
+  const minor = channel.slice(channel.lastIndexOf("-") + 1);
+  const patch = latest ? Number(latest.version.split("+")[0].split(".")[2]) + 1 : 0;
+  const next = minor + "." + patch;
+  const input = $("new-release").elements.version;
+  if (loadedReleaseChannel !== channel || !input.value || input.value === input.placeholder) input.value = next;
+  input.placeholder = next;
+  loadedReleaseChannel = channel;
+}
+
+async function performRelease(channel, data, control) {
+  if (await perform({...data, channel}, control)) {
+    await loadReleases();
+    setTimeout(() => { if (currentTab === "cincinnati") loadReleases(); }, 1400);
+    return true;
+  }
+  return false;
+}
+
+function drawReleases() {
+  const channel = $("release-channel").value;
+  const filter = $("release-filter").value.toLowerCase();
+  const rows = document.createDocumentFragment();
+  for (const release of releases.filter(row => row.version.includes(filter) || row.image.toLowerCase().includes(filter))) {
+    const tr = el("tr");
+    const version = el("span", release.version, "mono");
+    version.title = release.image;
+    cell(tr, version);
+    const exclusion = release.excluded ? "Locally excluded" : release.blocked ? "Blocked by graph" : "Clear";
+    cell(tr, badge(exclusion, exclusion === "Clear" ? "" : "bad"));
+    const ci = el("select");
+    ci.setAttribute("aria-label", "CI result for " + release.version);
+    for (const [status, label] of [["passed", "Passed"], ["failed", "Failed"], ["pending", "Pending"], ["none", "No result"]]) ci.add(new Option(label, status));
+    ci.value = release.ci;
+    ci.addEventListener("change", async () => {
+      if (!await performRelease(channel, {kind: "release", version: release.version, ci: ci.value}, ci)) ci.value = release.ci;
+    });
+    const proof = cell(tr, ci);
+    if (release.ci === "pending" && release.evidence !== "none") {
+      proof.append(el("small", " Last result: " + release.evidence));
+    }
+    const actions = cell(tr, "", "right");
+    const exclude = button(release.excluded ? "Unexclude" : "Exclude", "button ghost small",
+      () => performRelease(channel, {kind: "release", version: release.version, excluded: !release.excluded}, exclude));
+    exclude.setAttribute("aria-label", (release.excluded ? "Unexclude " : "Exclude ") + release.version);
+    actions.append(exclude);
+    rows.append(tr);
+  }
+  $("release-rows").replaceChildren(rows);
+}
+
+function loadPolicy() {
+  const channel = $("policy-channel").value;
+  const policy = state.policies[channel];
+  if (!policy) return;
+  const form = $("policy").elements;
+  form.allowed.checked = policy.allowed;
+  form.closed.checked = policy.installsClosed;
+  form.zOffset.value = policy.zOffset;
+  const pair = channel.startsWith("stable-") ? channel.replace("stable-", "eus-")
+    : channel.startsWith("eus-") ? channel.replace("eus-", "stable-") : "";
+  $("offset-pair").hidden = !state.policies[pair];
+  $("offset-pair").textContent = state.policies[pair] ? "Shared with " + pair : "";
+  form.dayOffset.value = state.dayOffset;
+  form.minVersion.value = policy.minVersion;
+  form.featureGates.value = policy.featureGates?.join(", ") || "";
+  form.acks.value = policy.acknowledgements?.join(", ") || "";
+  drawPublication();
+}
+
+function drawPublication() {
+  const channel = channelRow($("policy-channel").value);
+  if (!channel) return;
+  $("pub-channel").textContent = channel.name;
+  $("pub-default").textContent = channel.default?.version || "—";
+  $("pub-previous").textContent = channel.previous || "—";
+  $("pub-offset").textContent = state.policies[channel.name]?.zOffset ?? "—";
+  $("pub-reason").textContent = channel.reason || "Unpublished";
+}
+
+async function loadMonitoring() {
+  const id = ++monitoringRequest;
+  const run = state.runId;
+  try {
+    const snapshot = await request("/lab/monitoring");
+    if (id !== monitoringRequest || run !== state.runId || currentTab !== "observability") return;
+    $("prometheus-link").href = snapshot.prometheusUrl;
+    $("prometheus-link").hidden = !snapshot.prometheusUrl;
+    showMonitoringError("alert-error", snapshot.alertError);
+    showMonitoringError("metric-error", snapshot.metricsError);
+    drawAlerts(snapshot.alerts || []);
+    if (!snapshot.metricsError) metrics = snapshot.metrics || [];
+    drawMetrics();
+  } catch (error) {
+    if (id === monitoringRequest && currentTab === "observability") showMonitoringError("alert-error", error.message);
+  }
+}
+
+function showMonitoringError(id, message) {
+  $(id).textContent = message || "";
+  $(id).hidden = !message;
+}
+
+function drawAlerts(alerts) {
+  const rank = {firing: 0, pending: 1, resolved: 2};
+  const clusterNames = new Map(state.clusters.map(row => [row.uid, row.name]));
+  alerts.sort((a, b) => rank[a.state] - rank[b.state] || (b.resolvedAt || b.activeAt).localeCompare(a.resolvedAt || a.activeAt) || a.labels.alertname.localeCompare(b.labels.alertname));
+  const signature = JSON.stringify([alerts, [...clusterNames]]);
+  if (signature === alertSignature) return;
+  alertSignature = signature;
+  $("alert-table").hidden = !alerts.length;
+  $("alert-empty").hidden = !!alerts.length;
+  $("alert-empty").textContent = "No alerts in this run.";
+  const rows = document.createDocumentFragment();
+  for (const alert of alerts) {
+    const tr = el("tr");
+    const {alertname, channel, version, uuid} = alert.labels;
+    const title = cell(tr, alertname);
+    title.title = alert.annotations?.description || "";
+    title.append(el("small", alert.annotations?.summary || "", "alert-summary"));
+    const status = alert.state[0].toUpperCase() + alert.state.slice(1);
+    cell(tr, badge(status, alert.state === "firing" ? "bad" : alert.state === "pending" ? "warn" : "good"));
+    const scope = el("div", "", "alert-scope");
+    const name = clusterNames.get(uuid);
+    if (name) scope.append(button(name, "link-button mono", () => openCluster(name)));
+    else if (uuid) scope.append(el("span", uuid, "mono"));
+    if (channel) scope.append(el("span", channel));
+    if (version) scope.append(el("span", version, "mono"));
+    cell(tr, scope.childElementCount ? scope : "—");
+    cell(tr, displayTime(alert.activeAt), "mono");
+    cell(tr, displayTime(alert.resolvedAt), "mono");
+    rows.append(tr);
+  }
+  $("alert-rows").replaceChildren(rows);
+}
+
+function drawMetrics() {
+  const filter = $("metric-filter").value.trim().toLowerCase();
+  const rows = metrics.map(sample => {
+    const {__name__: name, job, instance, ...labels} = sample.metric;
+    const scope = Object.entries(labels).sort().map(([key, value]) => key + "=" + JSON.stringify(value)).join(", ");
+    return [name, scope, sample.value[1]];
+  }).filter(([name, scope]) => (name + " " + scope).toLowerCase().includes(filter));
+  rows.sort(([first, a], [second, b]) => first.localeCompare(second) || a.localeCompare(b));
+  const signature = JSON.stringify([rows, filter, metrics.length]);
+  if (signature === metricSignature) return;
+  metricSignature = signature;
+  $("metric-table").hidden = !rows.length;
+  $("metric-empty").hidden = !!rows.length;
+  $("metric-empty").textContent = metrics.length ? "No metrics match this filter." : "Waiting for the first scrape…";
+  $("metric-rows").replaceChildren(...rows.map(([name, scope, value]) => {
+    const tr = el("tr");
+    cell(tr, name, "mono");
+    cell(tr, scope || "—", "mono");
+    cell(tr, value, "right mono");
+    return tr;
+  }));
+}
+
+function openCluster(name) {
+  selectedCluster = name;
+  const row = state.clusters.find(item => item.name === name);
+  if (!row) return;
+  const controls = $("cluster-controls").elements;
+  fillChannelOptions(controls.channel, row.channel);
+  controls.channel.value = row.channel;
+  controls.pin.value = row.pin;
+  controls.acks.value = "";
+  controls.disabled.checked = row.disabled;
+  $("arm-failure").elements.failure.value = row.armed || "";
+  detailSignature = "";
+  $("timeline").replaceChildren();
+  $("details").showModal();
+  drawDetails();
+}
+
+async function drawDetails() {
+  const row = state.clusters.find(item => item.name === selectedCluster);
+  if (!row) {
+    $("details").close();
+    return;
+  }
+  const signature = JSON.stringify(row);
+  if (signature === detailSignature) return;
+  detailSignature = signature;
+  $("detail-name").textContent = row.name;
+  $("detail-status").replaceChildren(badge(row.status, clusterStatusVariant(row.status)));
+  $("detail-running").textContent = row.version || "—";
+  $("detail-image").textContent = row.image || "—";
+  $("detail-fault").textContent = row.faultTriggered ? row.fault : row.fault ? "Scheduled · " + row.fault : row.armed ? "Armed · " + row.armed : "—";
+  $("recover").disabled = !row.faultTriggered;
+  $("conditions").replaceChildren(...(row.conditions || []).map(condition => {
+    const element = el("div", "", "condition");
+    element.append(badge(condition.type, condition.status === "True" ? "good" : ""), el("small", condition.message || condition.reason));
+    return element;
+  }));
+  try {
+    const timeline = await request("/lab/timeline/" + encodeURIComponent(row.name));
+    if (selectedCluster !== row.name || !$("details").open || signature !== detailSignature) return;
+    $("timeline").replaceChildren(...(timeline || []).slice().reverse().map(event => {
+      const item = el("li");
+      item.append(el("time", displayTime(event.at)), document.createTextNode(event.message));
+      return item;
+    }));
+  } catch (error) { notify(error.message, true); }
+}
+
+const timingForm = $("timing-form");
+const clockChange = mode => request("/lab/clock", {mode}).then(refreshState).catch(error => notify(error.message, true));
+
+document.querySelectorAll("[data-tab]").forEach(item => item.addEventListener("click", () => showTab(item.dataset.tab)));
+$("cluster-filter").addEventListener("input", drawFleet);
+$("release-channel").addEventListener("change", loadReleases);
+$("release-filter").addEventListener("input", drawReleases);
+$("policy-channel").addEventListener("change", loadPolicy);
+$("metric-filter").addEventListener("input", drawMetrics);
+$("clock-toggle").addEventListener("click", () => clockChange(state.paused ? "run" : "pause"));
+$("clock-step").addEventListener("click", () => clockChange("step"));
+$("detail-close").addEventListener("click", () => $("details").close());
+$("timing-open").addEventListener("click", () => {
+  for (const [key, value] of Object.entries(state.settings)) timingForm.elements[key].value = value;
+  $("timing").showModal();
+});
+$("timing-close").addEventListener("click", () => $("timing").close());
+$("reset-open").addEventListener("click", () => {
+  $("reset-export").hidden = !state.actionCount;
+  $("reset-run").showModal();
+});
+$("reset-cancel").addEventListener("click", () => $("reset-run").close());
+$("reset-run").addEventListener("cancel", event => { if (resetting) event.preventDefault(); });
+$("reset-confirm").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  resetting = true;
+  button.disabled = true;
+  button.textContent = "Resetting…";
+  $("reset-cancel").disabled = true;
+  try {
+    await request("/lab/reset", {confirmed: true});
+    window.location.reload();
+  } catch (error) {
+    $("reset-run").close();
+    notify(error.message, true);
+    resetting = false;
+    button.disabled = false;
+    button.textContent = "Reset run";
+    $("reset-cancel").disabled = false;
+  }
+});
+$("import").addEventListener("click", () => $("scenario-file").click());
+$("scenario-file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const result = await request("/lab/scenario", JSON.parse(await file.text()));
+    notify(result.message);
+    await refreshState();
+  } catch (error) { notify(error.message, true); }
+  event.target.value = "";
+});
+
+$("provision").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  perform({kind: "provision", channel: form.channel.value, count: Number(form.count.value)}, event.submitter);
+});
+$("source-mode").addEventListener("submit", event => {
+  event.preventDefault();
+  performRelease($("release-channel").value, {kind: "channel-source", mode: event.target.elements.mode.value}, event.submitter);
+});
+$("new-release").addEventListener("submit", async event => {
+  event.preventDefault();
+  const channel = $("release-channel").value;
+  if (!channel || loadedReleaseChannel !== channel) return;
+  const form = event.target.elements;
+  const version = form.version.value.trim() || form.version.placeholder;
+  if (await performRelease(channel, {kind: "add-release", version, image: form.image.value.trim(), ci: form.ci.value}, event.submitter)) {
+    event.target.reset();
+    form.version.value = form.version.placeholder;
+  }
+});
+$("policy").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  perform({kind: "gitops", channel: $("policy-channel").value, dayOffset: Number(form.dayOffset.value), policy: {
+    allowed: form.allowed.checked, installsClosed: form.closed.checked, zOffset: Number(form.zOffset.value),
+    minVersion: form.minVersion.value.trim(), featureGates: csv(form.featureGates.value), acknowledgements: csv(form.acks.value),
+  }}, event.submitter);
+});
+$("advance-date").addEventListener("submit", event => {
+  event.preventDefault();
+  perform({kind: "advance-date", days: Number(event.target.elements.days.value)}, event.submitter);
+});
+timingForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const settings = Object.fromEntries([...new FormData(timingForm)].map(([key, value]) => [key, Number(value)]));
+  if (await perform({kind: "settings", settings}, event.submitter)) $("timing").close();
+});
+$("cluster-controls").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  const row = state.clusters.find(cluster => cluster.name === selectedCluster);
+  const data = {kind: "cluster", name: selectedCluster, pin: form.pin.value.trim(), disable: form.disabled.checked};
+  if (row && (row.channel !== form.channel.value || form.acks.value.trim())) {
+    data.channel = form.channel.value;
+    data.acknowledgements = csv(form.acks.value);
+  }
+  perform(data, event.submitter);
+});
+$("arm-failure").addEventListener("submit", event => {
+  event.preventDefault();
+  perform({kind: "arm", name: selectedCluster, failure: event.target.elements.failure.value}, event.submitter);
+});
+$("recover").addEventListener("click", () => perform({kind: "recover", name: selectedCluster}, $("recover")));
+$("delete-cluster").addEventListener("click", async () => {
+  if (confirm("Delete " + selectedCluster + " from this lab?") && await perform({kind: "delete", name: selectedCluster}, $("delete-cluster"))) $("details").close();
+});
+
+async function poll() {
+  try {
+    const wasReady = state.ready;
+    await refreshState();
+    if (state.ready && !wasReady) {
+      if (currentTab === "cincinnati") await loadReleases();
+      if (currentTab === "gitops") loadPolicy();
+    }
+    if (currentTab === "observability") await loadMonitoring();
+  } catch {
+    $("banner").textContent = "Waiting for the local lab to respond…";
+    $("banner").hidden = false;
+  }
+  setTimeout(poll, 1100);
+}
+poll();

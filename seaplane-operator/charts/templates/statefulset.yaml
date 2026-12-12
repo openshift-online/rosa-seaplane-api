@@ -14,14 +14,13 @@ spec:
       {{- include "seaplane-operator.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.upgradeReleaseCatalog }}
-      annotations:
-        checksum/upgrade-release-catalog: {{ toJson . | sha256sum }}
-      {{- end }}
       labels:
         {{- include "seaplane-operator.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/installer-role-config: {{ include (print $.Template.BasePath "/installer-role-configmap.yaml") . | sha256sum }}
+      {{- with .Values.upgradeReleaseCatalog }}
+        checksum/upgrade-release-catalog: {{ toJson . | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "seaplane-operator.serviceAccountName" . }}
       securityContext:

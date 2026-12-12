@@ -182,3 +182,9 @@ func (r *UpgradeReconciler) writeCapacity(ctx context.Context, index *api.Index,
 	index.Annotations[upgradeReservationsAnnotation] = string(payload)
 	return r.Client.Update(ctx, index)
 }
+
+// Reservations returns the persisted regional slot holders and their targets.
+func (r *UpgradeReconciler) Reservations(ctx context.Context) (map[string]api.ClusterUpgrade, error) {
+	_, claims, err := r.readCapacity(ctx)
+	return claims, err
+}

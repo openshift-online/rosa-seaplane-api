@@ -26,7 +26,7 @@ var _ = It("runs the single-cluster Y+1 upgrade walkthrough", func(ctx SpecConte
 	image := s.fixture.CIEvidence[target].Image
 	Expect(image).NotTo(BeEmpty())
 	s.images[target] = image
-	s.sim.versionsByImage[image] = target
+	s.sim.VersionsByImage[image] = target
 
 	By("Publishing both channels and installing on stable-4.20")
 	s.publish("y-upgrade", initialFleetVersion)
@@ -99,15 +99,15 @@ var _ = It("runs the single-cluster Y+1 upgrade walkthrough", func(ctx SpecConte
 
 	By("Following the desired image through DynamoDB while the cluster is still on 4.20")
 	s.awaitDesire(target)
-	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.hosted.Generation)
-	hosted := readSimulatedHostedCluster(ctx, mc, s.mock.readID)
+	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
+	hosted := readSimulatedHostedCluster(ctx, mc, s.mock.ReadID)
 	Expect(hosted.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
 	Expect(hosted.Status.Version.History[0].Version).To(Equal(target))
 	s.log("DynamoDB delivered %s. HostedCluster history=%s.", hosted.Spec.Release.Image, hosted.Status.Version.History[0].State)
 
 	By("Observing healthy completion, then a full soak on 4.21")
-	s.advance(s.mock.behavior.upgradeAfter)
-	s.awaitStatus(target, hostedCompleted, s.mock.hosted.Generation)
+	s.advance(s.mock.Behavior.UpgradeAfter)
+	s.awaitStatus(target, hostedCompleted, s.mock.Hosted.Generation)
 	s.reconcile()
 	s.expectCluster("Completed and healthy", target, target, target, 2)
 	s.expectSlot(target)

@@ -1,0 +1,101 @@
+# Rendered from rosa-seaplane argocd/config/regional-cluster/alerting-rules/templates/hcp-upgrades.yaml.
+# Keep the spec groups and Helm values in sync with that chart.
+groups:
+  - name: hcp-upgrade-alerts
+    rules:
+      - alert: HCPUpgradeStuck
+        expr: seaplane_channel_upgrades_stuck == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: Hosted control plane upgrade has timed out
+          description: Check HostedCluster upgrade status for the cluster in the uuid label.
+      - alert: HCPUpgradeSoakStuck
+        expr: seaplane_channel_upgrades_soak_stuck == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: Hosted control plane lost health during upgrade soak
+          description: Check the hosted control plane conditions for the cluster in the uuid label.
+      - alert: HCPUpgradeTargetUnresolved
+        expr: |
+          seaplane_cluster_upgrade_target_unresolved == 1
+          unless on (channel, uuid) seaplane_cluster_upgrade_pin_unknown == 1
+          unless on (channel) seaplane_channel_default_unavailable == 1
+          unless on (channel) seaplane_channel_release_source_unreadable == 1
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Hosted control plane upgrade target could not be resolved
+          description: Check the pinned version or channel default in the regional API.
+      - alert: HCPUpgradeSLOBreached
+        expr: |
+          (
+            sum by (channel, version) (
+              max by (channel, version, uuid) (seaplane_channel_upgrades_stuck)
+              or max by (channel, version, uuid) (seaplane_channel_upgrades_soak_stuck)
+            )
+            / on (channel, version)
+            (max by (channel, version) (seaplane_channel_upgrades_started) > 0)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Regional hosted control plane upgrade SLO breached
+          description: Check for regressions in the indicated release and its Cincinnati exclusions.
+      - alert: HCPUpgradeHotfixFloorUnavailable
+        expr: seaplane_channel_hotfix_floor_unavailable == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: Channel has no eligible release at its hotfix floor
+          description: Check CI evidence and Cincinnati exclusions for the channel.
+      - alert: HCPUpgradeDefaultUnavailable
+        expr: seaplane_channel_default_unavailable == 1
+        annotations:
+          summary: Channel has no selectable default release
+          description: Check the release catalog and the channel's rollout settings.
+      - alert: HCPUpgradeSourceUnreadable
+        expr: seaplane_channel_release_source_unreadable == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: Channel release data could not be read
+          description: Check Cincinnati and CI evidence for the channel.
+      - alert: HCPUpgradePinUnknown
+        expr: seaplane_cluster_upgrade_pin_unknown == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: Cluster pin names an unknown release
+          description: Check the pinned version and the regional release catalog.
+      - alert: HCPUpgradeBlockedByHealth
+        expr: seaplane_cluster_upgrade_unhealthy == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: Cluster health has delayed an automatic upgrade
+          description: Check the health of the running release before the cluster falls further behind its channel.
+      - alert: HCPUpgradePinned
+        expr: seaplane_cluster_pin_active == 1 unless on (channel) seaplane_channel_eol_scheduled == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: Hosted control plane has a version pin
+          description: Remove the pin when the cluster can resume automatic upgrades.
+      - alert: HCPUpgradePinnedAtEOL
+        expr: seaplane_cluster_pin_active == 1 and on (channel) seaplane_channel_eol_scheduled == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: Version pin blocks an end-of-life channel migration
+          description: Review the pin and schedule the migration for the indicated cluster.
+      - alert: HCPUpgradeEOLMigrationBlocked
+        expr: seaplane_cluster_eol_migration_blocked == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: Cluster cannot leave its end-of-life channel on schedule
+          description: Check customer notice, pins, eligible releases, and node pool skew.

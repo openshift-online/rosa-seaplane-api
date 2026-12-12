@@ -42,12 +42,12 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
 
 		sim := newHostedFleetSimulator(dynamoDBCli, mc, versions)
-		mock := sim.addCluster(string(cluster.UID), fleetBehavior(fixture))
+		mock := sim.AddCluster(string(cluster.UID), fleetBehavior(fixture))
 		awaitDesiredRelease := func(version string) {
 			Eventually(func(g Gomega) {
-				g.Expect(sim.observeDesires(specCtx)).To(Succeed())
-				g.Expect(mock.hosted).NotTo(BeNil())
-				g.Expect(mock.hosted.Spec.Release.Image).To(Equal(images[version]))
+				g.Expect(sim.ObserveDesires(specCtx)).To(Succeed())
+				g.Expect(mock.Hosted).NotTo(BeNil())
+				g.Expect(mock.Hosted.Spec.Release.Image).To(Equal(images[version]))
 			}).WithContext(specCtx).Should(Succeed())
 		}
 		awaitObservedRelease := func(version string) {
@@ -61,16 +61,16 @@ var _ = Describe("Fleet simulation", func() {
 				g.Expect(available).NotTo(BeNil())
 				g.Expect(available.Status).To(Equal(metav1.ConditionTrue))
 				g.Expect(available.Reason).To(Equal(string(hostedCompleted)))
-				g.Expect(available.ObservedGeneration).To(Equal(mock.hosted.Generation))
+				g.Expect(available.ObservedGeneration).To(Equal(mock.Hosted.Generation))
 			}).WithContext(specCtx).Should(Succeed())
 		}
 
 		awaitDesiredRelease(initialFleetVersion)
-		Expect(sim.advance(specCtx, mock.behavior.installAfter-time.Second)).To(Succeed())
-		Expect(readSimulatedHostedCluster(specCtx, mc, mock.readID).Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
-		Expect(sim.advance(specCtx, time.Second)).To(Succeed())
+		Expect(sim.Advance(specCtx, mock.Behavior.InstallAfter-time.Second)).To(Succeed())
+		Expect(readSimulatedHostedCluster(specCtx, mc, mock.ReadID).Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
+		Expect(sim.Advance(specCtx, time.Second)).To(Succeed())
 		awaitObservedRelease(initialFleetVersion)
-		installed := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		installed := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
 
 		key := seaplanev1alpha1.ChannelKey(cluster.Spec.Channel)
 		channelController := &controller.ChannelReconciler{Client: k8sClient, Channels: []seaplanev1alpha1.Channel{{
@@ -83,25 +83,25 @@ var _ = Describe("Fleet simulation", func() {
 		var published seaplanev1alpha1.Channel
 		Expect(k8sClient.Get(specCtx, key, &published)).To(Succeed())
 		Expect(published.Status.Default).To(Equal(channelController.Channels[0].Status.Default))
-		upgrade := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.clock.Now, MinReady: time.Minute}
+		upgrade := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.Clock.Now, MinReady: time.Minute}
 		Expect(upgrade.Reconcile(specCtx)).To(Succeed())
 		awaitDesiredRelease(targetFleetVersion)
-		progress := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		progress := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
 		Expect(progress.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
 		Expect(progress.Generation).To(Equal(installed.Generation + 1))
 		Expect(progress.Status.Version.History[1].Version).To(Equal(initialFleetVersion))
 
 		// Replay an old callback after the new image is already desired. Only
 		// the simulator's current attempt should complete when the clock advances.
-		Expect(sim.writeStatus(specCtx, mock.readID, installed)).To(Succeed())
-		Expect(sim.observeDesires(specCtx)).To(Succeed())
-		Expect(sim.advance(specCtx, mock.behavior.upgradeAfter-time.Second)).To(Succeed())
-		stale := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		Expect(sim.WriteStatus(specCtx, mock.ReadID, installed)).To(Succeed())
+		Expect(sim.ObserveDesires(specCtx)).To(Succeed())
+		Expect(sim.Advance(specCtx, mock.Behavior.UpgradeAfter-time.Second)).To(Succeed())
+		stale := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
 		Expect(stale.Status.Version.ObservedGeneration).To(Equal(installed.Generation))
 		Expect(stale.Status.Version.History[0].Version).To(Equal(initialFleetVersion))
 
-		Expect(sim.advance(specCtx, time.Second)).To(Succeed())
-		completed := readSimulatedHostedCluster(specCtx, mc, mock.readID)
+		Expect(sim.Advance(specCtx, time.Second)).To(Succeed())
+		completed := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
 		Expect(completed.Status.Version.History[0].State).To(Equal(configv1.CompletedUpdate))
 		Expect(completed.Status.Version.History[0].Version).To(Equal(targetFleetVersion))
 		Expect(completed.Status.Version.ObservedGeneration).To(Equal(progress.Generation))
@@ -112,8 +112,8 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(upgraded.Spec.HostedCluster.Release.Image).To(Equal(images[targetFleetVersion]))
 		Expect(upgraded.Status.Upgrade.SuccessfulAt).NotTo(BeNil())
 		Expect(upgraded.Status.Upgrade.SoakedAt).To(BeNil())
-		Expect(sim.advance(specCtx, time.Minute)).To(Succeed())
-		restarted := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.clock.Now, MinReady: time.Minute}
+		Expect(sim.Advance(specCtx, time.Minute)).To(Succeed())
+		restarted := &controller.UpgradeReconciler{Client: k8sClient, Clock: sim.Clock.Now, MinReady: time.Minute}
 		Expect(restarted.Reconcile(specCtx)).To(Succeed())
 		Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &upgraded)).To(Succeed())
 		Expect(upgraded.Status.Upgrade.SoakedAt).NotTo(BeNil())
@@ -229,8 +229,8 @@ func fleetReleaseImages(fixture fleetFixture) (imagesByVersion, versionsByImage 
 
 func fleetBehavior(fixture fleetFixture) mockClusterBehavior {
 	return mockClusterBehavior{
-		installAfter: time.Duration(fixture.InstallSeconds) * time.Second,
-		upgradeAfter: time.Duration(fixture.UpgradeSeconds) * time.Second,
+		InstallAfter: time.Duration(fixture.InstallSeconds) * time.Second,
+		UpgradeAfter: time.Duration(fixture.UpgradeSeconds) * time.Second,
 	}
 }
 
@@ -263,8 +263,8 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 	defer func() {
 		waiting := 0
 		if sim != nil {
-			for _, cluster := range sim.clusters {
-				if cluster.hosted == nil || cluster.hosted.Status.Version.History[0].State == configv1.PartialUpdate {
+			for _, cluster := range sim.Clusters {
+				if cluster.Hosted == nil || cluster.Hosted.Status.Version.History[0].State == configv1.PartialUpdate {
 					waiting++
 				}
 			}
@@ -285,7 +285,8 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 	createTables(dynamoDBCli, managementCluster)
 	reconciler := &controller.ClusterReconciler{
 		Client: storage, Scheme: mgr.GetScheme(), Dynamo: dynamo.NewClient(dynamoDBCli),
-		RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "e2e.example.com", AWSRegion: "us-east-1"},
+		DisablePreflight: true, // The isolated fleet has no preflight controller.
+		RegionalConfig:   render.RegionalConfig{BaseDomainSuffix: "e2e.example.com", AWSRegion: "us-east-1"},
 	}
 	sim = newHostedFleetSimulator(dynamoDBCli, managementCluster, versions)
 	Expect(fixture.ClusterProfiles).NotTo(BeEmpty())
@@ -295,16 +296,16 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 		keys = append(keys, client.ObjectKeyFromObject(cluster))
 		behavior := fleetBehavior(fixture)
 		profile := fixture.ClusterProfiles[index%len(fixture.ClusterProfiles)]
-		behavior.releases = make(map[string][]hostedStatusEvent, len(profile))
+		behavior.Releases = make(map[string][]hostedStatusEvent, len(profile))
 		for version, changes := range profile {
 			// An explicitly empty list is a stall. An absent key uses the default duration.
 			events := make([]hostedStatusEvent, 0, len(changes))
 			for _, change := range changes {
-				events = append(events, hostedStatusEvent{after: time.Duration(change.AfterSeconds) * time.Second, phase: change.Phase})
+				events = append(events, hostedStatusEvent{After: time.Duration(change.AfterSeconds) * time.Second, Phase: change.Phase})
 			}
-			behavior.releases[version] = events
+			behavior.Releases[version] = events
 		}
-		sim.addCluster(string(cluster.UID), behavior)
+		sim.AddCluster(string(cluster.UID), behavior)
 	}
 	// First pass adds the Cluster finalizers; the baseline step renders desires.
 	reconcileSimulatedFleet(ctx, reconciler, keys, "initial finalizers")
@@ -327,13 +328,13 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 		advanceBy := time.Duration(step.AdvanceSeconds) * time.Second
 		if index == 0 || step.DesiredVersion != "" {
 			reconcileSimulatedFleet(ctx, reconciler, keys, step.Name+" desire")
-			Expect(sim.observeDesires(ctx)).To(Succeed(), "read desires at %s", step.Name)
+			Expect(sim.ObserveDesires(ctx)).To(Succeed(), "read desires at %s", step.Name)
 			Expect(acknowledgeApplyDesires(ctx, dynamoDBCli, managementCluster, acknowledged)).To(Succeed())
 		}
 		if index == 0 {
-			advanceBy = fleetBehavior(fixture).installAfter
+			advanceBy = fleetBehavior(fixture).InstallAfter
 		}
-		Expect(sim.advance(ctx, advanceBy)).To(Succeed(), "advance clock at %s", step.Name)
+		Expect(sim.Advance(ctx, advanceBy)).To(Succeed(), "advance clock at %s", step.Name)
 		reconcileSimulatedFleet(ctx, reconciler, keys, step.Name+" status")
 		outcomes = append(outcomes, fleetOutcomes(ctx, storage, sim, count, step.Name))
 	}
@@ -424,11 +425,11 @@ func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulat
 	Expect(fleet.Items).To(HaveLen(count))
 	counts := make(map[hostedPhase]int)
 	for _, cluster := range fleet.Items {
-		mock := sim.clusters[string(cluster.UID)]
-		Expect(mock.hosted).NotTo(BeNil(), "%s: no HostedCluster attempt for %s", step, cluster.Name)
+		mock := sim.Clusters[string(cluster.UID)]
+		Expect(mock.Hosted).NotTo(BeNil(), "%s: no HostedCluster attempt for %s", step, cluster.Name)
 		status := meta.FindStatusCondition(cluster.Status.Conditions, "Available")
 		Expect(status).NotTo(BeNil(), "%s: missing HostedCluster feedback for %s", step, cluster.Name)
-		observed := mock.hosted.Status.Version.History[0]
+		observed := mock.Hosted.Status.Version.History[0]
 		if observed.State == configv1.CompletedUpdate {
 			Expect(cluster.Status.Version).To(Equal(observed.Version), "%s: version of %s", step, cluster.Name)
 		}

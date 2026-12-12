@@ -118,6 +118,54 @@ The suite starts local Postgres and DynamoDB containers. Edit [`fleet-simulation
 
 Set `SEAPLANE_FLEET_SIM_BENCHMARK=1` to also measure 1,000 clusters.
 
+## Interactive upgrade lab
+
+Start Podman or Docker, then run this from the repository root.
+
+```bash
+make upgrade-lab
+```
+
+Open [Upgrade Lab](http://127.0.0.1:8086). The binary starts disposable local
+Postgres, DynamoDB, and Prometheus containers, the Platform API handlers, and
+the real regional reconcilers. The simulator reports HostedCluster status
+through DynamoDB. Stop the binary with Ctrl+C to remove its containers.
+Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
+
+1. In **Fleet**, provision 20 clusters on `stable-4.20` and wait for them to install.
+2. Select a cluster and arm a failure on its next upgrade.
+3. In **Cincinnati & CI**, open **Add a release** and click **Add & publish**.
+   The form prefills the next patch for the selected channel. Publishing to
+   stable or EUS also publishes to the other available tiers for that minor.
+   Publishing to fast affects fast alone. The seed uses Cincinnati's amd64
+   graphs and simulated CI results. A pending retest preserves the last
+   finished result.
+4. Watch the distribution by Z and the five regional slots. Open
+   **Observability** to see a stuck or soak-stuck alert. Open its cluster and
+   select **Recover now**. Prometheus evaluates the resulting metric change,
+   and the alert stays in the run's history as resolved.
+5. In **GitOps**, apply offsets, a minimum version, an allowlist change,
+   closed installs, feature gates, or required acknowledgements. The lab passes
+   the new revision to the running Channel reconciler. Stable and EUS on the
+   same minor share a Z-offset, initially 1. Fast starts at 0.
+
+The lab uses one simulated management cluster with up to 99 HCP slots. **Timing &
+limits** controls installation, upgrade and soak seconds, the stuck timeout,
+the regional upgrade cap, and the default provision count (10). **Pause** and
+**Step 1s** control the simulated clock. In **GitOps**, use **Advance date** to
+age releases by days for the regional day-offset. Install, upgrade and soak
+timers continue at their configured pace.
+
+**Observability** also shows searchable metric samples, links to the local
+Prometheus query UI, and serves raw metrics at `/metrics`. Prometheus scrapes
+and evaluates once per second using the [rendered regional upgrade rules](../internal/upgradelab/hcp-upgrade-rules.yaml).
+The rules use real-time hold periods. Local alerts stay in the lab.
+
+**Export run** saves inputs and action timing as JSON. **Reset run** starts a
+fresh fleet and restores the seed and default settings. Use **Replay run** to
+restore the recorded actions from the export.
+Exports from the previous lab seed require the earlier simulator build.
+
 ## Configure a regional upgrade smoke test
 
 Set the catalog inputs in the operator Helm values for the test region. Both controllers run in the operator's first replica.
