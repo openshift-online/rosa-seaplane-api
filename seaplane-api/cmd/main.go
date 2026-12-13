@@ -28,6 +28,7 @@ var (
 	postgresDSN              string
 	oidcIssuerBaseURL        string
 	defaultClusterExpiration time.Duration
+	apiTLS                   config.APITLSConfig
 	apiPort                  int
 	healthPort               int
 	metricsPort              int
@@ -59,6 +60,12 @@ func init() {
 	serveCmd.Flags().StringVar(&oidcIssuerBaseURL, "oidc-issuer-base-url", "", "Base URL for OIDC issuer (e.g. https://<cloudfront-domain>)")
 	serveCmd.Flags().DurationVar(&defaultClusterExpiration, "default-cluster-expiration", 0, "Default cluster lifetime (e.g. 24h). Clusters created without an explicit expirationTimestamp get one stamped at creation. Zero means no default.")
 	serveCmd.Flags().IntVar(&apiPort, "api-port", 8000, "API server port")
+	serveCmd.Flags().StringVar(&apiTLS.CertFile, "api-tls-cert-file", "", "PEM server certificate and chain for API mutual TLS")
+	serveCmd.Flags().StringVar(&apiTLS.KeyFile, "api-tls-key-file", "", "PEM server private key for API mutual TLS")
+	serveCmd.Flags().StringVar(&apiTLS.ServerCAFile, "api-tls-server-ca-file", "", "Optional PEM CA certificates to include in the API server certificate chain")
+	serveCmd.Flags().StringVar(&apiTLS.ClientCAFile, "api-client-ca-file", "", "PEM CA trusted to issue API Gateway client certificates")
+	serveCmd.Flags().StringVar(&apiTLS.ClientCASHA256, "api-client-ca-sha256", "", "SHA-256 of the exact API client CA PEM bytes")
+	serveCmd.Flags().StringSliceVar(&apiTLS.ClientAllowedNames, "api-client-allowed-names", nil, "Comma-separated allowed API Gateway certificate names")
 	serveCmd.Flags().IntVar(&healthPort, "health-port", 8080, "Health check server port")
 	serveCmd.Flags().IntVar(&metricsPort, "metrics-port", 9090, "Metrics server port")
 
@@ -141,6 +148,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	}
 	cfg.Server.APIPort = apiPort
+	cfg.Server.APITLS = apiTLS
 	cfg.Server.HealthPort = healthPort
 	cfg.Server.MetricsPort = metricsPort
 

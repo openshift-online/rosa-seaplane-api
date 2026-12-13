@@ -53,7 +53,19 @@ type RegionalConfig struct {
 	ProtectedRepositoryPrefixes []string
 }
 
+// APITLSConfig configures mutual TLS on the application listener. A zero value
+// keeps the existing local HTTP development path.
+type APITLSConfig struct {
+	CertFile           string
+	KeyFile            string
+	ServerCAFile       string
+	ClientCAFile       string
+	ClientCASHA256     string
+	ClientAllowedNames []string
+}
+
 type ServerConfig struct {
+	APITLS              APITLSConfig
 	APIBindAddress      string
 	APIPort             int
 	GRPCBindAddress     string

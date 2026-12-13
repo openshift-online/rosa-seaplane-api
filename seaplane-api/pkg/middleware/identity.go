@@ -33,33 +33,57 @@ const (
 	HeaderRequestID = "X-Amz-Request-Id"
 )
 
-// Identity extracts AWS identity headers and adds them to the request context
-func Identity(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-
-		if accountID := r.Header.Get(HeaderAccountID); accountID != "" {
-			ctx = context.WithValue(ctx, ContextKeyAccountID, accountID)
+// Identity verifies gateway provenance when mutual TLS is enabled and puts
+// only unambiguous gateway identity values into the request context.
+func Identity(logger *slog.Logger, requireVerifiedTLS bool) func(http.Handler) http.Handler {
+	headers := [...]struct {
+		name string
+		key  contextKey
+	}{
+		{HeaderAccountID, ContextKeyAccountID},
+		{HeaderCallerARN, ContextKeyCallerARN},
+		{HeaderUserID, ContextKeyUserID},
+		{HeaderSourceIP, ContextKeySourceIP},
+	}
+	reject := func(w http.ResponseWriter, message string) {
+		if err := api.WriteError(w, api.APIError{
+			Code: "AUTH-001", HTTPStatus: http.StatusForbidden, Message: message,
+		}); err != nil {
+			logger.Error("failed to write identity error", "error", err)
 		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requireVerifiedTLS && (r.TLS == nil || len(r.TLS.VerifiedChains) == 0) {
+				reject(w, "A verified API Gateway client certificate is required")
+				return
+			}
 
-		if callerARN := r.Header.Get(HeaderCallerARN); callerARN != "" {
-			ctx = context.WithValue(ctx, ContextKeyCallerARN, callerARN)
-		}
-
-		if userID := r.Header.Get(HeaderUserID); userID != "" {
-			ctx = context.WithValue(ctx, ContextKeyUserID, userID)
-		}
-
-		if sourceIP := r.Header.Get(HeaderSourceIP); sourceIP != "" {
-			ctx = context.WithValue(ctx, ContextKeySourceIP, sourceIP)
-		}
-
-		if requestID := r.Header.Get(HeaderRequestID); requestID != "" {
-			ctx = context.WithValue(ctx, ContextKeyRequestID, requestID)
-		}
-
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+			ctx := r.Context()
+			for _, header := range headers {
+				values := r.Header.Values(header.name)
+				var identity string
+				for _, value := range values {
+					if value == "" {
+						continue
+					}
+					if identity != "" && value != identity {
+						logger.Warn("conflicting caller identity header", "header", header.name, "value_count", len(values))
+						reject(w, "Caller identity is ambiguous")
+						return
+					}
+					identity = value
+				}
+				if identity != "" {
+					ctx = context.WithValue(ctx, header.key, identity)
+				}
+			}
+			if requestID := r.Header.Get(HeaderRequestID); requestID != "" {
+				ctx = context.WithValue(ctx, ContextKeyRequestID, requestID)
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 func RequireIdentity(logger *slog.Logger, isAccountRegistered func(context.Context, string) bool) func(http.Handler) http.Handler {

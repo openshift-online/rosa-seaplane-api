@@ -58,6 +58,10 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		return nil, fmt.Errorf("authorization service is required")
 	}
 	logger = logger.With("region", cfg.Regional.AWSRegion)
+	apiTLS, err := newAPITLSConfig(cfg.Server.APITLS, logger)
+	if err != nil {
+		return nil, fmt.Errorf("configure API mutual TLS: %w", err)
+	}
 
 	// Create handlers
 	healthHandler := apphandlers.NewHealthHandler(logger)
@@ -89,7 +93,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			logger.Error("failed to write 405 response", "error", err)
 		}
 	})
-	apiRouter.Use(middleware.Identity)
 	apiRouter.Use(middleware.LimitRequestBody(cfg.Server.MaxRequestBodyBytes))
 
 	// Rate limiting middleware
@@ -241,7 +244,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	apiRouter.HandleFunc("/api/v0/info", infoHandler.Info).Methods(http.MethodGet)
 
 	// ROSAENG-1236: CORS disabled for machine-to-machine API
-	apiHandler := apiRouter
+	apiHandler := middleware.Identity(logger, apiTLS != nil)(apiRouter)
 
 	// Create health router
 	healthRouter := mux.NewRouter()
@@ -259,6 +262,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		apiServer: &http.Server{
 			Addr:              fmt.Sprintf("%s:%d", cfg.Server.APIBindAddress, cfg.Server.APIPort),
 			Handler:           apiHandler,
+			TLSConfig:         apiTLS,
 			ReadHeaderTimeout: min(durationOrDefault(cfg.Server.ReadHeaderTimeout, 10*time.Second), durationOrDefault(cfg.Server.ReadTimeout, 30*time.Second)),
 			ReadTimeout:       durationOrDefault(cfg.Server.ReadTimeout, 30*time.Second),
 			WriteTimeout:      durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second),
@@ -307,8 +311,12 @@ func (s *Server) Run(ctx context.Context) error {
 
 	// Start API server
 	go func() {
-		s.logger.Info("starting API server", "addr", s.apiServer.Addr)
-		if err := s.apiServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		s.logger.Info("starting API server", "addr", s.apiServer.Addr, "mutual_tls", s.apiServer.TLSConfig != nil)
+		serve := s.apiServer.ListenAndServe
+		if s.apiServer.TLSConfig != nil {
+			serve = func() error { return s.apiServer.ListenAndServeTLS("", "") }
+		}
+		if err := serve(); err != nil && err != http.ErrServerClosed {
 			errCh <- fmt.Errorf("API server error: %w", err)
 		}
 	}()

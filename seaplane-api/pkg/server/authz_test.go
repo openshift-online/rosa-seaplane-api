@@ -146,6 +146,14 @@ func TestServerRateLimitBeforeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := authzMetricSamples(t)
+	ambiguous := httptest.NewRequest(http.MethodGet, "/api/v0/clusters", nil)
+	ambiguous.Header[middleware.HeaderAccountID] = []string{"999999999999", "888888888888"}
+	denied := httptest.NewRecorder()
+	srv.apiServer.Handler.ServeHTTP(denied, ambiguous)
+	if denied.Code != http.StatusForbidden || !strings.Contains(denied.Body.String(), "Caller identity is ambiguous") {
+		t.Fatalf("ambiguous request status = %d: %s", denied.Code, denied.Body.String())
+	}
+	// The conflicting request must leave the one-token limiter budget intact.
 	for _, want := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/v0/clusters", nil)

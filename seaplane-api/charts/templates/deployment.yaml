@@ -44,6 +44,16 @@ spec:
             - --api-port={{ .Values.app.args.apiPort }}
             - --health-port={{ .Values.app.args.healthPort }}
             - --metrics-port={{ .Values.app.args.metricsPort }}
+            {{- if .Values.apiTLS.enabled }}
+            - --api-tls-cert-file=/etc/platform-api/tls/tls.crt
+            - --api-tls-key-file=/etc/platform-api/tls/tls.key
+            {{- with .Values.apiTLS.serverCAKey }}
+            - {{ printf "--api-tls-server-ca-file=/etc/platform-api/tls/%s" . | quote }}
+            {{- end }}
+            - --api-client-ca-file=/etc/platform-api/client-ca/ca.crt
+            - {{ printf "--api-client-ca-sha256=%s" (required "apiTLS.clientCASHA256 is required" .Values.apiTLS.clientCASHA256) | quote }}
+            - {{ printf "--api-client-allowed-names=%s" (join "," (required "apiTLS.clientAllowedNames is required" .Values.apiTLS.clientAllowedNames)) | quote }}
+            {{- end }}
             {{- if .Values.app.args.oidcIssuerBaseURL }}
             - --oidc-issuer-base-url={{ .Values.app.args.oidcIssuerBaseURL }}
             {{- end }}
@@ -108,14 +118,24 @@ spec:
             - name: REDIS_ENDPOINT
               value: {{ .Values.rateLimit.redisEndpoint | quote }}
             {{- end }}
-          {{- if .Values.rateLimit.enabled }}
+          {{- if or .Values.rateLimit.enabled .Values.apiTLS.enabled }}
           volumeMounts:
+            {{- if .Values.rateLimit.enabled }}
             - name: rate-limits
               mountPath: /etc/platform-api/rate-limits
               readOnly: true
+            {{- end }}
+            {{- if .Values.apiTLS.enabled }}
+            - name: api-tls
+              mountPath: /etc/platform-api/tls
+              readOnly: true
+            - name: api-client-ca
+              mountPath: /etc/platform-api/client-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
           ports:
-            - name: api
+            - name: {{ ternary "api-tls" "api" .Values.apiTLS.enabled }}
               containerPort: {{ .Values.app.args.apiPort }}
               protocol: TCP
             - name: health
@@ -147,9 +167,19 @@ spec:
             limits:
               cpu: {{ .Values.app.resources.limits.cpu }}
               memory: {{ .Values.app.resources.limits.memory }}
-      {{- if .Values.rateLimit.enabled }}
+      {{- if or .Values.rateLimit.enabled .Values.apiTLS.enabled }}
       volumes:
+        {{- if .Values.rateLimit.enabled }}
         - name: rate-limits
           configMap:
             name: rate-limits
+        {{- end }}
+        {{- if .Values.apiTLS.enabled }}
+        - name: api-tls
+          secret:
+            secretName: {{ required "apiTLS.secretName is required" .Values.apiTLS.secretName | quote }}
+        - name: api-client-ca
+          configMap:
+            name: {{ required "apiTLS.clientCAConfigMap is required" .Values.apiTLS.clientCAConfigMap | quote }}
+        {{- end }}
       {{- end }}

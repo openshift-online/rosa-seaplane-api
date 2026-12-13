@@ -39,6 +39,20 @@ For compatibility, a full registry/path in `repository` (the existing
 `IMAGE_REPO` pre-merge input) is split by the chart when `registry` is empty.
 The `tag` value may be a tag, a digest, or a tag followed by a digest.
 
+## API Gateway mutual TLS
+
+Enable `apiTLS.enabled` in the regional deployment and set
+`app.args.apiPort` and `service.ports.api` to the NLB target port. Only the
+application port changes to TLS. The health and metrics listeners keep their
+existing ports and protocol.
+
+`apiTLS.secretName` selects the server Secret with `tls.crt` and `tls.key`.
+Set `apiTLS.serverCAKey` if the Secret stores an additional CA chain in a
+separate key. The server reloads the Secret's certificate and key on rotation.
+`apiTLS.clientCAConfigMap` selects the gateway CA under the key `ca.crt`.
+Set `apiTLS.clientCASHA256` to the SHA-256 of those exact PEM bytes and
+`apiTLS.clientAllowedNames` to the gateway client certificate names.
+
 ## Installation
 
 ### Basic Installation

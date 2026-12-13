@@ -77,6 +77,17 @@ service:
     health: 8081
     metrics: 9090
 
+# Mutual TLS on the application listener. When enabled in Seaplane, set both
+# app.args.apiPort and service.ports.api to the private NLB target port.
+apiTLS:
+  enabled: false
+  secretName: ""
+  # Optional CA key in the server Secret if tls.crt omits the root.
+  serverCAKey: ""
+  clientCAConfigMap: ""
+  clientCASHA256: ""
+  clientAllowedNames: []
+
 # Target Group configuration
 targetGroup:
   arn: "PLACEHOLDER"

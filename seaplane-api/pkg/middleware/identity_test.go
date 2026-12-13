@@ -11,7 +11,7 @@ import (
 )
 
 func TestIdentity_AllHeaders(t *testing.T) {
-	handler := Identity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Identity(slog.New(slog.DiscardHandler), false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
 		accountID := GetAccountID(ctx)
@@ -58,7 +58,7 @@ func TestIdentity_AllHeaders(t *testing.T) {
 }
 
 func TestIdentity_NoHeaders(t *testing.T) {
-	handler := Identity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Identity(slog.New(slog.DiscardHandler), false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
 		accountID := GetAccountID(ctx)
@@ -147,7 +147,7 @@ func TestIdentity_PartialHeaders(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			handler := Identity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := Identity(slog.New(slog.DiscardHandler), false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := r.Context()
 
 				accountID := GetAccountID(ctx)
@@ -184,7 +184,7 @@ func TestIdentity_PartialHeaders(t *testing.T) {
 }
 
 func TestIdentity_EmptyHeaderValues(t *testing.T) {
-	handler := Identity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Identity(slog.New(slog.DiscardHandler), false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
 		accountID := GetAccountID(ctx)
@@ -287,7 +287,7 @@ func TestRequireIdentity(t *testing.T) {
 				}
 				return account == "123456789012"
 			}
-			handler := Identity(RequireIdentity(logger, lookup)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := Identity(logger, false)(RequireIdentity(logger, lookup)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				called = true
 				w.WriteHeader(http.StatusNoContent)
 			})))
@@ -317,5 +317,34 @@ func TestRequireIdentity(t *testing.T) {
 				t.Fatalf("unexpected structured denial: %+v", status)
 			}
 		})
+	}
+}
+
+func TestIdentityRepeatedValues(t *testing.T) {
+	for _, header := range []string{HeaderAccountID, HeaderCallerARN, HeaderUserID, HeaderSourceIP} {
+		for _, tc := range []struct {
+			name   string
+			values []string
+			status int
+		}{
+			{"identical", []string{"fixture", "fixture"}, http.StatusNoContent},
+			{"empty fields", []string{"", "fixture", ""}, http.StatusNoContent},
+			{"conflicting", []string{"fixture", "different"}, http.StatusForbidden},
+		} {
+			t.Run(header+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				for _, value := range tc.values {
+					req.Header.Add(header, value)
+				}
+				w := httptest.NewRecorder()
+				next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusNoContent)
+				})
+				Identity(slog.New(slog.DiscardHandler), false)(next).ServeHTTP(w, req)
+				if w.Code != tc.status {
+					t.Fatalf("status = %d, want %d", w.Code, tc.status)
+				}
+			})
+		}
 	}
 }
