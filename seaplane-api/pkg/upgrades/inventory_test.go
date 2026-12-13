@@ -1,11 +1,28 @@
 package upgrades
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
 	v1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestRegionalInventoryDeduplicatesRunningAndPinnedVersions(t *testing.T) {
+	deleted := metav1.Now()
+	clusters := []v1.Cluster{
+		{Status: v1.ClusterStatus{Version: "4.21.3"}},
+		{Status: v1.ClusterStatus{Version: "4.20.15"}, ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1.PinVersionLabel: "4.20.15"}}},
+		{Status: v1.ClusterStatus{Version: "4.20.15"}, ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1.PinVersionLabel: "4.20.15"}}},
+		{Status: v1.ClusterStatus{Version: "4.19.12"}, ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleted, Labels: map[string]string{v1.PinVersionLabel: "4.19.12"}}},
+		{},
+	}
+	want := Inventory{Region: "east", Running: []string{"4.20.15", "4.21.3"}, Pinned: []string{"4.20.15"}}
+	if got := RegionalInventory("east", clusters); !reflect.DeepEqual(got, want) {
+		t.Fatalf("regional inventory = %+v, want %+v", got, want)
+	}
+}
 
 func TestMatrixAndPromotionUseAllRegionsAndExactImage(t *testing.T) {
 	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
