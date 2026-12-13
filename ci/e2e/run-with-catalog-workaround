@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Temporary workaround for KFLUXSPRT-10015. Only PR #778's ephemeral E2E job
+# disables the default OperatorHub sources on the two clusters it creates.
+set -euo pipefail
+
+platform_checkout=$1
+suite=$2
+shift 2
+
+if [[ ${JOB_NAME:-} != pull-ci-openshift-online-rosa-seaplane-api-main-on-demand-e2e-v2 || ${PULL_NUMBER:-} != 778 ]]; then
+  exec "$@"
+fi
+
+if [[ ! ${CLUSTER_PREFIX:-} =~ ^eph-[0-9a-f]{6}-$ || ! -r $platform_checkout/scripts/dev/env-common.sh ]]; then
+  echo "ERROR: Catalog workaround requires the ephemeral Prow environment and its platform checkout" >&2
+  exit 1
+fi
+
+if [[ $suite == lifecycle ]]; then
+  if [[ -z ${HCP_CLUSTER_NAME:-} ]]; then
+    suffix=$(od -An -N4 -tx4 /dev/urandom | tr -d '[:space:]')
+    export HCP_CLUSTER_NAME="${CLUSTER_PREFIX}lifecycle-long-${suffix}"
+  fi
+  cluster_name=$HCP_CLUSTER_NAME
+else
+  cluster_name=${CLUSTER_NAME:?CLUSTER_NAME is required for the CLI suite}
+fi
+if [[ $cluster_name != "$CLUSTER_PREFIX"* || ! $cluster_name =~ ^[a-z0-9-]+$ ]]; then
+  echo "ERROR: Catalog workaround requires a cluster name scoped to this ephemeral job" >&2
+  exit 1
+fi
+
+apply_catalog_workaround() {
+  local cluster_uid="" result deadline=$((SECONDS + 900))
+  while (( SECONDS < deadline )); do
+    if result=$(timeout 15s awscurl --service execute-api --region "${AWS_DEFAULT_REGION:?}" \
+        --fail-with-body "${BASE_URL%/}/api/v0/clusters/${cluster_name}" 2>/dev/null) &&
+        cluster_uid=$(jq -er --arg name "$cluster_name" 'select(.metadata.name == $name) | .metadata.uid | strings' <<<"$result") &&
+        [[ $cluster_uid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+      break
+    fi
+    cluster_uid=""
+    sleep 5
+  done
+  if [[ -z $cluster_uid ]]; then
+    echo "ERROR: Timed out waiting for $cluster_name in the Platform API" >&2
+    return 1
+  fi
+
+  # Reuse the ephemeral management bastion. The job teardown owns its lifetime
+  # because both suites may use the same task concurrently.
+  # shellcheck source=/dev/null
+  source "$platform_checkout/scripts/dev/env-common.sh"
+  export AWS_PROFILE=rrp-mc
+  require_session_manager_plugin
+  bastion_run_task "${CLUSTER_PREFIX}mc01"
+
+  local patch='{"spec":{"configuration":{"operatorhub":{"disableAllDefaultSources":true}}}}'
+  local remote_script='
+    set -eu
+    uid="$1"
+    namespace="cluster-$uid"
+    for attempt in $(seq 1 24); do
+      if resource=$(kubectl -n "$namespace" get hostedclusters.hypershift.openshift.io \
+          -l "seaplane.io/cluster-id=$uid" -o name --request-timeout=5s) && [ -n "$resource" ]; then
+        kubectl -n "$namespace" patch "$resource" --type=merge --patch "$2" --request-timeout=10s
+        applied=$(kubectl -n "$namespace" get "$resource" \
+          -o "jsonpath={.spec.configuration.operatorhub.disableAllDefaultSources}" --request-timeout=10s)
+        test "$applied" = true
+        printf "DEFAULT_OLM_CATALOGS_%s\n" DISABLED
+        exit 0
+      fi
+      sleep 5
+    done
+    echo "ERROR: Timed out waiting for the HostedCluster in $namespace" >&2
+    exit 1
+  '
+  if ! result=$(timeout --kill-after=5s 180s aws ecs execute-command \
+      --cluster "$ecs_cluster" --task "$task_id" --container bastion --interactive \
+      --command "sh -c '$remote_script' sh '$cluster_uid' '$patch'" \
+      < <(_bastion_port_forward_heartbeat) 2>&1) || [[ $result != *DEFAULT_OLM_CATALOGS_DISABLED* ]]; then
+    printf '%s\n' "$result" >&2
+    echo "ERROR: Could not verify the catalog workaround on $cluster_name" >&2
+    return 1
+  fi
+  echo "KFLUXSPRT-10015: disabled default OperatorHub catalog sources on $cluster_name ($cluster_uid)"
+}
+
+apply_catalog_workaround &
+patch_pid=$!
+trap 'kill "$patch_pid" 2>/dev/null || true; wait "$patch_pid" 2>/dev/null || true' EXIT
+
+# Leave the suite running on a patch failure so its normal cleanup can run.
+# Require a verified patch result before accepting a successful suite result.
+"$@"
+wait "$patch_pid"
+trap - EXIT

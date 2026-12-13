@@ -18,6 +18,7 @@
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).
+PLATFORM_CHECKOUT="${REPO_ROOT:-}"
 REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 cd "${REPO_ROOT}"
 [[ -f Makefile ]] || { echo "ERROR: cannot find Makefile at $(pwd)" >&2; exit 1; }
@@ -90,4 +91,4 @@ if [[ -n "${E2E_SKIP_CLEANUP:-}" ]]; then
   export ROSA_LABEL_FILTER="(${ROSA_LABEL_FILTER}) && !cleanup"
 fi
 
-exec make test-e2e-rosa-cli
+exec "${REPO_ROOT}/ci/e2e/run-with-catalog-workaround" "$PLATFORM_CHECKOUT" rosa-cli make test-e2e-rosa-cli
