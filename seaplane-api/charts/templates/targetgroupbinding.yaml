@@ -2,7 +2,12 @@
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
 metadata:
+  {{- if .Values.apiTLS.enabled }}
+  # The controller treats targetGroupARN as immutable. A new NLB gets its own binding.
+  name: {{ printf "%s-%s" (.Values.app.name | trunc 52 | trimSuffix "-") (.Values.targetGroup.arn | sha256sum | trunc 10) }}
+  {{- else }}
   name: {{ .Values.app.name }}
+  {{- end }}
   namespace: {{ .Values.namespace }}
   annotations:
     # aws-load-balancer-controller CRD may not exist yet when ArgoCD dry-runs this resource
