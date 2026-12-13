@@ -263,6 +263,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			Addr:              fmt.Sprintf("%s:%d", cfg.Server.APIBindAddress, cfg.Server.APIPort),
 			Handler:           apiHandler,
 			TLSConfig:         apiTLS,
+			ConnState:         observeAPITLSConnection,
 			ReadHeaderTimeout: min(durationOrDefault(cfg.Server.ReadHeaderTimeout, 10*time.Second), durationOrDefault(cfg.Server.ReadTimeout, 30*time.Second)),
 			ReadTimeout:       durationOrDefault(cfg.Server.ReadTimeout, 30*time.Second),
 			WriteTimeout:      durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second),

@@ -9,13 +9,30 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/config"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+var apiTLSHandshakeFailures = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "platform_api_tls_handshake_failures_total",
+	Help: "Platform API TLS connections that closed before completing the handshake.",
+})
+
+func observeAPITLSConnection(conn net.Conn, state http.ConnState) {
+	if state == http.StateClosed {
+		if tlsConn, ok := conn.(*tls.Conn); ok && !tlsConn.ConnectionState().HandshakeComplete {
+			apiTLSHandshakeFailures.Inc()
+		}
+	}
+}
 
 func newAPITLSConfig(cfg config.APITLSConfig, logger *slog.Logger) (*tls.Config, error) {
 	if cfg.CertFile == "" && cfg.KeyFile == "" && cfg.ServerCAFile == "" && cfg.ClientCAFile == "" && cfg.ClientCASHA256 == "" && len(cfg.ClientAllowedNames) == 0 {
