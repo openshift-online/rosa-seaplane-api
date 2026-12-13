@@ -53,6 +53,20 @@ separate key. The server reloads the Secret's certificate and key on rotation.
 Set `apiTLS.clientCASHA256` to the SHA-256 of those exact PEM bytes and
 `apiTLS.clientAllowedNames` to the gateway client certificate names.
 
+### Upgrading an existing TargetGroupBinding
+
+The Seaplane mTLS cutover changes `targetGroup.arn` to the new NLB target
+group. The chart gives that group its own binding so the controller can
+register it as the old binding is pruned.
+
+If you enable or disable `apiTLS.enabled` while keeping the same target
+group ARN, schedule a maintenance window. Pause automatic reconciliation if
+it is enabled, delete the existing TargetGroupBinding, and wait for deletion
+to finish before applying the new values. The AWS Load Balancer Controller
+rejects concurrent bindings to one target group in this chart's
+single-cluster mode. Resume reconciliation with the new values after the
+old binding has been removed.
+
 ## Installation
 
 ### Basic Installation
