@@ -12,6 +12,7 @@ import (
 	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	apivalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -138,6 +139,12 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 		}
 	}
 
+	if listErrs := listtype.ValidateListSetsAndMaps(field.NewPath(""), v.structural, cur); len(listErrs) > 0 {
+		for _, fe := range listErrs {
+			violations = append(violations, sanitizeListError(fe))
+		}
+	}
+
 	if v.celValidator != nil {
 		if err := ctx.Err(); err != nil {
 			return &InfrastructureError{GVK: v.GVK, Revision: v.Revision, Cause: err}
@@ -213,9 +220,10 @@ func selectVersionSchema(crd *apiextensions.CustomResourceDefinition, wantVersio
 }
 
 var (
-	inBodyPathRe   = regexp.MustCompile(`^([a-zA-Z0-9_.\[\]-]+)\s+in body\s+(.*)$`)
-	shouldMatchRe  = regexp.MustCompile(`should match .*`)
-	invalidValueRe = regexp.MustCompile(`Invalid value: .*?: `)
+	inBodyPathRe  = regexp.MustCompile(`^([a-zA-Z0-9_.\[\]-]+)\s+in body\s+(.*)$`)
+	shouldMatchRe = regexp.MustCompile(`should match .*`)
+	formatValueRe = regexp.MustCompile(`:\s*(?:"[^"]*"|'[^']*').*$`)
+	quotedValueRe = regexp.MustCompile(`"[^"]*"|'[^']*'`)
 )
 
 // sanitizeOpenAPIError extracts the field path and reason without echoing the
@@ -231,18 +239,21 @@ func sanitizeOpenAPIError(err error) FieldViolation {
 			reason = "value is not an allowed enum value"
 		}
 		reason = shouldMatchRe.ReplaceAllString(reason, "does not match required format")
+		reason = formatValueRe.ReplaceAllString(reason, "")
+		reason = quotedValueRe.ReplaceAllString(reason, "<redacted>")
 		return FieldViolation{Field: m[1], Message: strings.TrimSpace(reason)}
 	}
 	return FieldViolation{Field: "", Message: "schema validation failed"}
 }
 
+func sanitizeListError(fe *field.Error) FieldViolation {
+	fPath := strings.TrimPrefix(strings.TrimPrefix(fe.Field, "[]."), ".")
+	return FieldViolation{Field: fPath, Message: "duplicate list map/set entry"}
+}
+
+// sanitizeFieldError reports only the invalid field path and a static message
+// so dynamic CEL messageExpression outputs can never leak rejected or secret values.
 func sanitizeFieldError(fe *field.Error) FieldViolation {
-	fPath := strings.TrimPrefix(fe.Field, "[].")
-	fPath = strings.TrimPrefix(fPath, ".")
-	detail := strings.TrimSpace(fe.Detail)
-	if detail == "" {
-		detail = string(fe.Type)
-	}
-	detail = invalidValueRe.ReplaceAllString(detail, "")
-	return FieldViolation{Field: fPath, Message: detail}
+	fPath := strings.TrimPrefix(strings.TrimPrefix(fe.Field, "[]."), ".")
+	return FieldViolation{Field: fPath, Message: "failed validation rule"}
 }

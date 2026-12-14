@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
@@ -43,8 +44,17 @@ func main() {
 		log.Fatalf("register seaplane scheme: %v", err)
 	}
 
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, *dsn)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	poolCfg, err := pgxpool.ParseConfig(*dsn)
+	if err != nil {
+		log.Fatalf("parse postgres DSN: %v", err)
+	}
+	if poolCfg.ConnConfig.ConnectTimeout == 0 {
+		poolCfg.ConnConfig.ConnectTimeout = 15 * time.Second
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		log.Fatalf("connect postgres: %v", err)
 	}

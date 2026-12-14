@@ -164,6 +164,20 @@ func TestStorageValidation_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	defer pool.Close()
 
+	// Isolate external PGCTL_DSN runs by cleaning up test tables before and after.
+	cleanupTestDB := func() {
+		c, cErr := pool.Acquire(ctx)
+		if cErr != nil {
+			return
+		}
+		defer c.Release()
+		_, _ = c.Exec(ctx, `DELETE FROM storage_schema_active WHERE gvk IN ('seaplane.io/v1alpha1/NodePool', 'seaplane.io/v1alpha1/Placement')`)
+		_, _ = c.Exec(ctx, `DELETE FROM storage_schema_revisions WHERE gvk IN ('seaplane.io/v1alpha1/NodePool', 'seaplane.io/v1alpha1/Placement')`)
+		_, _ = c.Exec(ctx, `DELETE FROM kubernetes_resources WHERE gvk IN ('seaplane.io/v1alpha1/NodePool', 'hypershift.openshift.io/v1beta1/HostedCluster') AND namespace IN ('account-123', 'clusters')`)
+	}
+	cleanupTestDB()
+	t.Cleanup(cleanupTestDB)
+
 	scheme := newValidationTestScheme(t)
 	npGVK := schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "NodePool"}
 
@@ -193,11 +207,15 @@ func TestStorageValidation_EndToEnd(t *testing.T) {
 		Spec:       map[string]any{"infraID": "abc"},
 	}))
 
-	// 3. Reject CRD/GVK mismatch before publishing, then publish and activate r1 (size 0 or >= 8).
+	// 3. Reject CRD/GVK mismatch and excluded-GVK activation, then publish and activate r1 (size 0 or >= 8).
 	conn := db.Connect(t)
 	wrongGVK := schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "Placement"}
 	_, err = seaplanedb.PublishStorageSchema(ctx, conn, wrongGVK, testNodePoolCRDJSON(t, 8))
 	require.Error(t, err, "publishing NodePool CRD under Placement GVK must fail")
+
+	excludedGVK := schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "HostedCluster"}
+	err = seaplanedb.ActivateStorageSchema(ctx, pool, excludedGVK, 1, seaplanedb.ActivateStorageSchemaOptions{})
+	require.Error(t, err, "activating a schema for an excluded GVK must fail")
 
 	r1, err := seaplanedb.PublishStorageSchema(ctx, conn, npGVK, testNodePoolCRDJSON(t, 8))
 	require.NoError(t, err)

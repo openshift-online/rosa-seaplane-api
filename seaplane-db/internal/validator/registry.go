@@ -186,6 +186,14 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 		return ordered[i].GVKStr < ordered[j].GVKStr
 	})
 
+	// Reject excluded GVKs before touching the database; writers always pass
+	// NULL schema revision for excluded GVKs, so activating one would block writes.
+	for _, t := range ordered {
+		if IsExcludedGVK(t.GVK) {
+			return fmt.Errorf("cannot activate storage schema for excluded GVK %s", t.GVKStr)
+		}
+	}
+
 	poolConn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire conn for activation: %w", err)
@@ -196,7 +204,6 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	type preparedTarget struct {
 		target   ActivationTarget
 		compiled *CompiledValidator
-		hwm      int64
 	}
 
 	prepared := make([]preparedTarget, 0, len(ordered))
@@ -226,6 +233,9 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	}
 
 	// Phase 1: Full read-only compatibility scan without blocking writers.
+	// Capture the snapshot's xmin so Phase 2 re-scans every transaction that
+	// was still in-flight (or started after) Phase 1 began, preventing lower-XID
+	// concurrent commits from escaping both scans.
 	readTx, err := conn.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
@@ -233,18 +243,21 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	if err != nil {
 		return fmt.Errorf("begin phase-1 read scan tx: %w", err)
 	}
+	var snapshotXmin int64
+	if err := readTx.QueryRow(ctx, `SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint`).Scan(&snapshotXmin); err != nil {
+		_ = readTx.Rollback(ctx)
+		return fmt.Errorf("query phase-1 snapshot xmin: %w", err)
+	}
 	for i := range prepared {
 		p := &prepared[i]
-		hwm, err := scanStoredRecords(ctx, readTx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, 0)
-		if err != nil {
+		if err := scanStoredRecords(ctx, readTx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, 0); err != nil {
 			_ = readTx.Rollback(ctx)
 			return err
 		}
-		p.hwm = hwm
 	}
 	_ = readTx.Rollback(ctx)
 
-	// Phase 2: Short locked delta scan + atomic flip across all targets.
+	// Phase 2: Short locked delta scan (txid_stamp >= snapshotXmin) + atomic flip.
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin phase-2 activation tx: %w", err)
@@ -262,7 +275,7 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	}
 
 	for _, p := range prepared {
-		if _, err := scanStoredRecords(ctx, tx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, p.hwm); err != nil {
+		if err := scanStoredRecords(ctx, tx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, snapshotXmin); err != nil {
 			return err
 		}
 	}
@@ -297,56 +310,52 @@ func scanStoredRecords(
 	gvkStr string,
 	compiled *CompiledValidator,
 	roundTrips []WriterRoundTrip,
-	minTxid int64,
-) (int64, error) {
+	minTxidInclusive int64,
+) error {
 	rows, err := tx.Query(ctx, `
-		SELECT namespace, name, uid, txid_stamp::text::bigint, object_version,
+		SELECT namespace, name, uid, object_version,
 		       spec, status, metadata, deletion_timestamp, created_at
 		  FROM kubernetes_resources
 		 WHERE gvk = $1
-		   AND txid_stamp::text::bigint > $2
+		   AND txid_stamp::text::bigint >= $2
 		   AND (deletion_timestamp IS NULL
 		        OR (metadata->'finalizers' IS NOT NULL AND metadata->'finalizers' <> '[]'::jsonb))`,
-		gvkStr, minTxid,
+		gvkStr, minTxidInclusive,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("scan stored records for %s: %w", gvkStr, err)
+		return fmt.Errorf("scan stored records for %s: %w", gvkStr, err)
 	}
 	defer rows.Close()
 
-	hwm := minTxid
 	for rows.Next() {
 		var namespace, name, uid string
-		var txid, version int64
+		var version int64
 		var spec, status, metadata json.RawMessage
 		var deletionTS *time.Time
 		var createdAt time.Time
-		if err := rows.Scan(&namespace, &name, &uid, &txid, &version, &spec, &status, &metadata, &deletionTS, &createdAt); err != nil {
-			return 0, fmt.Errorf("scan row for %s: %w", gvkStr, err)
-		}
-		if txid > hwm {
-			hwm = txid
+		if err := rows.Scan(&namespace, &name, &uid, &version, &spec, &status, &metadata, &deletionTS, &createdAt); err != nil {
+			return fmt.Errorf("scan row for %s: %w", gvkStr, err)
 		}
 
 		fullJSON, err := AssembleObjectJSON(gvk, namespace, name, uid, version, spec, status, metadata, deletionTS, &createdAt)
 		if err != nil {
-			return 0, fmt.Errorf("%w: assemble %s/%s: %v", ErrSchemaIncompatible, namespace, name, err)
+			return fmt.Errorf("%w: assemble %s/%s: %v", ErrSchemaIncompatible, namespace, name, err)
 		}
 		if err := compiled.Validate(ctx, fullJSON, fullJSON); err != nil {
-			return 0, fmt.Errorf("%w: record %s/%s failed validation: %v", ErrSchemaIncompatible, namespace, name, err)
+			return fmt.Errorf("%w: record %s/%s failed validation: %v", ErrSchemaIncompatible, namespace, name, err)
 		}
 		for i, rt := range roundTrips {
 			candidate, err := rt(fullJSON)
 			if err != nil {
-				return 0, fmt.Errorf("%w: writer round-trip #%d for %s/%s failed: %v", ErrSchemaIncompatible, i, namespace, name, err)
+				return fmt.Errorf("%w: writer round-trip #%d for %s/%s failed: %v", ErrSchemaIncompatible, i, namespace, name, err)
 			}
 			if err := compiled.Validate(ctx, candidate, fullJSON); err != nil {
-				return 0, fmt.Errorf("%w: writer round-trip #%d for %s/%s invalid under revision %d: %v",
+				return fmt.Errorf("%w: writer round-trip #%d for %s/%s invalid under revision %d: %v",
 					ErrSchemaIncompatible, i, namespace, name, compiled.Revision, err)
 			}
 		}
 	}
-	return hwm, rows.Err()
+	return rows.Err()
 }
 
 // AssembleObjectJSON builds the exact JSON representation of a resource from

@@ -153,21 +153,22 @@ func (g *Guard) StartWatch(ctx context.Context) error {
 }
 
 func (g *Guard) watchOnce(ctx context.Context) error {
-	poolConn, err := g.pool.Acquire(ctx)
+	// Open a dedicated connection for LISTEN outside the shared pool so a
+	// pool with MaxConns=1 never starves client reads/writes.
+	connCfg := g.pool.Config().ConnConfig.Copy()
+	conn, err := pgx.ConnectConfig(ctx, connCfg)
 	if err != nil {
-		return fmt.Errorf("acquire listen conn: %w", err)
+		return fmt.Errorf("connect listen conn: %w", err)
 	}
-	defer poolConn.Release()
-	conn := poolConn.Conn()
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
 
 	if _, err := conn.Exec(ctx, "LISTEN "+SchemaNotifyChannel); err != nil {
 		return fmt.Errorf("LISTEN %s: %w", SchemaNotifyChannel, err)
 	}
-	defer func() {
-		unlistenCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_, _ = conn.Exec(unlistenCtx, "UNLISTEN "+SchemaNotifyChannel)
-	}()
 
 	// Rebuild cache immediately after LISTEN using the same connection so a
 	// pool with MaxConns=1 cannot deadlock waiting on a second connection.
