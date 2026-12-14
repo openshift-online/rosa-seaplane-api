@@ -57,6 +57,7 @@ when { resource.hasTag("example.com/team") && resource.getTag("example.com/team"
 unless { resource.hasTag("example.com/blocked") };`
 	)
 	read := grant{id: "role-read", policy: "read", content: readPermit, principal: roleARN}
+	login := grant{id: "role-login", content: `permit(principal, action == Seaplane::Action::"ClusterAuthenticate", resource == Seaplane::Cluster::"123456789012/us-east-1/4610b27e-cf07-4a18-b1a1-7e8f52e95701");`, principal: roleARN}
 	pool := func(parent string) Resource {
 		return Resource{Kind: NodePool, ID: "workers", AccountID: accountID, ParentCluster: &ParentCluster{ID: parent, AccountID: accountID, Labels: map[string]string{"team": "blue"}}}
 	}
@@ -76,6 +77,12 @@ unless { resource.hasTag("example.com/blocked") };`
 		{name: "role grant allows describe", customer: []grant{read}, allowed: true, determining: []string{"role-read"}},
 		{name: "role grant allows list", customer: []grant{read}, action: ListClusters, resource: testCollection(), allowed: true},
 		{name: "no grants deny", customer: []grant{}},
+		{name: "no grants deny cluster authentication", action: ClusterAuthenticate},
+		{name: "read only denies cluster authentication", customer: []grant{read}, action: ClusterAuthenticate},
+		{name: "cluster login grant allows authentication", customer: []grant{login}, action: ClusterAuthenticate, allowed: true},
+		{name: "cluster login grant excludes another cluster", customer: []grant{login}, action: ClusterAuthenticate, resource: Resource{Kind: Cluster, AccountID: accountID, ID: "another-cluster"}},
+		{name: "cluster login grant excludes other cluster actions", customer: []grant{login}, action: DescribeCluster},
+		{name: "all actions includes cluster authentication", customer: []grant{{id: "all-actions", content: `permit(principal, action in Seaplane::Action::"AllActions", resource);`, principal: roleARN}}, action: ClusterAuthenticate, allowed: true},
 		{name: "list only cannot describe", customer: []grant{{id: "g", content: `permit(principal, action == Seaplane::Action::"ListClusters", resource);`, principal: roleARN}}},
 		{name: "describe only cannot list", customer: []grant{{id: "g", content: `permit(principal, action == Seaplane::Action::"DescribeCluster", resource);`, principal: roleARN}}, action: ListClusters, resource: testCollection()},
 		{name: "stored label matches", customer: []grant{{id: "g", content: labelPermit, principal: roleARN}}, allowed: true},

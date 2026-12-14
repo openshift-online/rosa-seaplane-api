@@ -54,6 +54,7 @@ namespace Seaplane {
     // cedar-go v1.8.0 validates action entities against the complete parent closure.
     action ListClusters in [ReadOnly, AllActions] appliesTo { principal: [Principal, Role], resource: Collection, context: RequestContext };
     action DescribeCluster in [ReadOnly, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
+    action ClusterAuthenticate in [AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
     action CreateCluster in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
     action UpdateCluster in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
     action UpdateClusterConfig in [ClusterAdmin, AllActions] appliesTo { principal: [Principal, Role], resource: Cluster, context: RequestContext };
