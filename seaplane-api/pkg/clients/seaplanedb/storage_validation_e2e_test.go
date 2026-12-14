@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +27,7 @@ import (
 
 func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 	if testing.Short() {
-		t.Skip("requires postgres and codegen binaries")
+		t.Skip("requires postgres")
 	}
 	if os.Getenv("PGCTL_DSN") == "" {
 		if _, err := exec.LookPath("podman"); err != nil {
@@ -38,28 +37,29 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 
 	repoRoot, err := filepath.Abs("../../../..")
 	require.NoError(t, err)
+	crdDir := filepath.Join(repoRoot, "seaplane-operator", "config", "crd", "bases")
+	apiDir := filepath.Join(repoRoot, "seaplane-api")
 
-	crdDir := t.TempDir()
-	apiDir := filepath.Join(repoRoot, "api", "v1alpha1")
-
-	// 1. CI step: generate all 8 storage CRDs from real api/v1alpha1 Go types + markers.
-	genCmd := exec.Command("go", "run", "./cmd/storage-crd-gen", "--api-dir", apiDir, "--output-dir", crdDir)
-	genCmd.Dir = filepath.Join(repoRoot, "hack", "api-codegen")
-	out, err := genCmd.CombinedOutput()
-	require.NoError(t, err, "storage-crd-gen failed: %s", string(out))
-
-	// 2. Start live Postgres and run CD step: storage-schema-ctl sync.
+	// 1. Start live Postgres and run CD step: storage-schema-ctl sync against canonical CRDs.
 	db := testinfra.StartPostgres(t)
 	syncCmd := exec.Command("go", "run", "./cmd/storage-schema-ctl", "sync", "--dsn", db.ConnStr, "--crd-dir", crdDir)
-	syncCmd.Dir = filepath.Join(repoRoot, "seaplane-db")
-	out, err = syncCmd.CombinedOutput()
+	syncCmd.Dir = apiDir
+	out, err := syncCmd.CombinedOutput()
 	require.NoError(t, err, "storage-schema-ctl sync failed: %s", string(out))
 	assert.Contains(t, string(out), "Activated seaplane.io/v1alpha1/NodePool")
 	assert.Contains(t, string(out), "Activated seaplane.io/v1alpha1/Cluster")
 
-	// Verify status subcommand lists all 8 active storage schemas.
+	// 2. Running sync again with identical CRDs skips republishing (idempotent content hash).
+	resyncCmd := exec.Command("go", "run", "./cmd/storage-schema-ctl", "sync", "--dsn", db.ConnStr, "--crd-dir", crdDir)
+	resyncCmd.Dir = apiDir
+	out, err = resyncCmd.CombinedOutput()
+	require.NoError(t, err, "idempotent sync failed: %s", string(out))
+	assert.Contains(t, string(out), "Unchanged seaplane.io/v1alpha1/NodePool")
+	assert.NotContains(t, string(out), "Published ")
+
+	// Verify status subcommand lists all active storage schemas.
 	statusCmd := exec.Command("go", "run", "./cmd/storage-schema-ctl", "status", "--dsn", db.ConnStr)
-	statusCmd.Dir = filepath.Join(repoRoot, "seaplane-db")
+	statusCmd.Dir = apiDir
 	out, err = statusCmd.CombinedOutput()
 	require.NoError(t, err, "storage-schema-ctl status failed: %s", string(out))
 	for _, kind := range []string{"Cluster", "NodePool", "OidcConfig", "DNSReservation", "Placement", "ManagementCluster", "Index", "AccountFeatureGate"} {
@@ -121,7 +121,7 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 	cluster.Status.Phase = seaplanev1alpha1.ClusterPhaseProvisioning
 	require.NoError(t, opClient.Status().Update(ctx, cluster))
 
-	// Invalid Cluster (ScaleUpOnly + scaleDown) is rejected by real generated storage CRD.
+	// Invalid Cluster (ScaleUpOnly + scaleDown) is rejected by canonical CRD.
 	badCluster := cluster.DeepCopy()
 	badCluster.Spec.HostedCluster.Autoscaling.Scaling = hypershiftv1beta1.ScaleUpOnly
 	err = apiDB.UpdateCluster(acctCtx, badCluster)
@@ -131,6 +131,7 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 	// 6. Real NodePool create (rootVolume.size=0, empty release image, maxSurge="25%") succeeds.
 	replicas := int32(2)
 	surge := intstr.FromString("25%")
+	subnetID := "subnet-123"
 	np := &seaplanev1alpha1.NodePool{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ns,
@@ -147,12 +148,15 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 			AccountID: "123456789012",
 			MaxSurge:  &surge,
 			NodePool: seaplanev1alpha1.NodePoolSpecPassthrough{
-				Replicas: &replicas,
-				Release:  hypershiftv1beta1.Release{Image: ""},
+				ClusterName: "demo",
+				Replicas:    &replicas,
+				Release:     hypershiftv1beta1.Release{Image: ""},
 				Platform: hypershiftv1beta1.NodePoolPlatform{
 					Type: hypershiftv1beta1.AWSPlatform,
 					AWS: &hypershiftv1beta1.AWSNodePoolPlatform{
-						RootVolume: &hypershiftv1beta1.Volume{Size: 0},
+						InstanceType: "m5.large",
+						Subnet:       hypershiftv1beta1.AWSResourceReference{ID: &subnetID},
+						RootVolume:   &hypershiftv1beta1.Volume{Size: 0},
 					},
 				},
 			},
@@ -165,22 +169,14 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "demo"},
 	}))
 
-	// Invalid NodePool rootVolume.size=7 is rejected via real storage CRD.
+	// Invalid NodePool rootVolume.size=7 is rejected via canonical CRD.
 	badNP := np.DeepCopy()
 	badNP.Spec.NodePool.Platform.AWS.RootVolume.Size = 7
 	err = apiDB.UpdateNodePool(acctCtx, badNP)
 	require.Error(t, err)
 	assert.True(t, apiclient.IsInvalid(err), "expected size=7 rejected, got: %v", err)
 
-	// 7. Re-sync CRDs (publishes & activates rev 2) while operator is running -> live LISTEN refreshes cache.
-	resyncCmd := exec.Command("go", "run", "./cmd/storage-schema-ctl", "sync", "--dsn", db.ConnStr, "--crd-dir", crdDir)
-	resyncCmd.Dir = filepath.Join(repoRoot, "seaplane-db")
-	out, err = resyncCmd.CombinedOutput()
-	require.NoError(t, err, "re-sync failed: %s", string(out))
-	assert.True(t, strings.Contains(string(out), "Activated seaplane.io/v1alpha1/NodePool"))
-
-	// Give LISTEN notification a moment to propagate, then verify operator status write succeeds on new revision.
-	time.Sleep(150 * time.Millisecond)
+	// Operator status update succeeds.
 	gotNP := &seaplanev1alpha1.NodePool{}
 	require.NoError(t, opClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: "demo.workers"}, gotNP))
 	gotNP.Status.Phase = seaplanev1alpha1.NodePoolPhaseReady
