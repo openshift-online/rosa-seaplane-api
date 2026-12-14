@@ -176,6 +176,9 @@ upgrade-lab:
 build-api:
 	cd seaplane-api && go build -o ../bin/rosa-seaplane-api ./cmd
 
+build-storage-schema-ctl:
+	cd seaplane-api && go build -o ../bin/storage-schema-ctl ./cmd/storage-schema-ctl
+
 build-api-codegen:
 	cd hack/api-codegen && go build -o ../../bin/passthrough-gen ./cmd/passthrough-gen
 	cd hack/api-codegen && go build -o ../../bin/marker-scanner ./cmd/marker-scanner

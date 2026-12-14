@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/reader"
 	pgschema "github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/schema"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/validator"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -49,6 +50,7 @@ type Options struct {
 	SlowQueryThreshold     time.Duration
 	SlowQueryLogger        *slog.Logger
 	HealthProbeBindAddress string
+	Validation             *ValidationConfig
 }
 
 // NewManager creates a controller-runtime Manager backed by PostgreSQL.
@@ -99,10 +101,26 @@ func NewManager(opts Options) (manager.Manager, error) {
 
 	restMapper := buildRESTMapper(opts.Scheme)
 
+	var guard *validator.Guard
+	if opts.Validation != nil {
+		mode := opts.Validation.Mode
+		if mode == 0 {
+			mode = ValidationModeWatchCached
+		}
+		guard = validator.NewGuard(mode, pool, opts.Logger.WithName("validation"))
+		if mode == ValidationModeWatchCached {
+			if err := guard.RefreshAll(ctx); err != nil {
+				pool.Close()
+				return nil, fmt.Errorf("pgruntime: initial storage schema load: %w", err)
+			}
+		}
+	}
+
 	pgclient := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: restMapper,
+		validator:  guard,
 	}
 
 	pgcache := &pgCache{
@@ -217,6 +235,14 @@ func (m *pgManager) Start(ctx context.Context) error {
 			<-ctx.Done()
 			_ = srv.Close()
 		}()
+	}
+
+	if m.client.validator != nil {
+		wg.Go(func() {
+			if err := m.client.validator.StartWatch(ctx); err != nil {
+				m.logger.Error(err, "storage schema watch failed")
+			}
+		})
 	}
 
 	wg.Go(func() {
@@ -375,10 +401,20 @@ func NewClient(opts Options) (client.Client, func(), error) {
 	}
 	migrationConn.Release()
 
+	var guard *validator.Guard
+	if opts.Validation != nil {
+		mode := opts.Validation.Mode
+		if mode == 0 {
+			mode = ValidationModeFetchOnWrite
+		}
+		guard = validator.NewGuard(mode, pool, opts.Logger.WithName("validation"))
+	}
+
 	c := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: buildRESTMapper(opts.Scheme),
+		validator:  guard,
 	}
 
 	return c, pool.Close, nil

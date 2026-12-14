@@ -29,7 +29,12 @@ RUN cd seaplane-api && \
     -buildvcs=false \
     -ldflags="-w -s" \
     -o /app/rosa-seaplane-api \
-    ./cmd
+    ./cmd && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -buildvcs=false \
+    -ldflags="-w -s" \
+    -o /app/storage-schema-ctl \
+    ./cmd/storage-schema-ctl
 
 FROM registry.access.redhat.com/hi/go:latest-fips@sha256:97cc3df738d26c0da45ead59d4b83f143264fc4450926ceca4dfce770b39b4f6
 
@@ -51,6 +56,8 @@ LABEL name="rosa-seaplane-api" \
 WORKDIR /app
 
 COPY --from=builder /app/rosa-seaplane-api /app/rosa-seaplane-api
+COPY --from=builder /app/storage-schema-ctl /app/storage-schema-ctl
+COPY seaplane-operator/config/crd/bases/ /app/storage-crds/
 
 EXPOSE 8000 8081 9090
 
