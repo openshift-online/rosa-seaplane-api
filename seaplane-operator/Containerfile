@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796920965 AS builder
+FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:8226f070f19a5351e7ecf4e2b0af7642a818bd12d77b42c685292620d6fa71dd AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 
@@ -34,7 +34,7 @@ RUN cd seaplane-operator && \
 RUN cd seaplane-operator && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /workspace/compactor ./cmd/compactor
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9-1796881798
+FROM registry.access.redhat.com/hi/go:latest-fips@sha256:b0856f40b8b34a5289830bddfa61c9bbbaf29e798086bda45a864ceee380e25d
 
 ARG VERSION=0.0.1
 ARG RELEASE=1
