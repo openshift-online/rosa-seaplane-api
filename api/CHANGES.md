@@ -1,5 +1,22 @@
 # Changes
 
+## 0.1.32 Dec 14 2026
+
+- ROSAENG-65209 | feat: expose list role policy mapping
+- ROSAENG-65209 | feat: move role association to probe-role-association endpoint
+- ROSAENG-65209 | feat: unify installer role config to role_policy_mapping endpoint
+- ROSAENG-65209 | feat: adhering to feedback
+- ROSAENG-65209 | feat: polishing
+- ROSAENG-65209 | feat: preflight cluster status mirror
+- follow k8s resource pattern
+- remove PUT endpoint to validate role creation
+- nest installer_role_config under /seaplane_config path
+- add openapi generation
+- steps 4-7 save
+- save step 1
+- Update module golang.org/x/net to v0.64.0 [SECURITY] (#773)
+
+
 ## 0.1.31 Dec 10 2026
 
 - ROSAENG-75447: feat(api): add operator role discovery endpoint
