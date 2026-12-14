@@ -133,7 +133,7 @@ help:
 	@echo "  verify-mod           Verify go.mod tidiness"
 	@echo ""
 	@echo "Code Generation:"
-	@echo "  manifests            Generate CRD manifests (controller-gen + CEL strip)"
+	@echo "  manifests            Generate CRD manifests (controller-gen + validation overrides)"
 	@echo "  generate             Run all code generators in one pass"
 	@echo "  generate-deepcopy    Generate deepcopy methods only"
 	@echo "  verify               Fail if any generated output is out of date"
@@ -358,7 +358,7 @@ CRD_BASES_DIR    := seaplane-operator/config/crd/bases
 
 manifests: codegen-passthrough codegen-conversion $(CONTROLLER_GEN) build-api-codegen
 	cd seaplane-operator && $(CONTROLLER_GEN) crd:allowDangerousTypes=true paths="../api/v1alpha1" output:crd:dir=config/crd/bases
-	$(CRD_VARIANTS) --strip-passthrough-cel --api-dir api/v1alpha1 --crd-dir $(CRD_BASES_DIR)
+	$(CRD_VARIANTS) --apply-validation-overrides --crd-dir $(CRD_BASES_DIR)
 
 generate-deepcopy: codegen-passthrough $(CONTROLLER_GEN)
 	$(CONTROLLER_GEN) object paths="./api/..."

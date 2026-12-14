@@ -1,0 +1,411 @@
+package featuregate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
+	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	"sigs.k8s.io/yaml"
+)
+
+// ValidationOverride describes targeted mid-lifecycle adjustments applied on
+// top of the kubebuilder/HyperShift CRD baseline for a single JSON field path.
+type ValidationOverride struct {
+	FieldPath      string
+	Required       *bool
+	Nullable       *bool
+	ClearDefault   bool
+	ClearMinimum   bool
+	ClearMinLength bool
+	MaxItems       *int64
+	AnyOf          []apiextensionsv1.JSONSchemaProps
+	Enum           []string
+	// ReplaceCEL maps exact upstream CEL rule text to its replacement rule text.
+	// An empty replacement deletes the matching rule. Matching by exact rule text
+	// avoids positional-index fragility and fails CI if upstream changes the rule.
+	ReplaceCEL map[string]string
+}
+
+func boolPtr(v bool) *bool    { return &v }
+func int64Ptr(v int64) *int64 { return &v }
+func floatPtr(v float64) *float64 {
+	return &v
+}
+
+// LifecycleValidationOverrides lists the targeted mid-lifecycle overrides per
+// CRD Kind. Any field not listed here inherits its kubebuilder and upstream
+// HyperShift OpenAPI and CEL validation rules unchanged.
+var LifecycleValidationOverrides = map[string][]ValidationOverride{
+	"Cluster": {
+		{
+			// Bound services array so upstream CEL rules stay within Kubernetes
+			// static cost budgets, and accept JSON null when no services are set.
+			FieldPath: "spec.hostedCluster.services",
+			Required:  boolPtr(false),
+			Nullable:  boolPtr(true),
+			MaxItems:  int64Ptr(20),
+		},
+		{
+			FieldPath:      "spec.hostedCluster.release.image",
+			Required:       boolPtr(false),
+			ClearMinLength: true,
+			ReplaceCEL: map[string]string{
+				`self.matches('^(\\w+\\S+)$')`: `self == '' || self.matches('^(\\w+\\S+)$')`,
+			},
+		},
+		{
+			FieldPath:    "spec.hostedCluster.autoscaling.scaling",
+			ClearDefault: true,
+			Enum:         []string{"", "ScaleUpOnly", "ScaleUpAndScaleDown"},
+		},
+		{
+			FieldPath: "spec.hostedCluster.autoscaling",
+			ReplaceCEL: map[string]string{
+				"self.scaling == 'ScaleUpAndScaleDown' ? true : !has(self.scaleDown)": "!has(self.scaleDown) || !has(self.scaling) || self.scaling == '' || self.scaling == 'ScaleUpAndScaleDown'",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.etcd",
+			Required:  boolPtr(false),
+		},
+		{
+			FieldPath: "spec.hostedCluster.etcd.managementType",
+			Required:  boolPtr(false),
+			Enum:      []string{"", "Managed", "Unmanaged"},
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "oldSelf == '' || self == oldSelf",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.networking",
+			Required:  boolPtr(false),
+			ReplaceCEL: map[string]string{
+				"(!has(self.machineNetwork) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)) || (has(self.machineNetwork) && (self.machineNetwork.all(m, self.clusterNetwork.all(c, m.cidr != c.cidr)) && self.machineNetwork.all(m, self.serviceNetwork.all(s, m.cidr != s.cidr)) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)))))": "!has(self.clusterNetwork) || !has(self.serviceNetwork) || (!has(self.machineNetwork) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)) || (has(self.machineNetwork) && (self.machineNetwork.all(m, self.clusterNetwork.all(c, m.cidr != c.cidr)) && self.machineNetwork.all(m, self.serviceNetwork.all(s, m.cidr != s.cidr)) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)))))",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.networking.clusterNetwork",
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.networking.serviceNetwork",
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.networking.machineNetwork",
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.networking.networkType",
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "oldSelf == '' || self == oldSelf",
+			},
+		},
+		{
+			FieldPath: "spec.hostedCluster.platform",
+			Required:  boolPtr(false),
+		},
+		{
+			FieldPath: "spec.hostedCluster.platform.type",
+			Required:  boolPtr(false),
+		},
+		{
+			FieldPath: "spec.hostedCluster.pullSecret",
+			Required:  boolPtr(false),
+		},
+	},
+	"NodePool": {
+		{
+			// Bound taints array so upstream taint regex CEL rules stay within
+			// Kubernetes static cost budgets.
+			FieldPath: "spec.nodePool.taints",
+			MaxItems:  int64Ptr(50),
+		},
+		{
+			FieldPath:    "spec.nodePool.platform.aws.rootVolume.size",
+			ClearMinimum: true,
+			AnyOf: []apiextensionsv1.JSONSchemaProps{
+				{Enum: []apiextensionsv1.JSON{{Raw: []byte("0")}}},
+				{Minimum: floatPtr(8)},
+			},
+		},
+		{
+			FieldPath:      "spec.nodePool.release.image",
+			Required:       boolPtr(false),
+			ClearMinLength: true,
+			ReplaceCEL: map[string]string{
+				`self.matches('^(\\w+\\S+)$')`: `self == '' || self.matches('^(\\w+\\S+)$')`,
+			},
+		},
+		{
+			FieldPath: "spec.nodePool.management.upgradeType",
+			Required:  boolPtr(false),
+			Enum:      []string{"", "Replace", "InPlace"},
+			ReplaceCEL: map[string]string{
+				"self == oldSelf": "oldSelf == '' ? (self == '' || self == 'Replace') : self == oldSelf",
+			},
+		},
+		{
+			FieldPath:    "spec.nodePool.management.replace",
+			ClearDefault: true,
+			ReplaceCEL: map[string]string{
+				"!has(self.rollingUpdate) || self.strategy == 'RollingUpdate'": "!has(self.rollingUpdate) || !has(self.strategy) || self.strategy == '' || self.strategy == 'RollingUpdate'",
+			},
+		},
+		{
+			FieldPath: "spec.nodePool.management.replace.strategy",
+			Enum:      []string{"", "RollingUpdate", "OnDelete"},
+		},
+		{
+			FieldPath: "spec",
+			ReplaceCEL: map[string]string{
+				"!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || self.nodePool.management.upgradeType == 'Replace'": "!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || !has(self.nodePool.management.upgradeType) || self.nodePool.management.upgradeType == '' || self.nodePool.management.upgradeType == 'Replace'",
+			},
+		},
+		{
+			FieldPath:    "spec.ec2InstanceMetadataHttpTokens",
+			ClearDefault: true,
+		},
+	},
+}
+
+// ApplyValidationOverridesDir applies LifecycleValidationOverrides to every
+// CRD YAML file in crdDir in place and validates each resulting CRD against
+// Kubernetes static OpenAPI + CEL validation.
+func ApplyValidationOverridesDir(ctx context.Context, crdDir string) error {
+	entries, err := os.ReadDir(crdDir)
+	if err != nil {
+		return fmt.Errorf("reading CRD dir %s: %w", crdDir, err)
+	}
+
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && (strings.HasSuffix(e.Name(), ".yaml") || strings.HasSuffix(e.Name(), ".yml")) {
+			files = append(files, filepath.Join(crdDir, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		return fmt.Errorf("no CRD YAML files found in %s", crdDir)
+	}
+
+	for _, path := range files {
+		if err := ApplyValidationOverridesFile(ctx, path); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+	}
+	return nil
+}
+
+// ApplyValidationOverridesFile applies declared overrides for the CRD's Kind,
+// compiles/validates the CRD with apiextensions-apiserver, and writes it back.
+func ApplyValidationOverridesFile(ctx context.Context, crdPath string) error {
+	raw, err := os.ReadFile(crdPath)
+	if err != nil {
+		return fmt.Errorf("reading CRD: %w", err)
+	}
+
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		return fmt.Errorf("unmarshaling CRD: %w", err)
+	}
+
+	overrides := LifecycleValidationOverrides[crd.Spec.Names.Kind]
+	for vi := range crd.Spec.Versions {
+		v := &crd.Spec.Versions[vi]
+		if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+			continue
+		}
+		for _, ov := range overrides {
+			if err := applySingleOverride(v.Schema.OpenAPIV3Schema, ov); err != nil {
+				return fmt.Errorf("version %s override %q: %w", v.Name, ov.FieldPath, err)
+			}
+		}
+	}
+
+	if err := ValidateCompiledCRD(ctx, &crd); err != nil {
+		return fmt.Errorf("static CRD validation failed: %w", err)
+	}
+
+	if len(overrides) == 0 {
+		return nil
+	}
+
+	out, err := yaml.Marshal(&crd)
+	if err != nil {
+		return fmt.Errorf("marshaling CRD: %w", err)
+	}
+	return os.WriteFile(crdPath, out, 0644)
+}
+
+func applySingleOverride(root *apiextensionsv1.JSONSchemaProps, ov ValidationOverride) error {
+	var segments []string
+	if ov.FieldPath != "" {
+		segments = strings.Split(ov.FieldPath, ".")
+	}
+
+	// Handle Required on the parent object's required slice.
+	if ov.Required != nil {
+		if len(segments) == 0 {
+			return fmt.Errorf("cannot set required on root schema")
+		}
+		parentSegs := segments[:len(segments)-1]
+		childName := segments[len(segments)-1]
+		if err := mutateSchemaPath(root, parentSegs, ov.FieldPath, func(parent *apiextensionsv1.JSONSchemaProps) error {
+			if parent.Properties == nil {
+				return fmt.Errorf("parent of %q has no properties", ov.FieldPath)
+			}
+			if _, ok := parent.Properties[childName]; !ok {
+				return fmt.Errorf("property %q not found on parent", childName)
+			}
+			parent.Required = setRequiredEntry(parent.Required, childName, *ov.Required)
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+
+	return mutateSchemaPath(root, segments, ov.FieldPath, func(node *apiextensionsv1.JSONSchemaProps) error {
+		if ov.Nullable != nil {
+			node.Nullable = *ov.Nullable
+		}
+		if ov.ClearDefault {
+			node.Default = nil
+		}
+		if ov.ClearMinimum {
+			node.Minimum = nil
+			node.ExclusiveMinimum = false
+		}
+		if ov.ClearMinLength {
+			node.MinLength = nil
+		}
+		if ov.MaxItems != nil {
+			v := *ov.MaxItems
+			node.MaxItems = &v
+		}
+		if len(ov.AnyOf) > 0 {
+			node.AnyOf = ov.AnyOf
+		}
+		if len(ov.Enum) > 0 {
+			enums := make([]apiextensionsv1.JSON, len(ov.Enum))
+			for i, s := range ov.Enum {
+				b, _ := json.Marshal(s)
+				enums[i] = apiextensionsv1.JSON{Raw: b}
+			}
+			node.Enum = enums
+		}
+		if len(ov.ReplaceCEL) > 0 {
+			matched := make(map[string]bool, len(ov.ReplaceCEL))
+			kept := make([]apiextensionsv1.ValidationRule, 0, len(node.XValidations))
+			for _, rule := range node.XValidations {
+				if repl, ok := ov.ReplaceCEL[rule.Rule]; ok {
+					matched[rule.Rule] = true
+					if repl != "" {
+						rule.Rule = repl
+						kept = append(kept, rule)
+					}
+					continue
+				}
+				kept = append(kept, rule)
+			}
+			for want := range ov.ReplaceCEL {
+				if !matched[want] {
+					return fmt.Errorf("expected upstream CEL rule %q not found at %q", want, ov.FieldPath)
+				}
+			}
+			node.XValidations = kept
+		}
+		return nil
+	})
+}
+
+func mutateSchemaPath(
+	node *apiextensionsv1.JSONSchemaProps,
+	segments []string,
+	fullPath string,
+	fn func(*apiextensionsv1.JSONSchemaProps) error,
+) error {
+	if len(segments) == 0 {
+		return fn(node)
+	}
+	seg := segments[0]
+	if node.Properties == nil {
+		return fmt.Errorf("unknown schema path %q: segment %q has no parent properties", fullPath, seg)
+	}
+	prop, ok := node.Properties[seg]
+	if !ok {
+		return fmt.Errorf("unknown schema path %q: property %q not found", fullPath, seg)
+	}
+	if err := mutateSchemaPath(&prop, segments[1:], fullPath, fn); err != nil {
+		return err
+	}
+	node.Properties[seg] = prop
+	return nil
+}
+
+func setRequiredEntry(list []string, name string, required bool) []string {
+	var out []string
+	found := false
+	for _, item := range list {
+		if item == name {
+			found = true
+			if !required {
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	if required && !found {
+		out = append(out, name)
+		sort.Strings(out)
+	}
+	return out
+}
+
+// ValidateCompiledCRD runs Kubernetes static CRD validation (including
+// structural schema, nested CEL compilation, and static CEL cost budgets).
+func ValidateCompiledCRD(ctx context.Context, crd *apiextensionsv1.CustomResourceDefinition) error {
+	internal := &apiextensions.CustomResourceDefinition{}
+	if err := apiextensionsv1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(crd, internal, nil); err != nil {
+		return fmt.Errorf("converting CRD: %w", err)
+	}
+	if len(internal.Status.StoredVersions) == 0 {
+		for _, ver := range internal.Spec.Versions {
+			if ver.Storage {
+				internal.Status.StoredVersions = append(internal.Status.StoredVersions, ver.Name)
+			}
+		}
+	}
+	if errs := crdvalidation.ValidateCustomResourceDefinition(ctx, internal); len(errs) > 0 {
+		return fmt.Errorf("%s", errs.ToAggregate().Error())
+	}
+	for _, ver := range internal.Spec.Versions {
+		var root *apiextensions.JSONSchemaProps
+		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
+			root = ver.Schema.OpenAPIV3Schema
+		} else if internal.Spec.Validation != nil {
+			root = internal.Spec.Validation.OpenAPIV3Schema
+		}
+		if root == nil {
+			continue
+		}
+		if _, err := structuralschema.NewStructural(root); err != nil {
+			return fmt.Errorf("version %s structural schema: %w", ver.Name, err)
+		}
+	}
+	return nil
+}

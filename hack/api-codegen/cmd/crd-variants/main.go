@@ -1,51 +1,38 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/openshift-online/rosa-seaplane-api/hack/api-codegen/pkg/featuregate"
 )
 
 func main() {
 	var (
-		inputFile           = flag.String("input", "", "Input CRD YAML file")
-		outputDir           = flag.String("output-dir", "config/crd/variants", "Output directory for CRD variants")
-		baseName            = flag.String("base-name", "", "Base name for output files (e.g., 'cluster' produces cluster_default.yaml)")
-		resourceType        = flag.String("resource-type", "", "Resource type Kind (e.g., Cluster, NodePool) for field metadata lookup")
-		featureSet          = flag.String("feature-set", "", "Generate only one feature set variant (default, techpreview, devpreview)")
-		stripPassthroughCEL = flag.Bool("strip-passthrough-cel", false, "Strip x-kubernetes-validations from passthrough subtrees detected in --api-dir")
-		apiDir              = flag.String("api-dir", "", "Go source directory to scan for passthrough types (used with --strip-passthrough-cel)")
-		crdDir              = flag.String("crd-dir", "", "Directory containing CRD YAML files (used with --strip-passthrough-cel)")
+		inputFile               = flag.String("input", "", "Input CRD YAML file")
+		outputDir               = flag.String("output-dir", "config/crd/variants", "Output directory for CRD variants")
+		baseName                = flag.String("base-name", "", "Base name for output files (e.g., 'cluster' produces cluster_default.yaml)")
+		resourceType            = flag.String("resource-type", "", "Resource type Kind (e.g., Cluster, NodePool) for field metadata lookup")
+		featureSet              = flag.String("feature-set", "", "Generate only one feature set variant (default, techpreview, devpreview)")
+		applyValidationOverride = flag.Bool("apply-validation-overrides", false, "Apply mid-lifecycle validation overrides and validate all CRDs in --crd-dir")
+		crdDir                  = flag.String("crd-dir", "", "Directory containing CRD YAML files (used with --apply-validation-overrides)")
 	)
 
 	flag.Parse()
 
-	// --strip-passthrough-cel: auto-detect passthrough fields and strip in-place.
-	if *stripPassthroughCEL {
-		if *apiDir == "" || *crdDir == "" {
-			fmt.Fprintln(os.Stderr, "Error: --api-dir and --crd-dir are required with --strip-passthrough-cel")
+	if *applyValidationOverride {
+		if *crdDir == "" {
+			fmt.Fprintln(os.Stderr, "Error: --crd-dir is required with --apply-validation-overrides")
 			flag.Usage()
 			os.Exit(1)
 		}
-		targets, err := featuregate.DetectPassthroughTargets(*apiDir, *crdDir)
-		if err != nil {
-			log.Fatalf("Detecting passthrough targets: %v", err)
+		if err := featuregate.ApplyValidationOverridesDir(context.Background(), *crdDir); err != nil {
+			log.Fatalf("Applying validation overrides: %v", err)
 		}
-		if len(targets) == 0 {
-			fmt.Println("No passthrough fields detected — nothing to strip.")
-			return
-		}
-		for _, t := range targets {
-			if err := featuregate.StripCELFromSubtrees(t.CRDFile, t.Paths); err != nil {
-				log.Fatalf("Stripping CEL from %s: %v", t.CRDFile, err)
-			}
-			fmt.Printf("Stripped x-kubernetes-validations from %s in %s\n",
-				strings.Join(t.Paths, ", "), t.CRDFile)
-		}
+		fmt.Printf("Applied validation overrides and validated CRDs in %s\n", *crdDir)
 		return
 	}
 
