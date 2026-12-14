@@ -328,19 +328,8 @@ var FieldRegistry = TypedFieldRegistry{
 		},
 		"spec.hostedCluster.configuration.authentication": {
 			FieldPath: "spec.hostedCluster.configuration.authentication",
-			WriteMode: Mutable,
-			OwnerType: "Cluster",
-			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
-		},
-		"spec.hostedCluster.configuration.authentication.oidcProviders": {
-			FieldPath: "spec.hostedCluster.configuration.authentication.oidcProviders",
-			WriteMode: Mutable,
-			OwnerType: "Cluster",
-			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
-		},
-		"spec.hostedCluster.configuration.authentication.type": {
-			FieldPath: "spec.hostedCluster.configuration.authentication.type",
-			WriteMode: Mutable,
+			WriteMode: ServiceSet,
+			Hidden:    true,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
@@ -949,36 +938,11 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
 	},
-	"ClusterAuthentication": {
-		"oidcProviders": {
-			FieldPath: "oidcProviders",
-			WriteMode: Mutable,
-			OwnerType: "ClusterAuthentication",
-			OwnerGVK:  "",
-		},
-		"type": {
-			FieldPath: "type",
-			WriteMode: Mutable,
-			OwnerType: "ClusterAuthentication",
-			OwnerGVK:  "",
-		},
-	},
 	"ClusterConfiguration": {
 		"authentication": {
 			FieldPath: "authentication",
-			WriteMode: Mutable,
-			OwnerType: "ClusterConfiguration",
-			OwnerGVK:  "",
-		},
-		"authentication.oidcProviders": {
-			FieldPath: "authentication.oidcProviders",
-			WriteMode: Mutable,
-			OwnerType: "ClusterConfiguration",
-			OwnerGVK:  "",
-		},
-		"authentication.type": {
-			FieldPath: "authentication.type",
-			WriteMode: Mutable,
+			WriteMode: ServiceSet,
+			Hidden:    true,
 			OwnerType: "ClusterConfiguration",
 			OwnerGVK:  "",
 		},

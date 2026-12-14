@@ -91,6 +91,12 @@ spec:
             - name: ECR_MIRROR_SOURCES
               value: {{ .Values.app.ecrMirror.sources | quote }}
             {{- end }}
+            {{- if or .Values.clusterToken.issuerURL .Values.clusterToken.signingKeyARN }}
+            - name: AWS_IAM_LOGIN_ISSUER_URL
+              value: {{ required "clusterToken.issuerURL is required for cluster tokens" .Values.clusterToken.issuerURL | quote }}
+            - name: AWS_IAM_LOGIN_SIGNING_KEY_ARN
+              value: {{ required "clusterToken.signingKeyARN is required for cluster tokens" .Values.clusterToken.signingKeyARN | quote }}
+            {{- end }}
             - name: POSTGRES_DSN
               valueFrom:
                 secretKeyRef:
