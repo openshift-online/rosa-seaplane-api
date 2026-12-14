@@ -25,14 +25,18 @@ func main() {
 
 	if *applyValidationOverride {
 		if *crdDir == "" {
-			fmt.Fprintln(os.Stderr, "Error: --crd-dir is required with --apply-validation-overrides")
+			if _, err := fmt.Fprintln(os.Stderr, "Error: --crd-dir is required with --apply-validation-overrides"); err != nil {
+				log.Printf("writing stderr: %v", err)
+			}
 			flag.Usage()
 			os.Exit(1)
 		}
 		if err := featuregate.ApplyValidationOverridesDir(context.Background(), *crdDir); err != nil {
 			log.Fatalf("Applying validation overrides: %v", err)
 		}
-		fmt.Printf("Applied validation overrides and validated CRDs in %s\n", *crdDir)
+		if _, err := fmt.Printf("Applied validation overrides and validated CRDs in %s\n", *crdDir); err != nil {
+			log.Fatalf("Writing stdout: %v", err)
+		}
 		return
 	}
 

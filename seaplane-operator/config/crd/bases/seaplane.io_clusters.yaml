@@ -4740,12 +4740,12 @@ spec:
                     x-kubernetes-validations:
                     - message: Only managed configuration must be set when managementType
                         is Managed
-                      rule: 'self.managementType == ''Managed'' ? has(self.managed)
-                        : !has(self.managed)'
+                      rule: '(has(self.managementType) && self.managementType == ''Managed'')
+                        ? has(self.managed) : !has(self.managed)'
                     - message: Only unmanaged configuration must be set when managementType
                         is Unmanaged
-                      rule: 'self.managementType == ''Unmanaged'' ? has(self.unmanaged)
-                        : !has(self.unmanaged)'
+                      rule: '(has(self.managementType) && self.managementType == ''Unmanaged'')
+                        ? has(self.unmanaged) : !has(self.unmanaged)'
                   fips:
                     description: fips indicates whether this cluster's nodes will
                       be running in FIPS mode.

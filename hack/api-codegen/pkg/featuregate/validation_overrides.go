@@ -32,6 +32,8 @@ type ValidationOverride struct {
 	// An empty replacement deletes the matching rule. Matching by exact rule text
 	// avoids positional-index fragility and fails CI if upstream changes the rule.
 	ReplaceCEL map[string]string
+	// AddCEL appends additional CEL validation rules to the target node.
+	AddCEL []apiextensionsv1.ValidationRule
 }
 
 func boolPtr(v bool) *bool    { return &v }
@@ -75,6 +77,10 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		{
 			FieldPath: "spec.hostedCluster.etcd",
 			Required:  boolPtr(false),
+			ReplaceCEL: map[string]string{
+				"self.managementType == 'Managed' ? has(self.managed) : !has(self.managed)":       "(has(self.managementType) && self.managementType == 'Managed') ? has(self.managed) : !has(self.managed)",
+				"self.managementType == 'Unmanaged' ? has(self.unmanaged) : !has(self.unmanaged)": "(has(self.managementType) && self.managementType == 'Unmanaged') ? has(self.unmanaged) : !has(self.unmanaged)",
+			},
 		},
 		{
 			FieldPath: "spec.hostedCluster.etcd.managementType",
@@ -152,6 +158,13 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			FieldPath: "spec.nodePool.management",
+			AddCEL: []apiextensionsv1.ValidationRule{{
+				Rule:    "(!has(oldSelf.upgradeType) || oldSelf.upgradeType == '') ? (!has(self.upgradeType) || self.upgradeType == '' || self.upgradeType == 'Replace') : (has(self.upgradeType) && self.upgradeType == oldSelf.upgradeType)",
+				Message: "upgradeType cannot be removed or changed once set (empty may transition only to Replace)",
+			}},
+		},
+		{
 			FieldPath: "spec.nodePool.management.upgradeType",
 			Required:  boolPtr(false),
 			Enum:      []string{"", "Replace", "InPlace"},
@@ -223,6 +236,10 @@ func ApplyValidationOverridesFile(ctx context.Context, crdPath string) error {
 	if err := yaml.Unmarshal(raw, &crd); err != nil {
 		return fmt.Errorf("unmarshaling CRD: %w", err)
 	}
+	if crd.APIVersion != "apiextensions.k8s.io/v1" || crd.Kind != "CustomResourceDefinition" {
+		return fmt.Errorf("unexpected document GVK %s/%s: expected apiextensions.k8s.io/v1 CustomResourceDefinition",
+			crd.APIVersion, crd.Kind)
+	}
 
 	overrides := LifecycleValidationOverrides[crd.Spec.Names.Kind]
 	for vi := range crd.Spec.Versions {
@@ -249,7 +266,37 @@ func ApplyValidationOverridesFile(ctx context.Context, crdPath string) error {
 	if err != nil {
 		return fmt.Errorf("marshaling CRD: %w", err)
 	}
-	return os.WriteFile(crdPath, out, 0644)
+	return writeFileAtomically(crdPath, out)
+}
+
+func writeFileAtomically(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".crd-override-*.yaml")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("writing temp file: %w", err)
+	}
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("closing temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return fmt.Errorf("renaming temp file: %w", err)
+	}
+	return nil
 }
 
 func applySingleOverride(root *apiextensionsv1.JSONSchemaProps, ov ValidationOverride) error {
@@ -303,7 +350,10 @@ func applySingleOverride(root *apiextensionsv1.JSONSchemaProps, ov ValidationOve
 		if len(ov.Enum) > 0 {
 			enums := make([]apiextensionsv1.JSON, len(ov.Enum))
 			for i, s := range ov.Enum {
-				b, _ := json.Marshal(s)
+				b, err := json.Marshal(s)
+				if err != nil {
+					return fmt.Errorf("marshaling enum %q: %w", s, err)
+				}
 				enums[i] = apiextensionsv1.JSON{Raw: b}
 			}
 			node.Enum = enums
@@ -328,6 +378,9 @@ func applySingleOverride(root *apiextensionsv1.JSONSchemaProps, ov ValidationOve
 				}
 			}
 			node.XValidations = kept
+		}
+		if len(ov.AddCEL) > 0 {
+			node.XValidations = append(node.XValidations, ov.AddCEL...)
 		}
 		return nil
 	})

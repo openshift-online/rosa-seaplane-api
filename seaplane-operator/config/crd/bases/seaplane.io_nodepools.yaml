@@ -314,6 +314,12 @@ spec:
                     - message: The 'inPlace' field can only be set when 'upgradeType'
                         is 'InPlace'
                       rule: '!has(self.inPlace) || self.upgradeType == ''InPlace'''
+                    - message: upgradeType cannot be removed or changed once set (empty
+                        may transition only to Replace)
+                      rule: '(!has(oldSelf.upgradeType) || oldSelf.upgradeType ==
+                        '''') ? (!has(self.upgradeType) || self.upgradeType == ''''
+                        || self.upgradeType == ''Replace'') : (has(self.upgradeType)
+                        && self.upgradeType == oldSelf.upgradeType)'
                   nodeDrainTimeout:
                     description: nodeDrainTimeout is the maximum amount of time that
                       the controller will spend on retrying to drain a node until

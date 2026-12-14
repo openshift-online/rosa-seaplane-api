@@ -230,7 +230,83 @@ func TestValidationOverrides_ClusterAndNodePoolAcceptance(t *testing.T) {
 		if errs := validateWithCRD(t, clusterCRD, cBadImg, nil); len(errs) == 0 {
 			t.Fatalf("expected upstream release.image CEL rule to reject whitespace")
 		}
+
+		// Omitted etcd.managementType (etcd: {}) passes without error.
+		unstructuredEtcdEmpty := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "Cluster",
+			"metadata":   map[string]any{"name": "demo", "namespace": "account-123"},
+			"spec": map[string]any{
+				"hostedCluster": map[string]any{
+					"release": map[string]any{"image": ""},
+					"etcd":    map[string]any{},
+				},
+			},
+		}
+		if errs := validateWithCRD(t, clusterCRD, unstructuredEtcdEmpty, nil); len(errs) > 0 {
+			t.Fatalf("expected etcd: {} without managementType allowed, got %v", errs)
+		}
 	})
+
+	t.Run("NodePool upgradeType removal rejected at parent management scope", func(t *testing.T) {
+		oldNP := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "NodePool",
+			"metadata":   map[string]any{"name": "demo.workers", "namespace": "account-123"},
+			"spec": map[string]any{
+				"nodePool": map[string]any{
+					"clusterName": "demo",
+					"release":     map[string]any{"image": ""},
+					"platform":    map[string]any{"type": "AWS"},
+					"management":  map[string]any{"upgradeType": "Replace"},
+				},
+			},
+		}
+		removedUpgrade := map[string]any{
+			"apiVersion": "seaplane.io/v1alpha1",
+			"kind":       "NodePool",
+			"metadata":   map[string]any{"name": "demo.workers", "namespace": "account-123"},
+			"spec": map[string]any{
+				"nodePool": map[string]any{
+					"clusterName": "demo",
+					"release":     map[string]any{"image": ""},
+					"platform":    map[string]any{"type": "AWS"},
+					"management":  map[string]any{},
+				},
+			},
+		}
+		if errs := validateWithCRD(t, nodePoolCRD, removedUpgrade, oldNP); len(errs) == 0 {
+			t.Fatalf("expected removing upgradeType after Replace to be rejected")
+		}
+	})
+}
+
+func TestApplyValidationOverridesDir_RejectsNonCRDAndValidatesCopy(t *testing.T) {
+	dir := t.TempDir()
+	badFile := filepath.Join(dir, "wrong.yaml")
+	if err := os.WriteFile(badFile, []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: bad\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyValidationOverridesDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "unexpected document GVK") {
+		t.Fatalf("expected GVK rejection error, got %v", err)
+	}
+
+	// Copy a real CRD into a temp dir and verify ApplyValidationOverridesDir succeeds.
+	validDir := t.TempDir()
+	src, err := filepath.Abs("../../../../seaplane-operator/config/crd/bases/seaplane.io_oidcconfigs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(validDir, "seaplane.io_oidcconfigs.yaml"), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyValidationOverridesDir(context.Background(), validDir); err != nil {
+		t.Fatalf("expected valid CRD dir to succeed, got %v", err)
+	}
 }
 
 func TestApplySingleOverride_RejectsUnknownPathAndUnmatchedCEL(t *testing.T) {
