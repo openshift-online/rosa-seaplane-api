@@ -18,8 +18,9 @@ type EventTarget struct {
 
 // EventRouter maps DynamoDB document IDs to controller event channels.
 type EventRouter struct {
-	mu    sync.RWMutex
-	index map[string]EventTarget
+	mu        sync.RWMutex
+	index     map[string]EventTarget
+	listeners []chan<- event.GenericEvent
 }
 
 func NewEventRouter() *EventRouter {
@@ -45,6 +46,16 @@ func (r *EventRouter) Lookup(docID string) (EventTarget, bool) {
 	return t, ok
 }
 
+// AddListener registers a channel that receives a copy of every dispatched
+// GenericEvent. This lets controllers that are not the 1:1 target (e.g. the
+// silence reconciler) react to status-stream events without their own
+// EventRouter registration.
+func (r *EventRouter) AddListener(ch chan<- event.GenericEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listeners = append(r.listeners, ch)
+}
+
 // Dispatch sends a GenericEvent to the target registered for docID.
 // Returns false if no target is registered. Uses a non-blocking send
 // to avoid stalling the stream watcher goroutine when the channel is full.
@@ -66,5 +77,17 @@ func (r *EventRouter) Dispatch(docID string) bool {
 	default:
 		slog.Warn("EventRouter: channel full, dropping event", "docID", docID, "key", target.Key.String())
 	}
+
+	r.mu.RLock()
+	listeners := r.listeners
+	r.mu.RUnlock()
+	for _, ch := range listeners {
+		select {
+		case ch <- evt:
+		default:
+			slog.Warn("EventRouter: listener channel full, dropping event", "docID", docID, "key", target.Key.String())
+		}
+	}
+
 	return true
 }
