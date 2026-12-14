@@ -518,6 +518,9 @@ func (r *ClusterReconciler) reconcilePlacedCluster(ctx context.Context, req ctrl
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
 	}
+	if err := render.ApplyAWSIAMLogin(resources, cluster, r.RegionalConfig.AWSIAMLoginIssuerURL); err != nil {
+		return ctrl.Result{}, fmt.Errorf("render AWS IAM login: %w", err)
+	}
 	for _, resource := range resources {
 		if resource.Resource == "hostedclusters" {
 			hostedCluster, ok := resource.Object.(*hypershiftv1beta1.HostedCluster)

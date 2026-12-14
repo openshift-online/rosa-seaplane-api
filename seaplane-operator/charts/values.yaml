@@ -35,6 +35,12 @@ alertmanager:
 # value. When empty, no override is applied.
 controlPlaneOperatorImage: ""
 
+# AWS IAM hosted-cluster login. When issuerURL is set, every cluster trusts
+# this regional issuer; changing it reconciles onto every cluster. It must match the Platform API's clusterToken.issuerURL, which signs
+# the tokens. Empty disables AWS IAM login.
+awsIAMLogin:
+  issuerURL: ""
+
 # Service-owned image content sources merged into every HostedCluster. Each
 # entry uses the HyperShift imageContentSources shape (source + mirrors).
 serviceImageContentSources: []

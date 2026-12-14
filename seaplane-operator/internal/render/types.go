@@ -97,6 +97,10 @@ type RegionalConfig struct {
 	// namespaces (PROTECTED_REPOSITORY_PREFIXES, comma-separated). Nil keeps
 	// imagecontent.DefaultProtectedRepositoryPrefixes.
 	ProtectedRepositoryPrefixes []string
+	// AWSIAMLoginIssuerURL is the region's AWS IAM login issuer. When set, every
+	// cluster trusts it (see ApplyAWSIAMLogin); empty disables AWS IAM login.
+	// Changing it reconciles onto every cluster.
+	AWSIAMLoginIssuerURL string
 }
 
 // Resource is a generated Kubernetes resource with its GVR for desire creation.
