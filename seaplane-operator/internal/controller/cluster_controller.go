@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -30,17 +31,20 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
@@ -68,11 +72,18 @@ const (
 // that kube-applier-aws applies to the management cluster.
 type ClusterReconciler struct {
 	client.Client
-	Scheme                  *runtime.Scheme
-	Dynamo                  dynamo.DesireClient
-	RegionalConfig          render.RegionalConfig
-	StatusEvents            chan event.GenericEvent
-	EventRouter             *EventRouter
+	Scheme                     *runtime.Scheme
+	Dynamo                     dynamo.DesireClient
+	RegionalConfig             render.RegionalConfig
+	StatusEvents               chan event.GenericEvent
+	EventRouter                *EventRouter
+	PreflightPolicy            preflight.Policy
+	PreflightConfigFingerprint string
+	PreflightAssociationStore  preflight.AssociationStore
+	// DisablePreflight temporarily allows clusters to reconcile without the
+	// installer-role configuration mounted in every operator deployment.
+	// TODO(ROSAENG-65209): Remove once all deployments provide that config.
+	DisablePreflight        bool
 	MaxConcurrentReconciles int
 }
 
@@ -410,6 +421,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if hostedClusterNameUpdated || err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.reconcilePreflight(ctx, &cluster); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	baseDomain, dnsReady, dnsResult, err := r.reconcileDNSReservation(ctx, &cluster)
 	if err != nil {
@@ -439,7 +453,53 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
+	admitted, err := r.admitInitialPreflight(ctx, &cluster)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !admitted {
+		return ctrl.Result{RequeueAfter: statusRefreshDelay}, nil
+	}
+
 	return r.reconcilePlacedCluster(ctx, req, &cluster, &placement, baseDomain)
+}
+
+func (r *ClusterReconciler) reconcilePreflight(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	if r.DisablePreflight {
+		return nil
+	}
+	if err := r.ensurePreflightResource(ctx, cluster); err != nil {
+		return fmt.Errorf("ensure preflight resource: %w", err)
+	}
+	if err := r.syncPreflightStatus(ctx, cluster); err != nil {
+		return fmt.Errorf("sync preflight status: %w", err)
+	}
+	return nil
+}
+
+func (r *ClusterReconciler) admitInitialPreflight(
+	ctx context.Context,
+	cluster *seaplanev1alpha1.Cluster,
+) (bool, error) {
+	if r.DisablePreflight {
+		return true, nil
+	}
+	if requiresInitialPreflightGate(cluster) {
+		preflightPassed, err := r.blockingPreflightChecksPassed(ctx, cluster)
+		if err != nil {
+			return false, fmt.Errorf("check blocking preflight results: %w", err)
+		}
+		if !preflightPassed {
+			logf.FromContext(ctx).Info("Waiting for blocking preflight checks", "cluster", cluster.Name)
+			return false, nil
+		}
+	}
+	if cluster.Status.Preflight == nil || !cluster.Status.Preflight.InitialAdmissionGranted {
+		if err := r.markInitialPreflightAdmissionGranted(ctx, cluster); err != nil {
+			return false, fmt.Errorf("record initial preflight admission: %w", err)
+		}
+	}
+	return true, nil
 }
 
 func (r *ClusterReconciler) reconcilePlacedCluster(ctx context.Context, req ctrl.Request, cluster *seaplanev1alpha1.Cluster, placement *seaplanev1alpha1.Placement, baseDomain string) (ctrl.Result, error) {
@@ -579,7 +639,13 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 	if !controllerutil.ContainsFinalizer(cluster, clusterFinalizer) {
 		return ctrl.Result{}, nil
 	}
-
+	preflightPending, err := r.deletePreflightResourcesByClusterUID(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("delete Cluster PreflightResources: %w", err)
+	}
+	if preflightPending {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
 	log.Info("Cluster deleting", "cluster", cluster.Name)
 	r.setPhase(ctx, cluster, seaplanev1alpha1.ClusterPhaseDeleting)
 
@@ -740,6 +806,369 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 	return r.cleanupAndRemoveFinalizer(ctx, cluster)
 }
 
+func (r *ClusterReconciler) ensurePreflightResource(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	accountID, err := clusterAccountID(cluster)
+	if err != nil {
+		return err
+	}
+	if cluster.UID == "" {
+		return fmt.Errorf("cluster UID is required before creating its preflight resource")
+	}
+	scheme := r.Scheme
+	if scheme == nil {
+		scheme = r.Client.Scheme()
+	}
+	if scheme == nil {
+		return fmt.Errorf("scheme is required to set the preflight owner reference")
+	}
+	policy := r.PreflightPolicy
+	if len(policy.Checks) == 0 {
+		policy = preflight.DefaultPolicy()
+	}
+	if err := policy.Validate(); err != nil {
+		return fmt.Errorf("validate preflight policy: %w", err)
+	}
+	associationSnapshot := preflight.ResolveAssociationSnapshot(ctx, r.PreflightAssociationStore, accountID)
+	resource := &preflight.PreflightResource{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: cluster.Namespace,
+			Name:      cluster.Name,
+			Labels:    map[string]string{clusterUIDLabel: string(cluster.UID)},
+		},
+	}
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, resource, func() error {
+		resource.Spec = preflight.PreflightResourceSpec{
+			Target: preflight.TargetReference{
+				APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+				Kind:       "Cluster",
+				Namespace:  cluster.Namespace,
+				Name:       cluster.Name,
+				UID:        cluster.UID,
+			},
+			TargetGeneration:         cluster.Generation,
+			AccountID:                accountID,
+			Association:              associationSnapshot,
+			ConfigurationFingerprint: r.PreflightConfigFingerprint,
+			Policy:                   policy,
+		}
+		if resource.Labels == nil {
+			resource.Labels = map[string]string{}
+		}
+		resource.Labels[clusterUIDLabel] = string(cluster.UID)
+		return controllerutil.SetControllerReference(cluster, resource, scheme)
+	})
+	return err
+}
+
+func (r *ClusterReconciler) blockingPreflightChecksPassed(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (bool, error) {
+	key := types.NamespacedName{
+		Namespace: cluster.Namespace,
+		Name:      cluster.Name,
+	}
+	var resource preflight.PreflightResource
+	if err := r.Get(ctx, key, &resource); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	target := preflight.TargetReference{
+		APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+		Kind:       "Cluster",
+		Namespace:  cluster.Namespace,
+		Name:       cluster.Name,
+		UID:        cluster.UID,
+	}
+	if resource.Spec.Target != target || resource.Spec.TargetGeneration != cluster.Generation {
+		return false, nil
+	}
+
+	policy := resource.Spec.Policy
+	if len(policy.Checks) == 0 {
+		policy = preflight.DefaultPolicy()
+	}
+	if err := policy.Validate(); err != nil {
+		return false, fmt.Errorf("validate preflight policy: %w", err)
+	}
+	if policy.HasBlockingChecks() &&
+		!preflightStatusIsCurrent(&resource, cluster.Generation) {
+		return false, nil
+	}
+	return policy.BlockingChecksPassed(resource.Status.Checks), nil
+}
+
+func clusterHasSubmittedApplyDesires(cluster *seaplanev1alpha1.Cluster) bool {
+	switch cluster.Status.Phase {
+	case seaplanev1alpha1.ClusterPhaseProvisioning, seaplanev1alpha1.ClusterPhaseReady:
+		return true
+	default:
+		return meta.FindStatusCondition(cluster.Status.Conditions, "Synced") != nil
+	}
+}
+
+func requiresInitialPreflightGate(cluster *seaplanev1alpha1.Cluster) bool {
+	if cluster.Status.Preflight != nil && cluster.Status.Preflight.InitialAdmissionGranted {
+		return false
+	}
+	return !clusterHasSubmittedApplyDesires(cluster)
+}
+
+func (r *ClusterReconciler) markInitialPreflightAdmissionGranted(
+	ctx context.Context,
+	cluster *seaplanev1alpha1.Cluster,
+) error {
+	if cluster.Status.Preflight == nil {
+		return fmt.Errorf("cluster preflight status is required before recording admission")
+	}
+	if cluster.Status.Preflight.InitialAdmissionGranted {
+		return nil
+	}
+	cluster.Status.Preflight.InitialAdmissionGranted = true
+	// Do not retry this status write from a fresh read: a conflict means the
+	// snapshot used for the gate may be stale, so the whole reconcile must retry.
+	return r.Status().Update(ctx, cluster)
+}
+
+// syncPreflightStatus projects the operator-owned preflight result into the
+// customer-visible Cluster status. The internal PreflightResource remains the
+// source of truth for admission; stale results are represented as Pending.
+func (r *ClusterReconciler) syncPreflightStatus(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
+	key := types.NamespacedName{
+		Namespace: cluster.Namespace,
+		Name:      cluster.Name,
+	}
+	var resource preflight.PreflightResource
+	err := r.Get(ctx, key, &resource)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	var current *preflight.PreflightResource
+	if err == nil {
+		current = &resource
+	}
+
+	desired := clusterPreflightStatus(current, cluster)
+	if reflect.DeepEqual(cluster.Status.Preflight, desired) {
+		return nil
+	}
+	cluster.Status.Preflight = desired
+	// Update the reconcile snapshot so subsequent writes use the version returned
+	// by the status update. On conflict, retry the whole reconcile with fresh inputs.
+	return r.Status().Update(ctx, cluster)
+}
+
+func clusterPreflightStatus(
+	resource *preflight.PreflightResource,
+	cluster *seaplanev1alpha1.Cluster,
+) *seaplanev1alpha1.PreflightStatus {
+	result := &seaplanev1alpha1.PreflightStatus{}
+	var previousCondition *metav1.Condition
+	if cluster.Status.Preflight != nil {
+		previousCondition = &cluster.Status.Preflight.Condition
+		result.InitialAdmissionGranted = cluster.Status.Preflight.InitialAdmissionGranted
+	}
+	if resource == nil {
+		result.Condition = aggregatePreflightCondition(nil, cluster.Generation, previousCondition)
+		return result
+	}
+	target := preflight.TargetReference{
+		APIVersion: seaplanev1alpha1.SchemeGroupVersion.String(),
+		Kind:       "Cluster",
+		Namespace:  cluster.Namespace,
+		Name:       cluster.Name,
+		UID:        cluster.UID,
+	}
+	if resource.Spec.Target != target ||
+		resource.Spec.TargetGeneration != cluster.Generation ||
+		!preflightStatusIsCurrent(resource, cluster.Generation) {
+		result.Checks = pendingPublicPreflightChecks(resource.Spec.Policy)
+		result.Condition = aggregatePreflightCondition(result.Checks, cluster.Generation, previousCondition)
+		return result
+	}
+
+	result.Checks = make([]seaplanev1alpha1.PreflightCheckStatus, 0, len(resource.Status.Checks))
+	for _, check := range resource.Status.Checks {
+		result.Checks = append(result.Checks, seaplanev1alpha1.PreflightCheckStatus{
+			Name:    check.Name,
+			Result:  check.Status,
+			Reason:  check.Reason,
+			Message: check.Message,
+		})
+	}
+	result.Condition = aggregatePreflightCondition(result.Checks, cluster.Generation, previousCondition)
+	return result
+}
+
+func pendingPublicPreflightChecks(policy preflight.Policy) []seaplanev1alpha1.PreflightCheckStatus {
+	if len(policy.Checks) == 0 {
+		policy = preflight.DefaultPolicy()
+	}
+	checks := make([]seaplanev1alpha1.PreflightCheckStatus, 0, len(policy.Checks))
+	for _, configured := range policy.Checks {
+		checks = append(checks, seaplanev1alpha1.PreflightCheckStatus{
+			Name:    configured.Name,
+			Result:  metav1.ConditionUnknown,
+			Reason:  "PreflightPending",
+			Message: "The check has not completed for the current inputs",
+		})
+	}
+	return checks
+}
+
+func aggregatePreflightCondition(
+	checks []seaplanev1alpha1.PreflightCheckStatus,
+	generation int64,
+	previous *metav1.Condition,
+) metav1.Condition {
+	status := metav1.ConditionUnknown
+	reason := "ChecksPending"
+	message := "One or more preflight checks are pending, running, or retrying"
+	allPassed := len(checks) > 0
+	for _, check := range checks {
+		switch check.Result {
+		case metav1.ConditionFalse:
+			status = metav1.ConditionFalse
+			reason = "ChecksFailed"
+			message = "One or more preflight checks failed"
+			allPassed = false
+		case metav1.ConditionTrue:
+		default:
+			allPassed = false
+		}
+		if status == metav1.ConditionFalse {
+			break
+		}
+	}
+	if status != metav1.ConditionFalse && allPassed {
+		status = metav1.ConditionTrue
+		reason = "ChecksPassed"
+		message = "All applicable preflight checks passed"
+	}
+
+	transitionTime := metav1.Now()
+	if previous != nil && previous.Status == status && !previous.LastTransitionTime.IsZero() {
+		transitionTime = previous.LastTransitionTime
+	}
+	return metav1.Condition{
+		Type:               "Preflight",
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: generation,
+		LastTransitionTime: transitionTime,
+	}
+}
+
+func preflightStatusIsCurrent(resource *preflight.PreflightResource, targetGeneration int64) bool {
+	status := resource.Status
+	fingerprint, err := inputFingerprint(resource.Spec, resource.Spec.ConfigurationFingerprint)
+	if err != nil {
+		return false
+	}
+	return status.InputFingerprint == fingerprint &&
+		status.InputFingerprint != "" &&
+		status.ObservedGeneration == resource.Generation &&
+		status.ObservedTargetGeneration == targetGeneration &&
+		status.ObservedConfigurationFingerprint == resource.Spec.ConfigurationFingerprint
+}
+
+func clusterAccountID(cluster *seaplanev1alpha1.Cluster) (string, error) {
+	specAccount := cluster.Spec.AccountID
+	labelAccount := cluster.Labels[accountIDLabel]
+	if specAccount != "" && labelAccount != "" && specAccount != labelAccount {
+		return "", fmt.Errorf("cluster spec accountId does not match the account-id label")
+	}
+	accountID := specAccount
+	if accountID == "" {
+		accountID = labelAccount
+	}
+	if len(accountID) != 12 {
+		return "", fmt.Errorf("cluster must have a 12-digit accountId")
+	}
+	for _, digit := range accountID {
+		if digit < '0' || digit > '9' {
+			return "", fmt.Errorf("cluster must have a 12-digit accountId")
+		}
+	}
+	if cluster.Namespace != accountNSPrefix+accountID {
+		return "", fmt.Errorf("cluster namespace does not match its accountId")
+	}
+	return accountID, nil
+}
+
+func (r *ClusterReconciler) deletePreflightResourcesByClusterUID(
+	ctx context.Context,
+	cluster *seaplanev1alpha1.Cluster,
+) (bool, error) {
+	if cluster.UID == "" {
+		return false, nil
+	}
+	var resources preflight.PreflightResourceList
+	if err := r.List(ctx, &resources,
+		client.InNamespace(cluster.Namespace),
+		client.MatchingLabels{clusterUIDLabel: string(cluster.UID)},
+	); err != nil {
+		return false, fmt.Errorf("list PreflightResources for Cluster UID %s: %w", cluster.UID, err)
+	}
+	if len(resources.Items) == 0 {
+		return false, nil
+	}
+	for i := range resources.Items {
+		resource := &resources.Items[i]
+		if resource.DeletionTimestamp.IsZero() {
+			if err := r.Delete(ctx, resource); err != nil && !apierrors.IsNotFound(err) {
+				return false, fmt.Errorf("delete PreflightResource %s: %w", resource.Name, err)
+			}
+		}
+	}
+	return true, nil
+}
+
+func (r *ClusterReconciler) cleanupClaimedDNSReservations(
+	ctx context.Context,
+	cluster *seaplanev1alpha1.Cluster,
+) (bool, error) {
+	if cluster.UID == "" {
+		return false, nil
+	}
+	accountID := cluster.Spec.AccountID
+	if accountID == "" {
+		accountID = cluster.Labels[accountIDLabel]
+	}
+	var reservations seaplanev1alpha1.DNSReservationList
+	if err := r.List(ctx, &reservations,
+		client.InNamespace(accountNamespace(accountID)),
+		client.MatchingLabels{claimedByClusterUIDLabel: string(cluster.UID)},
+	); err != nil {
+		return false, fmt.Errorf("find claimed DNSReservations for Cluster UID %s: %w", cluster.UID, err)
+	}
+	for i := range reservations.Items {
+		reservation := &reservations.Items[i]
+		if !reservation.DeletionTimestamp.IsZero() {
+			return true, nil
+		}
+
+		deletionPolicy := reservation.Spec.ClusterDeletionPolicy
+		if deletionPolicy == "" && reservation.Name == legacyAutomaticDNSReservationName(cluster.Name, string(cluster.UID)) {
+			// Older automatic reservations predate ClusterDeletionPolicy.
+			deletionPolicy = seaplanev1alpha1.DNSReservationClusterDeletionPolicyDelete
+		}
+		if deletionPolicy != seaplanev1alpha1.DNSReservationClusterDeletionPolicyDelete {
+			if err := r.releaseDNSReservationClaim(ctx, reservation, string(cluster.UID)); err != nil {
+				return false, fmt.Errorf("release DNSReservation claim: %w", err)
+			}
+			continue
+		}
+
+		if err := r.Delete(ctx, reservation); err != nil && !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("delete claimed DNSReservation: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 func (r *ClusterReconciler) cleanupAndRemoveFinalizer(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (ctrl.Result, error) {
 	clusterOwned := client.MatchingLabels{clusterUIDLabel: string(cluster.UID)}
 
@@ -756,6 +1185,14 @@ func (r *ClusterReconciler) cleanupAndRemoveFinalizer(ctx context.Context, clust
 				}
 			}
 		}
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	preflightPending, err := r.deletePreflightResourcesByClusterUID(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if preflightPending {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
@@ -779,47 +1216,12 @@ func (r *ClusterReconciler) cleanupAndRemoveFinalizer(ctx context.Context, clust
 		}
 	}
 
-	// Delete only DNSReservations still claimed by this Cluster UID. A reference
-	// can be stale after a claim release or point to a reservation claimed by a
-	// different Cluster; the claim label also finds automatic reservations
-	// created just before the Cluster reference was persisted.
-	if cluster.UID != "" {
-		accountID := cluster.Spec.AccountID
-		if accountID == "" {
-			accountID = cluster.Labels[accountIDLabel]
-		}
-		var reservations seaplanev1alpha1.DNSReservationList
-		if err := r.List(ctx, &reservations,
-			client.InNamespace(accountNamespace(accountID)),
-			client.MatchingLabels{claimedByClusterUIDLabel: string(cluster.UID)},
-		); err != nil {
-			return ctrl.Result{}, fmt.Errorf("find claimed DNSReservations for Cluster UID %s: %w", cluster.UID, err)
-		}
-		for i := range reservations.Items {
-			reservation := &reservations.Items[i]
-			if !reservation.DeletionTimestamp.IsZero() {
-				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-			}
-
-			deletionPolicy := reservation.Spec.ClusterDeletionPolicy
-			if deletionPolicy == "" && reservation.Name == legacyAutomaticDNSReservationName(cluster.Name, string(cluster.UID)) {
-				// Older automatic reservations predate ClusterDeletionPolicy.
-				deletionPolicy = seaplanev1alpha1.DNSReservationClusterDeletionPolicyDelete
-			}
-			if deletionPolicy != seaplanev1alpha1.DNSReservationClusterDeletionPolicyDelete {
-				if err := r.releaseDNSReservationClaim(ctx, reservation, string(cluster.UID)); err != nil {
-					return ctrl.Result{}, fmt.Errorf("release DNSReservation claim: %w", err)
-				}
-				continue
-			}
-
-			if reservation.DeletionTimestamp.IsZero() {
-				if err := r.Delete(ctx, reservation); err != nil && !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("delete claimed DNSReservation: %w", err)
-				}
-			}
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-		}
+	dnsCleanupPending, err := r.cleanupClaimedDNSReservations(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if dnsCleanupPending {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -1020,6 +1422,19 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		WithOptions(controller.Options{MaxConcurrentReconciles: r.MaxConcurrentReconciles}).
 		For(&seaplanev1alpha1.Cluster{}).
 		Owns(&seaplanev1alpha1.Placement{}).
+		Owns(&preflight.PreflightResource{}, builder.WithPredicates(predicate.Funcs{
+			CreateFunc:  func(event.CreateEvent) bool { return true },
+			DeleteFunc:  func(event.DeleteEvent) bool { return true },
+			GenericFunc: func(event.GenericEvent) bool { return true },
+			UpdateFunc: func(e event.UpdateEvent) bool {
+				oldResource, oldOK := e.ObjectOld.(*preflight.PreflightResource)
+				newResource, newOK := e.ObjectNew.(*preflight.PreflightResource)
+				if !oldOK || !newOK {
+					return true
+				}
+				return !preflightCheckResultsEqual(oldResource.Status.Checks, newResource.Status.Checks)
+			},
+		})).
 		Named("cluster")
 
 	if r.StatusEvents != nil {
@@ -1039,4 +1454,19 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return b.Complete(r)
+}
+
+func preflightCheckResultsEqual(a, b []preflight.CheckStatus) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name ||
+			a[i].Status != b[i].Status ||
+			a[i].Reason != b[i].Reason ||
+			a[i].Message != b[i].Message {
+			return false
+		}
+	}
+	return true
 }

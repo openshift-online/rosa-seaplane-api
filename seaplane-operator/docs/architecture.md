@@ -32,6 +32,7 @@ CRDs are under API group `seaplane.io/v1alpha1`. Most are **namespace-scoped** �
 - **DNSReservation** — customer-facing resource that reserves a DNS prefix and base domain. It can be created before a Cluster for shared-VPC flows. Claimed by a Cluster via the `seaplane.io/claimed-by-cluster-uid` label.
 - **OidcConfig** — represents an OIDC issuer configuration for cluster identity.
 - **Index** — internal uniqueness resource used for DNS prefix and OIDC issuer URL reservations.
+- **PreflightResource** — operator-owned internal status for asynchronous Cluster validations; excluded from customer REST/OpenAPI/client generation.
 - **ManagementCluster** — represents a management cluster in the fleet. Stores region and account metadata.
 - **Manifest** — deploys arbitrary Kubernetes resources to a management cluster. A generic pass-through: raw manifests are written as-is to DynamoDB ApplyDesires. Resources with `watch: true` also get ReadDesires, mirroring their live state from the MC back into the CR status.
 
@@ -42,6 +43,7 @@ See individual controller docs for detailed creation/deletion flows:
 - [Placement Controller](placement-controller.md) — auto-creates Placement for new Clusters
 - [Cluster Controller](cluster-controller.md) — generates MC resources, manages lifecycle
 - [NodePool Controller](nodepool-controller.md) — generates NodePool resources on MC
+- [Preflight Controller](preflight-controller.md) — asynchronously records Cluster validation status
 
 ## DynamoDB Desire Pattern
 

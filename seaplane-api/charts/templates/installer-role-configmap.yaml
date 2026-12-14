@@ -1,0 +1,16 @@
+{{- $config := .Values.installerRole }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: installer-role-config
+  namespace: {{ .Values.namespace }}
+data:
+  config.yaml: |
+    formatVersion: {{ $config.formatVersion }}
+    environmentId: {{ required "installerRole.environmentId is required on the PoC branch" $config.environmentId | quote }}
+    jumpRoleArn: {{ required "installerRole.jumpRoleArn is required on the PoC branch" $config.jumpRoleArn | quote }}
+    installerManagedPolicyArn: {{ $config.installerManagedPolicyArn | quote }}
+    trustTemplateVersion: {{ $config.trustTemplateVersion | quote }}
+    accountAccess:
+      tableArn: {{ required "installerRole.accountAccess.tableArn is required on the PoC branch" $config.accountAccess.tableArn | quote }}
+      tableRegion: {{ required "installerRole.accountAccess.tableRegion is required on the PoC branch" $config.accountAccess.tableRegion | quote }}

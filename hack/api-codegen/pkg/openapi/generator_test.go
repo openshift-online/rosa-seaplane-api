@@ -214,7 +214,7 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 		t.Skipf("public API source not available: %v", err)
 	}
 
-	gen := NewGenerator([]string{publicDir}, tmpFile)
+	gen := NewGenerator([]string{publicDir, "../../../../api/accountaccess/v1"}, tmpFile)
 	gen.Title = "Test"
 	gen.Version = "v1"
 
@@ -232,6 +232,99 @@ func generateConfigurationSchema(t *testing.T) schemaOutput {
 		t.Fatalf("Unmarshal: %v", err)
 	}
 	return output
+}
+
+func TestAccountAccessSchemas(t *testing.T) {
+	output := generateConfigurationSchema(t)
+	assertAccountAccessResourceSchemas(t, output)
+	assertAWSAccountAssociationSchemas(t, output)
+	assertInstallerRoleConfigurationSchema(t, output)
+	assertAccountAccessDiscoverySchemas(t, output)
+}
+
+func assertAccountAccessResourceSchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
+	for _, name := range []string{"AWSAccountAssociation", "AWSAccountAssociationList", "RoleDiscovery", "RoleDiscoveryList"} {
+		schema, ok := output.Definitions[name]
+		if !ok || schema.Type != "object" {
+			t.Fatalf("missing resource schema %s", name)
+		}
+		if _, ok := schema.Properties["metadata"]; !ok {
+			t.Errorf("%s lacks metadata", name)
+		}
+		if _, ok := schema.Properties["apiVersion"]; !ok {
+			t.Errorf("%s lacks apiVersion", name)
+		}
+		if _, ok := schema.Properties["kind"]; !ok {
+			t.Errorf("%s lacks kind", name)
+		}
+	}
+	for _, name := range []string{"SeaplaneConfig", "SeaplaneConfigList", "SeaplaneConfigSpec", "SeaplaneConfigStatus"} {
+		if _, ok := output.Definitions[name]; ok {
+			t.Errorf("removed SeaplaneConfig schema %s is still generated", name)
+		}
+	}
+}
+
+func assertAWSAccountAssociationSchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
+	spec := output.Definitions["AWSAccountAssociationSpec"]
+	if spec.AdditionalProperties == nil || spec.AdditionalProperties.Allows {
+		t.Error("association spec must reject undocumented inputs")
+	}
+	if !reflect.DeepEqual(spec.Required, []string{"configurationRevision", "path", "prefix"}) {
+		t.Fatalf("incorrect association inputs: %+v", spec)
+	}
+	prefix, path := spec.Properties["prefix"], spec.Properties["path"]
+	if prefix.Pattern != "^[A-Za-z0-9_+=,.@-]+$" || prefix.MaxLength == nil || *prefix.MaxLength != 40 || path.MaxLength == nil || *path.MaxLength != 512 {
+		t.Error("role selection constraints changed")
+	}
+	status := output.Definitions["AWSAccountAssociationStatus"]
+	for _, name := range []string{"accountId", "environmentId", "installerRoleArn"} {
+		if status.Properties[name].Type != "string" {
+			t.Errorf("association status lacks %s", name)
+		}
+	}
+	if _, ok := status.Properties["state"]; ok {
+		t.Error("association regained provisioning state")
+	}
+}
+
+func assertInstallerRoleConfigurationSchema(t *testing.T, output schemaOutput) {
+	t.Helper()
+	configuration := output.Definitions["InstallerRoleConfiguration"]
+	if configuration.Properties["accountId"].Type != "string" {
+		t.Error("configuration accountId was removed by resource filtering")
+	}
+	roles := output.Definitions["RoleDiscovery"].Properties["spec"].Properties["roles"]
+	if roles.Items == nil || roles.Items.Schema == nil {
+		t.Fatal("RoleDiscovery spec.roles schema is missing")
+	}
+	nested := roles.Items.Schema.Properties["installerRole"]
+	if nested.Properties["accountId"].Type != "string" || nested.Properties["configurationRevision"].Type != "string" {
+		t.Error("installer-role configuration is missing from the RoleSpec entry")
+	}
+	trust := configuration.Properties["trustPolicy"]
+	if trust.Type != "object" || trust.AdditionalProperties == nil || !trust.AdditionalProperties.Allows || trust.Items != nil {
+		t.Errorf("trust policy must remain an open JSON object: %+v", trust)
+	}
+	tags := configuration.Properties["requiredTags"]
+	if tags.Type != "object" || tags.AdditionalProperties == nil || tags.AdditionalProperties.Schema == nil || tags.AdditionalProperties.Schema.Type != "string" {
+		t.Error("requiredTags must remain a string map")
+	}
+}
+
+func assertAccountAccessDiscoverySchemas(t *testing.T, output schemaOutput) {
+	t.Helper()
+	for _, name := range []string{"RegisterAWSAccountAccessRequest", "AWSAccountAccessResponse", "InstallerRoleConfigResponse"} {
+		if _, ok := output.Definitions[name]; ok {
+			t.Errorf("obsolete DTO %s still generated", name)
+		}
+	}
+	vpcs := output.Definitions["ListVPCsResponse"].Properties["items"]
+	if vpcs.Type != "array" || vpcs.Items == nil || vpcs.Items.Schema == nil || !reflect.DeepEqual(vpcs.Items.Schema.Properties, output.Definitions["VPC"].Properties) {
+		t.Error("VPC discovery shape changed")
+	}
 }
 
 func assertClusterConfiguration(t *testing.T, output schemaOutput) {

@@ -3,6 +3,7 @@ package config
 import (
 	"time"
 
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
@@ -12,7 +13,14 @@ type Config struct {
 	Regional  RegionalConfig
 	Logging   LoggingConfig
 	RateLimit RateLimitConfig
+	// InstallerRole is required by startup on this PoC branch.
+	InstallerRole *InstallerRoleConfig
 }
+
+// InstallerRoleConfig is approved service configuration, shared with the operator.
+type InstallerRoleConfig = seaplanecommon.InstallerRoleConfig
+
+type AccountAccessConfig = seaplanecommon.AccountAccessConfig
 
 type RateLimitConfig struct {
 	Enabled       bool

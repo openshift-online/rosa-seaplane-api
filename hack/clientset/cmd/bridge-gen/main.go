@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -42,6 +43,7 @@ var (
 	nonNamespacedRE = regexp.MustCompile(`\+genclient:nonNamespaced\b`)
 	resourceNameRE  = regexp.MustCompile(`\+resourceName=([^\s]+)`)
 	resourcePathRE  = regexp.MustCompile(`\+bridge:resource-path=([^\s]+)`)
+	onlyVerbsRE     = regexp.MustCompile(`\+genclient:onlyVerbs=([^\s]+)`)
 )
 
 // resourceType describes a CRD type annotated with +bridge:watch or +bridge:wait.
@@ -58,6 +60,19 @@ type resourceType struct {
 	ParentKind      string
 	ParentLabel     string
 	ParentUIDOption string
+	OnlyVerbs       []string
+}
+
+func (r resourceType) Allows(verb string) bool {
+	if len(r.OnlyVerbs) == 0 {
+		return true
+	}
+	for _, allowed := range r.OnlyVerbs {
+		if verb == allowed {
+			return true
+		}
+	}
+	return false
 }
 
 // ── Templates ────────────────────────────────────────────────────────────────
@@ -68,20 +83,22 @@ package {{.Package}}
 
 import (
 	"context"
-	"fmt"
-	"strconv"
+{{if or .AnyList .AnyWait}}	"fmt"
+{{end}}{{if .AnyList}}	"strconv"
+{{end}}
 {{if .AnyWait}}	"time"
 {{end}}
 {{if .AnyWait}}	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 {{end}}	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
+{{if .AnyPatch}}	"k8s.io/apimachinery/pkg/types"
+{{end}}
 	"k8s.io/client-go/rest"
 
 	v1alpha1 "{{.ApiPkgImport}}"
 	typedclient "{{.TypedPkgImport}}"
 )
 {{range .Types}}
-{{- if .ParentKind}}
+{{- if and .ParentKind (.Allows "list")}}
 // {{.Name}}ListOptions adds a parent-UID filter for {{.Name}} resources.
 type {{.Name}}ListOptions struct {
 	Limit  int64
@@ -91,19 +108,26 @@ type {{.Name}}ListOptions struct {
 {{end}}
 // {{.Name}}Interface is the platform-scoped client for {{.Name}} resources.
 // Only operations and options supported by the Seaplane platform API are exposed.
-// Watch is intentionally absent — the platform API does not support the Kubernetes
-// watch stream protocol; use WaitUntil for polling-based synchronization instead.
+// The platform API does not support Kubernetes watch streams.
 type {{.Name}}Interface interface {
+{{- if .Allows "create"}}
 	Create(ctx context.Context, obj *v1alpha1.{{.Name}}, opts CreateOptions) (*v1alpha1.{{.Name}}, error)
-	Update(ctx context.Context, obj *v1alpha1.{{.Name}}, opts UpdateOptions) (*v1alpha1.{{.Name}}, error)
-	Delete(ctx context.Context, name string, opts DeleteOptions) error
-	Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.{{.Name}}, error)
-{{- if .ParentKind}}
-	List(ctx context.Context, opts {{.Name}}ListOptions) (*v1alpha1.{{.Name}}List, error)
-{{- else}}
-	List(ctx context.Context, opts ListOptions) (*v1alpha1.{{.Name}}List, error)
 {{- end}}
+{{- if .Allows "update"}}
+	Update(ctx context.Context, obj *v1alpha1.{{.Name}}, opts UpdateOptions) (*v1alpha1.{{.Name}}, error)
+{{- end}}
+{{- if .Allows "delete"}}
+	Delete(ctx context.Context, name string, opts DeleteOptions) error
+{{- end}}
+{{- if .Allows "get"}}
+	Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.{{.Name}}, error)
+{{- end}}
+{{- if .Allows "list"}}
+	List(ctx context.Context, opts {{if .ParentKind}}{{.Name}}ListOptions{{else}}ListOptions{{end}}) (*v1alpha1.{{.Name}}List, error)
+{{- end}}
+{{- if .Allows "patch"}}
 	Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.{{.Name}}, error)
+{{- end}}
 {{- if .Wait}}
 	// WaitUntil polls until condition(obj) returns true, the resource is absent
 	// (condition is called with nil), or the timeout elapses.
@@ -119,6 +143,7 @@ type {{.LowerName}}Client struct {
 	namespace string // parent namespace passed to {{.PluralName}}(namespace)
 {{- end}}
 }
+{{if .Allows "create"}}
 
 func (c *{{.LowerName}}Client) Create(ctx context.Context, obj *v1alpha1.{{.Name}}, opts CreateOptions) (*v1alpha1.{{.Name}}, error) {
 {{- if .NonNamespaced}}{{else}}
@@ -134,10 +159,12 @@ func (c *{{.LowerName}}Client) Create(ctx context.Context, obj *v1alpha1.{{.Name
 {{- end}}
 	return c.inner.Create(ctx, obj, metav1.CreateOptions{})
 }
+{{end}}{{if .Allows "get"}}
 
 func (c *{{.LowerName}}Client) Get(ctx context.Context, name string, opts GetOptions) (*v1alpha1.{{.Name}}, error) {
 	return c.inner.Get(ctx, name, metav1.GetOptions{})
 }
+{{end}}{{if .Allows "list"}}
 
 func (c *{{.LowerName}}Client) List(ctx context.Context, opts {{if .ParentKind}}{{.Name}}ListOptions{{else}}ListOptions{{end}}) (*v1alpha1.{{.Name}}List, error) {
 	if opts.Limit < 0 || opts.Limit > 100 {
@@ -157,19 +184,22 @@ func (c *{{.LowerName}}Client) List(ctx context.Context, opts {{if .ParentKind}}
 {{- end}}
 	return c.inner.List(ctx, mo)
 }
+{{end}}{{if .Allows "update"}}
 
 func (c *{{.LowerName}}Client) Update(ctx context.Context, obj *v1alpha1.{{.Name}}, opts UpdateOptions) (*v1alpha1.{{.Name}}, error) {
 	return c.inner.Update(ctx, obj, metav1.UpdateOptions{})
 }
+{{end}}{{if .Allows "patch"}}
 
 func (c *{{.LowerName}}Client) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts PatchOptions) (*v1alpha1.{{.Name}}, error) {
 	return c.inner.Patch(ctx, name, pt, data, metav1.PatchOptions{})
 }
+{{end}}{{if .Allows "delete"}}
 
 func (c *{{.LowerName}}Client) Delete(ctx context.Context, name string, opts DeleteOptions) error {
 	return c.inner.Delete(ctx, name, metav1.DeleteOptions{})
 }
-{{if .Wait}}
+{{end}}{{if .Wait}}
 func (c *{{.LowerName}}Client) WaitUntil(ctx context.Context, id string, condition func(*v1alpha1.{{.Name}}) bool, interval, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -297,44 +327,37 @@ func generatePlatform(inputDir, outputDir, pkg, typedPkgImport, apiPkgImport, ty
 		fatalf("no resource types with +bridge:watch or +bridge:wait markers found in %s", inputDir)
 	}
 
-	outPath := filepath.Join(outputDir, "bridge_wrappers_generated.go")
-	f, err := os.Create(outPath)
-	if err != nil {
-		fatalf("creating %s: %v", outPath, err)
-	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			fatalf("closing %s: %v", outPath, err)
-		}
-		fmt.Printf("bridge-gen: wrote %s\n", outPath)
-	}()
-
-	if _, err := fmt.Fprint(f, header); err != nil {
-		fatalf("writing header to %s: %v", outPath, err)
-	}
-
-	anyWait, anyWatchDisabled := false, false
+	anyWait, anyList, anyPatch := false, false, false
 	for _, t := range types {
-		if t.Wait {
-			anyWait = true
-		}
-		if t.WatchDisabled {
-			anyWatchDisabled = true
-		}
+		anyWait = anyWait || t.Wait
+		anyList = anyList || t.Allows("list")
+		anyPatch = anyPatch || t.Allows("patch")
 	}
 
+	var source strings.Builder
+	source.WriteString(header)
 	tmpl := template.Must(template.New("platform").Parse(platformTmpl))
-	if err := tmpl.Execute(f, map[string]any{
+	if err := tmpl.Execute(&source, map[string]any{
 		"Package":           pkg,
 		"ApiPkgImport":      apiPkgImport,
 		"TypedPkgImport":    typedPkgImport,
 		"TypedClientPrefix": typedClientPrefix,
 		"Types":             types,
 		"AnyWait":           anyWait,
-		"AnyWatchDisabled":  anyWatchDisabled,
+		"AnyList":           anyList,
+		"AnyPatch":          anyPatch,
 	}); err != nil {
 		fatalf("rendering template: %v", err)
 	}
+	formatted, err := format.Source([]byte(source.String()))
+	if err != nil {
+		fatalf("formatting output: %v", err)
+	}
+	outPath := filepath.Join(outputDir, "bridge_wrappers_generated.go")
+	if err := os.WriteFile(outPath, formatted, 0o644); err != nil {
+		fatalf("writing %s: %v", outPath, err)
+	}
+	fmt.Printf("bridge-gen: wrote %s\n", outPath)
 }
 
 // collectResourceTypes scans Go source files for wrapper markers and optional
@@ -384,6 +407,7 @@ func collectResourceTypes(dir string) []resourceType {
 			for _, cg := range file.Comments {
 				var hasWatch, hasWait, hasNonNamespaced bool
 				var parentKind, parentLabel, resourceName, resourcePath string
+				var onlyVerbs []string
 				for _, c := range cg.List {
 					if watchDisabledRE.MatchString(c.Text) {
 						hasWatch = true
@@ -399,6 +423,9 @@ func collectResourceTypes(dir string) []resourceType {
 					}
 					if matches := resourcePathRE.FindStringSubmatch(c.Text); len(matches) > 1 {
 						resourcePath = matches[1]
+					}
+					if verbs := onlyVerbsRE.FindStringSubmatch(c.Text); verbs != nil {
+						onlyVerbs = strings.Split(verbs[1], ",")
 					}
 					if parent := parentMarkerRE.FindStringSubmatch(c.Text); parent != nil {
 						parentKind, parentLabel = parent[1], parent[2]
@@ -417,6 +444,9 @@ func collectResourceTypes(dir string) []resourceType {
 					if strings.HasPrefix(resourcePath, "/") || strings.HasSuffix(resourcePath, "/") || strings.Contains(resourcePath, "//") {
 						fatalf("invalid +bridge:resource-path %q: use non-empty relative path segments", resourcePath)
 					}
+				}
+				if hasWait && !(resourceType{OnlyVerbs: onlyVerbs}).Allows("get") {
+					fatalf("+bridge:wait requires get to be allowed by +genclient:onlyVerbs")
 				}
 				cgEnd := cg.End()
 				for _, td := range typeDecls {
@@ -445,6 +475,7 @@ func collectResourceTypes(dir string) []resourceType {
 						ParentKind:      parentKind,
 						ParentLabel:     parentLabel,
 						ParentUIDOption: parentKind + "UID",
+						OnlyVerbs:       onlyVerbs,
 					})
 					break
 				}

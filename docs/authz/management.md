@@ -17,10 +17,16 @@ testing.
 Every caller needs Cedar grants; there is no bypass. The first grants are
 [seeded directly](storage-contract.md#pre-production-seed), and a broken grant
 is repaired the same way.
-[Role/session matching](README.md#principal-matching) applies. `PolicyAdmin` includes all management
-actions. `RegionalAttachmentAdmin` includes only regional attachment actions.
-Global management actions require global attachments; regional actions also accept
-current-region attachments. Global attachment scope is not region-filtered.
+[Role/session matching](README.md#principal-matching) applies. `PolicyAdmin` includes
+`CreatePolicy`, `ListPolicies`, `DescribePolicy`, `UpdatePolicy`, `DeletePolicy`,
+`CreateAttachment`, `ListAttachments`, `DeleteAttachment`,
+`CreateAttachmentRegional`, `ListAttachmentsRegional`, and
+`DeleteAttachmentRegional`. It therefore allows managing the account's custom
+policies and global/regional attachments, including delegating and revoking grants.
+Managed policies remain immutable through the API. `RegionalAttachmentAdmin`
+includes only the three regional attachment actions. Global management actions
+require global attachments; regional actions also accept current-region attachments.
+Global attachment scope is not region-filtered.
 Resource `AllActions` and `ReadOnly` exclude management.
 
 ## Routes and payloads

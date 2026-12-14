@@ -5,6 +5,7 @@ go 1.26.3
 require (
 	github.com/golangci/golangci-lint/v2 v2.13.1
 	github.com/onsi/ginkgo/v2 v2.32.1
+	go.uber.org/mock v0.6.0
 	k8s.io/code-generator v0.36.0
 	sigs.k8s.io/controller-runtime/tools/setup-envtest v0.24.1
 	sigs.k8s.io/controller-tools v0.21.0

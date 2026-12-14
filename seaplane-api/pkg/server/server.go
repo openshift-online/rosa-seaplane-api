@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
@@ -31,6 +32,16 @@ type Server struct {
 	metricsServer *http.Server
 	healthHandler *apphandlers.HealthHandler
 	redisCloser   io.Closer
+	accountAccess *accountaccess.Backend
+	customerAWS   apphandlers.CustomerAWSAccess
+}
+
+// Option supplies optional server dependencies.
+type Option func(*Server)
+
+// WithAccountAccess supplies storage and customer AWS dependencies explicitly.
+func WithAccountAccess(backend *accountaccess.Backend, customerAWS apphandlers.CustomerAWSAccess) Option {
+	return func(s *Server) { s.accountAccess, s.customerAWS = backend, customerAWS }
 }
 
 // platformImageContentSources returns the effective platform-owned inventory
@@ -53,11 +64,18 @@ func platformImageContentSources(cfg *config.Config) []hypershiftv1beta1.ImageCo
 }
 
 // New creates a server using mandatory stored authorization.
-func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger) (*Server, error) {
+func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.Service, logger *slog.Logger, options ...Option) (*Server, error) {
 	if authorization == nil {
 		return nil, fmt.Errorf("authorization service is required")
 	}
 	logger = logger.With("region", cfg.Regional.AWSRegion)
+	dependencies := &Server{}
+	for _, option := range options {
+		option(dependencies)
+	}
+	if cfg.InstallerRole != nil && (dependencies.accountAccess == nil || dependencies.accountAccess.Store == nil || dependencies.customerAWS == nil) {
+		return nil, fmt.Errorf("installer-role storage and customer AWS dependencies are required")
+	}
 
 	// Create handlers
 	healthHandler := apphandlers.NewHealthHandler(logger)
@@ -73,7 +91,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	accountFeatureGateHandler := apphandlers.NewAccountFeatureGateHandler(dbClient, logger)
 	accountFeatureGateAdminHandler := apphandlers.NewAccountFeatureGateAdminHandler(dbClient, cfg.Regional.AccountID, authorization, logger)
 	accountsHandler := apphandlers.NewAccountsHandler(dbClient, cfg.Regional.AccountID, logger)
-	operatorRoleDiscoveryHandler := apphandlers.NewOperatorRoleDiscoveryHandler(authorization, logger)
+	roleDiscoveryHandler := apphandlers.NewRoleDiscoveryHandler(authorization, cfg.InstallerRole, logger)
 
 	// Create API router
 	apiRouter := mux.NewRouter()
@@ -157,6 +175,16 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	managementRouter.HandleFunc("/attachments", h.ListAttachments).Methods(http.MethodGet)
 	managementRouter.HandleFunc("/attachments/{id}", h.DeleteAttachment).Methods(http.MethodDelete)
 
+	// Account-access setup is self-service for a gateway-authenticated AWS identity.
+	if dependencies.accountAccess != nil && dependencies.customerAWS != nil {
+		pocRouter := apiRouter.NewRoute().Subrouter()
+		pocRouter.Use(middleware.RequireIdentity(logger, func(context.Context, string) bool { return true }))
+		h := apphandlers.NewAccountAccessHandler(dependencies.accountAccess.Config, dependencies.accountAccess.Store, dependencies.customerAWS,
+			durationOrDefault(cfg.Server.WriteTimeout, 30*time.Second)*9/10, logger)
+		pocRouter.HandleFunc("/api/v0/cloud_discovery/aws-probe-role-association", h.Register).Methods(http.MethodPost)
+		pocRouter.HandleFunc("/api/v0/cloud_discovery/vpcs", h.ListVPCs).Methods(http.MethodGet)
+	}
+
 	accountsRouter := apiRouter.PathPrefix("/api/v0/accounts").Subrouter()
 	accountsRouter.Use(middleware.RequireIdentity(logger, func(context.Context, string) bool { return true }))
 	accountsRouter.HandleFunc("", accountsHandler.Enroll).Methods(http.MethodPost)
@@ -216,13 +244,12 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	// The account is derived from the authenticated identity.
 	resourceRouter.HandleFunc("/api/v0/feature_gate", accountFeatureGateHandler.GetCurrent).Methods(http.MethodGet)
 
-	// Operator role discovery is a singleton, read-only kube-like endpoint that
+	// Role discovery is a singleton, read-only kube-like endpoint that
 	// exposes the canonical V2 role-to-managed-policy mapping for rosa/tf/capa
-	// behind Cedar. Single endpoint: the generated typed client (operator_role_discovery)
+	// behind Cedar. Single endpoint: the generated typed client (role_discovery)
 	// is rewritten by the transport adapter to the PR 1016 canonical path
 	// seaplane_discovery/role_policy_mapping via +bridge:resource-path.
-	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", operatorRoleDiscoveryHandler.List).Methods(http.MethodGet)
-	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping/{name}", operatorRoleDiscoveryHandler.Get).Methods(http.MethodGet)
+	resourceRouter.HandleFunc("/api/v0/seaplane_discovery/role_policy_mapping", roleDiscoveryHandler.List).Methods(http.MethodGet)
 
 	// Platform-admin feature-gate management is deliberately separate from the
 	// customer read-only routes above. The account ID is an explicit target and
@@ -252,7 +279,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	metricsRouter := mux.NewRouter()
 	metricsRouter.Handle("/metrics", promhttp.Handler()).Methods(http.MethodGet)
 
-	return &Server{
+	srv := &Server{
 		cfg:         cfg,
 		logger:      logger,
 		redisCloser: redisCloser,
@@ -282,7 +309,10 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 			IdleTimeout:       30 * time.Second,
 		},
 		healthHandler: healthHandler,
-	}, nil
+		accountAccess: dependencies.accountAccess,
+		customerAWS:   dependencies.customerAWS,
+	}
+	return srv, nil
 }
 
 // Run starts all servers and blocks until context is canceled

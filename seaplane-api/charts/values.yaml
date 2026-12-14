@@ -93,6 +93,17 @@ authz:
   # DynamoDB table names {policies, global, regional}. Required.
   tables: {}
 
+# Installer-role PoC configuration. Required on this branch.
+installerRole:
+  formatVersion: 1
+  environmentId: ""
+  jumpRoleArn: ""
+  installerManagedPolicyArn: arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy
+  trustTemplateVersion: "1"
+  accountAccess:
+    tableArn: ""
+    tableRegion: ""
+
 # Rate Limiting configuration
 rateLimit:
   enabled: true

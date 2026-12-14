@@ -2,13 +2,35 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
 
+func startupFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "authz.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func startupCommand(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{}
+	cmd.Flags().String("installer-role-config-file", "", "Installer-role configuration")
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
 func TestStartupFailureLogs(t *testing.T) {
+	// Startup must get past optional installer-role configuration and fail on
+	// the intentionally missing authorization tables below.
+	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "")
 	t.Setenv("AWS_REGION", "us-east-1")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AUTHZ_POLICY_TABLE", "")
@@ -24,7 +46,7 @@ func TestStartupFailureLogs(t *testing.T) {
 			t.Errorf("close captured stdout: %v", err)
 		}
 	})
-	if err := runServe(&cobra.Command{}, nil); err == nil {
+	if err := runServe(startupCommand(t), nil); err == nil {
 		t.Fatal("invalid startup succeeded")
 	}
 	content, err := os.ReadFile(output.Name())

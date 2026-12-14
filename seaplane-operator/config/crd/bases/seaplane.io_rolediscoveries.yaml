@@ -4,28 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: operatorrolediscoveries.seaplane.io
+  name: rolediscoveries.seaplane.io
 spec:
   group: seaplane.io
   names:
-    kind: OperatorRoleDiscovery
-    listKind: OperatorRoleDiscoveryList
-    plural: operatorrolediscoveries
+    kind: RoleDiscovery
+    listKind: RoleDiscoveryList
+    plural: rolediscoveries
     shortNames:
-    - ord
-    singular: operatorrolediscovery
+    - rd
+    singular: rolediscovery
   scope: Cluster
   versions:
   - name: v1alpha1
     schema:
       openAPIV3Schema:
         description: |-
-          OperatorRoleDiscovery is a cluster-scoped singleton that exposes the
-          canonical V2 operator role-to-managed-policy mapping. There is exactly
-          one, named "operator-roles", shared across all accounts (operator roles
-          are common). It carries no customer
-          state; it is synthesized from the embedded definition
-          set. No write verbs are exposed. Single Cedar-gated endpoint for rosa/tf/capa.
+          RoleDiscovery is a cluster-scoped singleton that exposes the
+          versioned role definitions, including account-specific installer-role setup,
+          through the Cedar-gated role-policy-mapping endpoint.
         properties:
           apiVersion:
             description: |-
@@ -46,30 +43,72 @@ spec:
             type: object
           spec:
             description: |-
-              OperatorRoleDiscoverySpec is the spec of the discovery object. It carries
-              the versioned definition set for rosa/tf/capa clients behind Cedar.
+              RoleDiscoverySpec is the spec of the discovery object. It carries the
+              versioned role definitions for rosa/tf/capa clients behind Cedar.
             properties:
               roles:
-                description: Roles is the ordered list of operator role definitions.
+                description: Roles is the ordered list of role definitions available
+                  to clients.
                 items:
                   description: |-
-                    OperatorRoleSpec defines a single operator role (or worker instance role)
-                    that clients create for a Seaplane HCP cluster. This is the canonical
-                    definition served by the discovery endpoint — not a per-store customer
-                    resource. The permission content is AWS-managed (ROSA* policies); the
-                    endpoint serves ARN references and trust subjects only.
+                    RoleSpec defines a role that clients create for a Seaplane HCP cluster.
+                    Operator and worker role entries describe AWS-managed policies and trust
+                    subjects. The installer-role entry carries account-specific setup.
                   properties:
                     description:
                       description: Description is a human-readable summary of the
                         role's purpose.
                       type: string
-                    kind:
+                    installerRole:
                       description: |-
-                        Kind identifies the role kind: OperatorRole (OIDC web-identity trust)
-                        or WorkerRole (EC2 trust, instance profile created alongside).
+                        InstallerRole contains the approved setup for an installer-role entry.
+                        It is omitted from all other role kinds.
+                      properties:
+                        accountId:
+                          pattern: ^[0-9]{12}$
+                          type: string
+                        configurationRevision:
+                          description: ConfigurationRevision must be copied into the
+                            association spec after AWS setup.
+                          pattern: ^[a-f0-9]{64}$
+                          type: string
+                        environmentId:
+                          type: string
+                        externalId:
+                          description: ExternalID is the verified owning AWS account
+                            ID.
+                          type: string
+                        installerManagedPolicyArn:
+                          type: string
+                        jumpRoleArn:
+                          type: string
+                        requiredTags:
+                          additionalProperties:
+                            type: string
+                          description: RequiredTags are shared management/access markers,
+                            not exclusive environment ownership.
+                          type: object
+                        trustPolicy:
+                          description: TrustPolicy is the initial trust document or
+                            required trust to merge into a shared role.
+                          type: object
+                          x-kubernetes-preserve-unknown-fields: true
+                      required:
+                      - accountId
+                      - configurationRevision
+                      - environmentId
+                      - externalId
+                      - installerManagedPolicyArn
+                      - jumpRoleArn
+                      - requiredTags
+                      - trustPolicy
+                      type: object
+                    kind:
+                      description: Kind identifies the role's purpose.
                       enum:
                       - OperatorRole
                       - WorkerRole
+                      - InstallerRole
                       type: string
                     managedPolicyArns:
                       description: |-
@@ -108,7 +147,7 @@ spec:
             type: object
           status:
             description: |-
-              OperatorRoleDiscoveryStatus is reserved for future validation conditions.
+              RoleDiscoveryStatus is reserved for future validation conditions.
               Currently always empty; kept for kube-like shape and future drift signals.
             properties:
               conditions:

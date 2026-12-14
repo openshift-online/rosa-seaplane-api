@@ -20,9 +20,9 @@ It is built in two parts:
 ### Prerequisites: markers in the CRD types
 
 `client-gen` generates typed clients for customer-facing resource types annotated
-with `// +genclient` in `api/v1alpha1`: Cluster, NodePool, OidcConfig, and
-DNSReservation. Cluster, OidcConfig, and DNSReservation use flat API routes;
-NodePool's generated namespace argument represents the account namespace.
+with `// +genclient` in `api/v1alpha1`: Cluster, NodePool, OidcConfig,
+DNSReservation, AWSAccountAssociation, and RoleDiscovery. NodePool's
+generated namespace argument represents the account namespace.
 
 ```go
 // +genclient
@@ -36,6 +36,13 @@ type NodePool struct { ... }
 
 The `// +groupName=seaplane.io` doc comment on the package tells `client-gen` the API group name.
 
+`+resourceName` preserves the generated resource segment. AWSAccountAssociation
+is rewritten to `cloud_discovery/aws-probe-role-association`, and RoleDiscovery
+is rewritten to the unified `/seaplane_discovery/role_policy_mapping` route.
+Associations remain
+in DynamoDB; the discovery response includes the authenticated account's installer
+role setup as the `InstallerRole` entry in `spec.roles`.
+
 ### Running generation
 
 ```bash
@@ -45,7 +52,30 @@ make verify-clientset     # fail if generated output differs from committed file
 
 `generate-clientset` runs `client-gen` for typed clients and `bridge-gen` for the
 platform wrappers. The wrappers are generated from `+bridge:wait`,
-`+bridge:watch=disabled`, `+genclient:nonNamespaced`, and optional parent markers.
+`+bridge:watch=disabled`, `+genclient:nonNamespaced`, `+genclient:onlyVerbs`, and
+optional parent markers. Both generators honor `+genclient:onlyVerbs` when present.
+Installer-role setup supports association Create and role-discovery List, without
+watches or a validation Update operation.
+
+```go
+api := cs.SeaplaneV1alpha1()
+mapping, err := api.RoleDiscoveries().List(ctx, platform.ListOptions{})
+// Find the RoleSpec whose Kind is InstallerRole in mapping.Items.
+association, err := api.AWSAccountAssociations().Create(ctx, &public.AWSAccountAssociation{
+    ObjectMeta: metav1.ObjectMeta{Name: "installer"},
+    Spec: public.AWSAccountAssociationSpec{
+        Prefix: "Example", Path: "/",
+        ConfigurationRevision: config.Spec.InstallerRole.ConfigurationRevision,
+    },
+}, platform.CreateOptions{})
+// Handle err. The Create response contains the registered association.
+```
+
+Here `public` is `api/v1alpha1/public` and `metav1` is
+`k8s.io/apimachinery/pkg/apis/meta/v1`. Association inputs use the
+normal pathbind paths `metadata.name` and `spec.*`; derived role and account details
+use `status.*`. The GET-only configuration is read directly from the typed response's
+`spec.roles[].installerRole` and is omitted from generated writable-input drafts.
 
 ```makefile
 SDK_CLIENTSET    ?= generated

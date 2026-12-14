@@ -22,6 +22,26 @@ const (
 // FieldRegistry is a per-CRD-type field registry that allows different validation rules
 // for the same field path in different resource types (e.g., Cluster vs NodePool)
 var FieldRegistry = TypedFieldRegistry{
+	"AWSAccountAssociation": {
+		"spec.configurationRevision": {
+			FieldPath: "spec.configurationRevision",
+			WriteMode: Immutable,
+			OwnerType: "AWSAccountAssociation",
+			OwnerGVK:  "seaplane.io/v1alpha1.AWSAccountAssociation",
+		},
+		"spec.path": {
+			FieldPath: "spec.path",
+			WriteMode: Immutable,
+			OwnerType: "AWSAccountAssociation",
+			OwnerGVK:  "seaplane.io/v1alpha1.AWSAccountAssociation",
+		},
+		"spec.prefix": {
+			FieldPath: "spec.prefix",
+			WriteMode: Immutable,
+			OwnerType: "AWSAccountAssociation",
+			OwnerGVK:  "seaplane.io/v1alpha1.AWSAccountAssociation",
+		},
+	},
 	"AWSNodePoolPlatform": {
 		"ami": {
 			FieldPath: "ami",

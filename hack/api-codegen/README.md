@@ -48,6 +48,31 @@ pkg/
 
 ## Usage
 
+### Plain JSON API schemas
+
+`make generate-openapi` uses the same controller-tools schema generator and merge
+step for the resource types in `api/v1alpha1/public` and the plain JSON types in
+`api/accountaccess/v1`. Account-access fields, required properties, enum values,
+and validation constraints are defined in those Go types and their markers.
+The endpoint paths, methods, response codes, and error response definitions remain
+in `api/v1alpha1/public/openapi.yaml`, as they do for the resource endpoints.
+
+Resource field-registry filtering applies to types from packages with a Kubernetes
+`groupName`. Plain JSON packages have no API group and expose their declared
+fields; a response's `accountId` must not inherit a resource's hidden-field rules.
+
+Standard `kubebuilder:validation` markers describe formats, lengths, patterns, and
+enums. The OpenAPI generator also registers
+`+seaplane:openapi:additional-properties=false` on a type to document rejection of
+undeclared HTTP request fields. The same marker with `true` can annotate an open
+JSON object field. For example, the account-access trust policy uses this together
+with `+kubebuilder:validation:Schemaless` and `+kubebuilder:validation:Type=object`
+to describe its existing `json.RawMessage` field as an arbitrary JSON object.
+
+These annotations generate documentation; runtime validation remains in the
+handlers and services. This does not create Kubernetes resources or change the
+DynamoDB persistence layer.
+
 ```bash
 make build-api-codegen     # Build all 7 generator binaries
 make test-api-codegen      # Run tests
