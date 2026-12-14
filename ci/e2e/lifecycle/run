@@ -27,7 +27,6 @@
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).
-PLATFORM_CHECKOUT="${REPO_ROOT:-}"
 REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 cd "${REPO_ROOT}"
 [[ -f Makefile ]] || { echo "ERROR: cannot find Makefile at $(pwd)" >&2; exit 1; }
@@ -78,4 +77,4 @@ export ROSA_CLI_BIN="${ROSA_TMPDIR}/rosa"
 
 # Not exec'd: this shell owns the EXIT trap that removes the rosa clone, so it
 # must stay alive to run cleanup. set -e preserves make's exit status.
-"${REPO_ROOT}/ci/e2e/run-with-catalog-workaround" "$PLATFORM_CHECKOUT" lifecycle make test-e2e-lifecycle
+make test-e2e-lifecycle
