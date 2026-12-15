@@ -42,9 +42,12 @@ type ActivateOptions struct {
 // atomic multi-GVK batch.
 type ActivationTarget struct {
 	GVK            schema.GroupVersionKind
-	GVKStr         string
 	TargetRevision int64
 	RoundTrips     []WriterRoundTrip
+}
+
+func formatGVK(gvk schema.GroupVersionKind) string {
+	return gvk.Group + "/" + gvk.Version + "/" + gvk.Kind
 }
 
 // CanonicalJSONHash returns a deterministic SHA-256 hex digest of a JSON
@@ -157,10 +160,9 @@ func ListActive(ctx context.Context, conn *pgx.Conn) ([]ActiveSchema, error) {
 
 // Activate validates all live/dying records for gvk against targetRevision and
 // flips storage_schema_active atomically.
-func Activate(ctx context.Context, pool *pgxpool.Pool, gvk schema.GroupVersionKind, gvkStr string, targetRevision int64, opts ActivateOptions) error {
+func Activate(ctx context.Context, pool *pgxpool.Pool, gvk schema.GroupVersionKind, targetRevision int64, opts ActivateOptions) error {
 	return ActivateBatch(ctx, pool, []ActivationTarget{{
 		GVK:            gvk,
-		GVKStr:         gvkStr,
 		TargetRevision: targetRevision,
 		RoundTrips:     opts.RoundTrips,
 	}})
@@ -169,30 +171,35 @@ func Activate(ctx context.Context, pool *pgxpool.Pool, gvk schema.GroupVersionKi
 // ActivateBatch validates and activates all targets atomically using a
 // two-phase scan:
 //  1. Read-only scan (no exclusive lock) validates every live/dying row and
-//     records the max txid_stamp watermark per GVK.
+//     captures the RepeatableRead snapshot xmin.
 //  2. Short write transaction acquires fair-queued exclusive advisory locks in
 //     sorted GVK order with a bounded lock_timeout, re-validates only rows
-//     written after the watermark, flips storage_schema_active for all targets,
+//     with txid_stamp >= xmin, flips storage_schema_active for all targets,
 //     and fires pg_notify. If any target fails, zero GVKs flip.
 func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []ActivationTarget) error {
 	if len(targets) == 0 {
 		return nil
 	}
 
-	// Sort targets deterministically by GVK so concurrent activations never deadlock.
-	ordered := make([]ActivationTarget, len(targets))
-	copy(ordered, targets)
-	sort.Slice(ordered, func(i, j int) bool {
-		return ordered[i].GVKStr < ordered[j].GVKStr
-	})
-
-	// Reject excluded GVKs before touching the database; writers always pass
-	// NULL schema revision for excluded GVKs, so activating one would block writes.
-	for _, t := range ordered {
-		if IsExcludedGVK(t.GVK) {
-			return fmt.Errorf("cannot activate storage schema for excluded GVK %s", t.GVKStr)
-		}
+	type preparedTarget struct {
+		target   ActivationTarget
+		gvkStr   string
+		compiled *CompiledValidator
 	}
+
+	prepared := make([]preparedTarget, len(targets))
+	for i, t := range targets {
+		gvkStr := formatGVK(t.GVK)
+		if IsExcludedGVK(t.GVK) {
+			return fmt.Errorf("cannot activate storage schema for excluded GVK %s", gvkStr)
+		}
+		prepared[i] = preparedTarget{target: t, gvkStr: gvkStr}
+	}
+
+	// Sort targets deterministically by GVK so concurrent activations never deadlock.
+	sort.Slice(prepared, func(i, j int) bool {
+		return prepared[i].gvkStr < prepared[j].gvkStr
+	})
 
 	poolConn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -201,35 +208,30 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	defer poolConn.Release()
 	conn := poolConn.Conn()
 
-	type preparedTarget struct {
-		target   ActivationTarget
-		compiled *CompiledValidator
-	}
-
-	prepared := make([]preparedTarget, 0, len(ordered))
-	for _, t := range ordered {
+	for i := range prepared {
+		p := &prepared[i]
 		var crdJSON []byte
 		var revGVK string
 		err := conn.QueryRow(ctx, `
 			SELECT gvk, crd_json
 			  FROM storage_schema_revisions
 			 WHERE revision = $1`,
-			t.TargetRevision,
+			p.target.TargetRevision,
 		).Scan(&revGVK, &crdJSON)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("schema revision %d not found", t.TargetRevision)
+				return fmt.Errorf("schema revision %d not found", p.target.TargetRevision)
 			}
-			return fmt.Errorf("load schema revision %d: %w", t.TargetRevision, err)
+			return fmt.Errorf("load schema revision %d: %w", p.target.TargetRevision, err)
 		}
-		if revGVK != t.GVKStr {
-			return fmt.Errorf("schema revision %d belongs to %s, not %s", t.TargetRevision, revGVK, t.GVKStr)
+		if revGVK != p.gvkStr {
+			return fmt.Errorf("schema revision %d belongs to %s, not %s", p.target.TargetRevision, revGVK, p.gvkStr)
 		}
-		compiled, err := Compile(ctx, t.GVKStr, t.TargetRevision, crdJSON)
+		compiled, err := Compile(ctx, p.gvkStr, p.target.TargetRevision, crdJSON)
 		if err != nil {
-			return fmt.Errorf("compile target revision %d for %s: %w", t.TargetRevision, t.GVKStr, err)
+			return fmt.Errorf("compile target revision %d for %s: %w", p.target.TargetRevision, p.gvkStr, err)
 		}
-		prepared = append(prepared, preparedTarget{target: t, compiled: compiled})
+		p.compiled = compiled
 	}
 
 	// Phase 1: Full read-only compatibility scan without blocking writers.
@@ -250,7 +252,7 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	}
 	for i := range prepared {
 		p := &prepared[i]
-		if err := scanStoredRecords(ctx, readTx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, 0); err != nil {
+		if err := scanStoredRecords(ctx, readTx, p.target.GVK, p.gvkStr, p.compiled, p.target.RoundTrips, 0); err != nil {
 			_ = readTx.Rollback(ctx)
 			return err
 		}
@@ -269,13 +271,13 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 	}
 
 	for _, p := range prepared {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('storage_schema_active:' || $1))`, p.target.GVKStr); err != nil {
-			return fmt.Errorf("acquire exclusive schema lock for %s: %w", p.target.GVKStr, err)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('storage_schema_active:' || $1))`, p.gvkStr); err != nil {
+			return fmt.Errorf("acquire exclusive schema lock for %s: %w", p.gvkStr, err)
 		}
 	}
 
 	for _, p := range prepared {
-		if err := scanStoredRecords(ctx, tx, p.target.GVK, p.target.GVKStr, p.compiled, p.target.RoundTrips, snapshotXmin); err != nil {
+		if err := scanStoredRecords(ctx, tx, p.target.GVK, p.gvkStr, p.compiled, p.target.RoundTrips, snapshotXmin); err != nil {
 			return err
 		}
 	}
@@ -287,13 +289,13 @@ func ActivateBatch(ctx context.Context, pool *pgxpool.Pool, targets []Activation
 			ON CONFLICT (gvk) DO UPDATE
 			   SET active_revision = EXCLUDED.active_revision,
 			       updated_at = now()`,
-			p.target.GVKStr, p.target.TargetRevision,
+			p.gvkStr, p.target.TargetRevision,
 		)
 		if err != nil {
-			return fmt.Errorf("update active schema pointer for %s: %w", p.target.GVKStr, err)
+			return fmt.Errorf("update active schema pointer for %s: %w", p.gvkStr, err)
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, SchemaNotifyChannel, p.target.GVKStr); err != nil {
-			return fmt.Errorf("notify schema activation for %s: %w", p.target.GVKStr, err)
+		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, SchemaNotifyChannel, p.gvkStr); err != nil {
+			return fmt.Errorf("notify schema activation for %s: %w", p.gvkStr, err)
 		}
 	}
 

@@ -44,11 +44,7 @@ type ActivateStorageSchemaOptions = validator.ActivateOptions
 
 // StorageActivationTarget identifies one GVK and target revision for atomic
 // multi-GVK activation.
-type StorageActivationTarget struct {
-	GVK            schema.GroupVersionKind
-	TargetRevision int64
-	RoundTrips     []WriterRoundTrip
-}
+type StorageActivationTarget = validator.ActivationTarget
 
 // PublishStorageSchema compiles crdJSON and inserts an immutable revision into
 // storage_schema_revisions without changing the active pointer.
@@ -72,22 +68,13 @@ func ActivateStorageSchema(
 	targetRevision int64,
 	opts ActivateStorageSchemaOptions,
 ) error {
-	return validator.Activate(ctx, pool, gvk, gvkToString(gvk), targetRevision, opts)
+	return validator.Activate(ctx, pool, gvk, targetRevision, opts)
 }
 
 // ActivateStorageSchemaBatch validates and activates all targets atomically in
-// one PostgreSQL transaction using a two-phase txid_stamp watermark scan.
+// one PostgreSQL transaction using a two-phase snapshot xmin scan.
 func ActivateStorageSchemaBatch(ctx context.Context, pool *pgxpool.Pool, targets []StorageActivationTarget) error {
-	internal := make([]validator.ActivationTarget, len(targets))
-	for i, t := range targets {
-		internal[i] = validator.ActivationTarget{
-			GVK:            t.GVK,
-			GVKStr:         gvkToString(t.GVK),
-			TargetRevision: t.TargetRevision,
-			RoundTrips:     t.RoundTrips,
-		}
-	}
-	return validator.ActivateBatch(ctx, pool, internal)
+	return validator.ActivateBatch(ctx, pool, targets)
 }
 
 // MigrateStorageSchema applies seaplane-db schema migrations on conn.
@@ -114,11 +101,6 @@ func mapValidationError(err error, gvk schema.GroupVersionKind, name string) err
 			fieldErrs = append(fieldErrs, field.Invalid(field.NewPath(f.Field), "", f.Message))
 		}
 		return apierrors.NewInvalid(gvk.GroupKind(), name, fieldErrs)
-	}
-
-	var infraErr *validator.InfrastructureError
-	if errors.As(err, &infraErr) {
-		return apierrors.NewInternalError(infraErr)
 	}
 
 	return apierrors.NewInternalError(fmt.Errorf("storage validation error: %w", err))

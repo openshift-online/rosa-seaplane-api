@@ -756,17 +756,11 @@ func (c *pgClient) validateUpdate(
 		}
 		return rev, nil
 	}
-	candidateJSON, err := validator.AssembleObjectJSON(
-		gvk, ns, name, current.UID.String(), current.ObjectVersion,
-		newSpec, newStatus, newMeta, current.DeletionTimestamp, &current.CreatedAt,
-	)
+	candidateJSON, err := assembleResourceJSON(gvk, ns, name, current, newSpec, newStatus, newMeta)
 	if err != nil {
 		return nil, apierrors.NewInternalError(err)
 	}
-	oldJSON, err := validator.AssembleObjectJSON(
-		gvk, ns, name, current.UID.String(), current.ObjectVersion,
-		current.Spec, current.Status, current.Metadata, current.DeletionTimestamp, &current.CreatedAt,
-	)
+	oldJSON, err := assembleResourceJSON(gvk, ns, name, current, current.Spec, current.Status, current.Metadata)
 	if err != nil {
 		return nil, apierrors.NewInternalError(err)
 	}
@@ -775,6 +769,16 @@ func (c *pgClient) validateUpdate(
 		return nil, mapValidationError(err, gvk, name)
 	}
 	return rev, nil
+}
+
+func assembleResourceJSON(
+	gvk schema.GroupVersionKind, ns, name string, current *model.Resource,
+	spec, status, meta json.RawMessage,
+) ([]byte, error) {
+	return validator.AssembleObjectJSON(
+		gvk, ns, name, current.UID.String(), current.ObjectVersion,
+		spec, status, meta, current.DeletionTimestamp, &current.CreatedAt,
+	)
 }
 
 func (c *pgClient) handleWriteErr(

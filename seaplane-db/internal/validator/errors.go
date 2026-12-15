@@ -42,21 +42,3 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("storage validation failed for %s (revision %d): %s",
 		e.GVK, e.Revision, strings.Join(parts, "; "))
 }
-
-// InfrastructureError wraps non-input failures (missing schema, DB read error,
-// uncompilable schema, or exhausted CEL budget) so callers fail closed without
-// misclassifying them as invalid user input.
-type InfrastructureError struct {
-	GVK      string
-	Revision int64
-	Cause    error
-}
-
-func (e *InfrastructureError) Error() string {
-	return fmt.Sprintf("storage validation infrastructure error for %s (revision %d): %v",
-		e.GVK, e.Revision, e.Cause)
-}
-
-func (e *InfrastructureError) Unwrap() error {
-	return e.Cause
-}

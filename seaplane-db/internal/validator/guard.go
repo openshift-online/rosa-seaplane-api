@@ -13,7 +13,6 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -46,22 +45,16 @@ const (
 	maxWatchBackoff        = 5 * time.Second
 )
 
-type cacheKey struct {
-	gvk      string
-	revision int64
-}
-
-// Guard coordinates schema lookup, compiled validator caching, OpenAPI/CEL +
-// ownership validation, and stale-cache relaxation rechecks for seaplane-db.
+// Guard coordinates schema lookup, compiled validator caching, OpenAPI/CEL
+// validation, and stale-cache relaxation rechecks for seaplane-db.
 type Guard struct {
 	mode            ValidationMode
 	pool            *pgxpool.Pool
 	logger          logr.Logger
 	refreshInterval time.Duration
 
-	mu       sync.RWMutex
-	active   map[string]int64                // gvk -> active revision (used in WatchCached mode)
-	compiled map[cacheKey]*CompiledValidator // (gvk, revision) -> compiled immutable validator
+	mu    sync.RWMutex
+	cache map[string]*CompiledValidator // gvk -> active compiled validator
 }
 
 // NewGuard creates a validation guard for the given mode and DB pool.
@@ -74,8 +67,7 @@ func NewGuard(mode ValidationMode, pool *pgxpool.Pool, logger logr.Logger) *Guar
 		pool:            pool,
 		logger:          logger,
 		refreshInterval: defaultRefreshInterval,
-		active:          make(map[string]int64),
-		compiled:        make(map[cacheKey]*CompiledValidator),
+		cache:           make(map[string]*CompiledValidator),
 	}
 }
 
@@ -96,21 +88,18 @@ func (g *Guard) refreshAllWithConn(ctx context.Context, conn *pgx.Conn) error {
 		return err
 	}
 
-	nextActive := make(map[string]int64, len(list))
-	nextCompiled := make(map[cacheKey]*CompiledValidator, len(list))
+	next := make(map[string]*CompiledValidator, len(list))
 	for _, s := range list {
 		cv, err := g.getOrCompile(ctx, s.GVK, s.Revision, s.CRDJSON)
 		if err != nil {
 			return fmt.Errorf("compile active schema %s rev %d: %w", s.GVK, s.Revision, err)
 		}
-		nextActive[s.GVK] = s.Revision
-		nextCompiled[cacheKey{gvk: s.GVK, revision: s.Revision}] = cv
+		next[s.GVK] = cv
 	}
 
-	// Replace both maps so superseded revisions are evicted from memory.
+	// Replace the cache map so removed or superseded revisions are evicted.
 	g.mu.Lock()
-	g.active = nextActive
-	g.compiled = nextCompiled
+	g.cache = next
 	g.mu.Unlock()
 	return nil
 }
@@ -264,53 +253,30 @@ func (g *Guard) ValidateCandidate(
 func (g *Guard) resolveValidator(ctx context.Context, conn *pgx.Conn, gvkStr string, forceFetch bool) (*CompiledValidator, error) {
 	if g.mode == ValidationModeWatchCached && !forceFetch {
 		g.mu.RLock()
-		rev, hasRev := g.active[gvkStr]
-		var cv *CompiledValidator
-		if hasRev {
-			cv = g.compiled[cacheKey{gvk: gvkStr, revision: rev}]
-		}
+		cv := g.cache[gvkStr]
 		g.mu.RUnlock()
 		if cv != nil {
 			return cv, nil
 		}
 	}
 
-	var active ActiveSchema
-	var err error
-	if conn != nil {
-		active, err = GetActive(ctx, conn, gvkStr)
-	} else {
-		poolConn, aErr := g.pool.Acquire(ctx)
-		if aErr != nil {
-			return nil, &InfrastructureError{GVK: gvkStr, Cause: aErr}
-		}
-		defer poolConn.Release()
-		active, err = GetActive(ctx, poolConn.Conn(), gvkStr)
-	}
+	active, err := GetActive(ctx, conn, gvkStr)
 	if err != nil {
-		return nil, &InfrastructureError{GVK: gvkStr, Cause: err}
+		return nil, fmt.Errorf("storage validation infrastructure error for %s: %w", gvkStr, err)
 	}
 
 	cv, err := g.getOrCompile(ctx, active.GVK, active.Revision, active.CRDJSON)
 	if err != nil {
-		return nil, &InfrastructureError{GVK: gvkStr, Revision: active.Revision, Cause: err}
-	}
-
-	if g.mode == ValidationModeWatchCached {
-		g.mu.Lock()
-		g.active[gvkStr] = active.Revision
-		g.mu.Unlock()
+		return nil, fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", gvkStr, active.Revision, err)
 	}
 	return cv, nil
 }
 
 func (g *Guard) getOrCompile(ctx context.Context, gvkStr string, revision int64, crdJSON []byte) (*CompiledValidator, error) {
-	key := cacheKey{gvk: gvkStr, revision: revision}
-
 	g.mu.RLock()
-	existing := g.compiled[key]
+	existing := g.cache[gvkStr]
 	g.mu.RUnlock()
-	if existing != nil {
+	if existing != nil && existing.Revision == revision {
 		return existing, nil
 	}
 
@@ -320,13 +286,7 @@ func (g *Guard) getOrCompile(ctx context.Context, gvkStr string, revision int64,
 	}
 
 	g.mu.Lock()
-	// Evict any superseded compiled revisions for this GVK to bound cache memory.
-	for k := range g.compiled {
-		if k.gvk == gvkStr && k.revision != revision {
-			delete(g.compiled, k)
-		}
-	}
-	g.compiled[key] = cv
+	g.cache[gvkStr] = cv
 	g.mu.Unlock()
 	return cv, nil
 }
@@ -349,66 +309,80 @@ func IsFinalizerOnlyRemoval(
 	if oldDeletionTS == nil || newDeletionTS == nil || !oldDeletionTS.Equal(*newDeletionTS) {
 		return false
 	}
-	if !exactJSONEqual(oldSpec, newSpec) {
+	oldSpecVal, ok := decodeExactJSON(oldSpec)
+	if !ok {
+		return false
+	}
+	newSpecVal, ok := decodeExactJSON(newSpec)
+	if !ok || !reflect.DeepEqual(oldSpecVal, newSpecVal) {
 		return false
 	}
 
-	var prev, cur metav1.ObjectMeta
-	if err := json.Unmarshal(oldMeta, &prev); err != nil {
+	prevVal, ok := decodeExactJSON(oldMeta)
+	if !ok {
 		return false
 	}
-	if err := json.Unmarshal(newMeta, &cur); err != nil {
+	curVal, ok := decodeExactJSON(newMeta)
+	if !ok {
+		return false
+	}
+	prevMap, ok1 := prevVal.(map[string]any)
+	curMap, ok2 := curVal.(map[string]any)
+	if !ok1 || !ok2 {
 		return false
 	}
 
-	// Must strictly remove at least one existing finalizer and add none.
-	if len(cur.Finalizers) >= len(prev.Finalizers) {
+	prevFin, ok := stringSlice(prevMap["finalizers"])
+	if !ok {
 		return false
 	}
-	prevSet := make(map[string]int, len(prev.Finalizers))
-	for _, f := range prev.Finalizers {
+	curFin, ok := stringSlice(curMap["finalizers"])
+	if !ok || len(curFin) >= len(prevFin) {
+		return false
+	}
+
+	prevSet := make(map[string]int, len(prevFin))
+	for _, f := range prevFin {
 		prevSet[f]++
 	}
-	for _, f := range cur.Finalizers {
+	for _, f := range curFin {
 		if prevSet[f] == 0 {
 			return false
 		}
 		prevSet[f]--
 	}
 
-	// Compare all other metadata fields (labels, annotations, ownerReferences, etc.)
-	// by clearing finalizers on copies and checking exact JSON equality.
-	prevMap := make(map[string]any)
-	curMap := make(map[string]any)
-	if err := json.Unmarshal(oldMeta, &prevMap); err != nil {
-		return false
-	}
-	if err := json.Unmarshal(newMeta, &curMap); err != nil {
-		return false
-	}
+	// Compare all remaining metadata fields (labels, annotations, ownerReferences, etc.).
 	delete(prevMap, "finalizers")
 	delete(curMap, "finalizers")
-	prevClean, err1 := json.Marshal(prevMap)
-	curClean, err2 := json.Marshal(curMap)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return exactJSONEqual(prevClean, curClean)
+	return reflect.DeepEqual(prevMap, curMap)
 }
 
-// exactJSONEqual compares two JSON documents while preserving exact numeric
-// tokens (json.Number) so large 64-bit integers beyond 2^53 are never rounded.
-func exactJSONEqual(a, b json.RawMessage) bool {
-	var va, vb any
-	decA := json.NewDecoder(bytes.NewReader(a))
-	decA.UseNumber()
-	if err := decA.Decode(&va); err != nil {
-		return false
+func decodeExactJSON(raw json.RawMessage) (any, bool) {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
 	}
-	decB := json.NewDecoder(bytes.NewReader(b))
-	decB.UseNumber()
-	if err := decB.Decode(&vb); err != nil {
-		return false
+	return v, true
+}
+
+func stringSlice(v any) ([]string, bool) {
+	if v == nil {
+		return nil, true
 	}
-	return reflect.DeepEqual(va, vb)
+	items, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out[i] = s
+	}
+	return out, true
 }

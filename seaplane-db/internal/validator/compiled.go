@@ -97,7 +97,7 @@ func Compile(ctx context.Context, gvk string, revision int64, crdJSON []byte) (*
 // cancellation or exhausted CEL budget and strips rejected values from errors.
 func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON []byte) error {
 	if err := ctx.Err(); err != nil {
-		return &InfrastructureError{GVK: v.GVK, Revision: v.Revision, Cause: err}
+		return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
 	}
 
 	if len(candidateJSON) > MaxObjectSizeBytes {
@@ -124,11 +124,7 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 	if len(oldJSON) > 0 {
 		prev, err = decodeExactUnstructured(oldJSON)
 		if err != nil {
-			return &InfrastructureError{
-				GVK:      v.GVK,
-				Revision: v.Revision,
-				Cause:    fmt.Errorf("decode stored JSON: %w", err),
-			}
+			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): decode stored JSON: %w", v.GVK, v.Revision, err)
 		}
 	}
 
@@ -147,7 +143,7 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 
 	if v.celValidator != nil {
 		if err := ctx.Err(); err != nil {
-			return &InfrastructureError{GVK: v.GVK, Revision: v.Revision, Cause: err}
+			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
 		}
 		var oldObj any
 		if prev != nil {
@@ -162,14 +158,10 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 			v.costBudget,
 		)
 		if err := ctx.Err(); err != nil {
-			return &InfrastructureError{GVK: v.GVK, Revision: v.Revision, Cause: err}
+			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
 		}
 		if remaining < 0 {
-			return &InfrastructureError{
-				GVK:      v.GVK,
-				Revision: v.Revision,
-				Cause:    ErrBudgetExhausted,
-			}
+			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, ErrBudgetExhausted)
 		}
 		for _, fe := range celErrs {
 			violations = append(violations, sanitizeFieldError(fe))
