@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	runtimescheme "sigs.k8s.io/controller-runtime/pkg/scheme"
 )
@@ -499,4 +500,92 @@ verified:
 		allNs[ev.Namespace] = true
 	}
 	assert.Len(t, allNs, len(namespaces), "union of both shards must cover all namespaces")
+}
+
+// --- T3.9: Status-subresource writes re-enqueue the owning shard ---
+
+// A status().Update() must wake a plain For(&Widget{}) controller on the
+// replica that owns the namespace, exactly as a spec write does. Controllers
+// whose only trigger is the For() watch — with no secondary event source and
+// no periodic requeue — depend entirely on this. The unsharded informer case
+// is covered by TestInformer_StatusUpdateFromEventObject; this pins the
+// behavior down with sharding enabled, as production runs it.
+func TestShardedManager_StatusUpdateReenqueuesOwner(t *testing.T) {
+	mod := 2
+	ns := "ns-status-1"
+	residue := hashtextResidue(t, ns, mod)
+
+	mgr := newShardedManager(t, &seaplanedb.ShardConfig{
+		Mod: mod, Owned: []int{residue},
+	})
+	c := mgr.GetClient()
+
+	reconciled := make(chan reconcile.Request, 20)
+	require.NoError(t, ctrl.NewControllerManagedBy(mgr).
+		Named("widget-status-reenqueue").
+		For(&Widget{}).
+		Complete(reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+			reconciled <- req
+			return ctrl.Result{}, nil
+		})))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	go func() {
+		if err := mgr.Start(ctx); err != nil {
+			t.Logf("manager exited: %v", err)
+		}
+	}()
+	time.Sleep(500 * time.Millisecond)
+
+	w := &Widget{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "w"},
+		Spec:       WidgetSpec{Color: "blue"},
+	}
+	require.NoError(t, c.Create(ctx, w))
+
+	select {
+	case <-reconciled:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timeout waiting for the create to reconcile")
+	}
+	drain(reconciled, time.Second)
+
+	// Status-subresource-only write: no spec, metadata or deletion change.
+	for _, phase := range []string{"Provisioning", "Ready"} {
+		var latest Widget
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(w), &latest))
+		latest.Status.Phase = phase
+		require.NoError(t, c.Status().Update(ctx, &latest))
+
+		select {
+		case req := <-reconciled:
+			assert.Equal(t, ns, req.Namespace)
+			assert.Equal(t, "w", req.Name)
+		case <-time.After(15 * time.Second):
+			t.Fatalf("status-only write to phase=%s did not re-enqueue the owning shard", phase)
+		}
+		drain(reconciled, time.Second)
+	}
+}
+
+// drain consumes pending requests until the channel stays quiet for idle.
+func drain(ch <-chan reconcile.Request, idle time.Duration) {
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ch:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(idle)
+		case <-timer.C:
+			return
+		}
+	}
 }
