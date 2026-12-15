@@ -70,10 +70,6 @@ seaplanedb:
   secretName: seaplane-db-dsn
   secretKey: dsn
 
-# Storage schema sync Job (runs storage-schema-ctl sync as a PostSync hook)
-storageSchemaSync:
-  enabled: false
-
 # Deployment configuration
 deployment:
   replicas: 2

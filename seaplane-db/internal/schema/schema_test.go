@@ -36,8 +36,6 @@ func TestMigrateCreatesAllTables(t *testing.T) {
 	expected := []string{
 		"compaction_horizon",
 		"kubernetes_resources",
-		"storage_schema_active",
-		"storage_schema_revisions",
 	}
 	assert.Equal(t, expected, tables)
 }

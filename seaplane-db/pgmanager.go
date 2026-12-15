@@ -3,6 +3,7 @@ package seaplanedb
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -50,7 +51,9 @@ type Options struct {
 	SlowQueryThreshold     time.Duration
 	SlowQueryLogger        *slog.Logger
 	HealthProbeBindAddress string
-	Validation             *ValidationConfig
+	// ValidationCRDs enables in-process OpenAPI + CEL validation on every write
+	// using the CRD YAML files in this filesystem. Nil disables validation.
+	ValidationCRDs fs.FS
 }
 
 // NewManager creates a controller-runtime Manager backed by PostgreSQL.
@@ -99,28 +102,19 @@ func NewManager(opts Options) (manager.Manager, error) {
 	}
 	migrationConn.Release()
 
-	restMapper := buildRESTMapper(opts.Scheme)
-
-	var guard *validator.Guard
-	if opts.Validation != nil {
-		mode := opts.Validation.Mode
-		if mode == 0 {
-			mode = ValidationModeWatchCached
-		}
-		guard = validator.NewGuard(mode, pool, opts.Logger.WithName("validation"))
-		if mode == ValidationModeWatchCached {
-			if err := guard.RefreshAll(ctx); err != nil {
-				pool.Close()
-				return nil, fmt.Errorf("pgruntime: initial storage schema load: %w", err)
-			}
-		}
+	validators, err := loadValidators(ctx, opts)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("pgruntime: load validation CRDs: %w", err)
 	}
+
+	restMapper := buildRESTMapper(opts.Scheme)
 
 	pgclient := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: restMapper,
-		validator:  guard,
+		validators: validators,
 	}
 
 	pgcache := &pgCache{
@@ -235,14 +229,6 @@ func (m *pgManager) Start(ctx context.Context) error {
 			<-ctx.Done()
 			_ = srv.Close()
 		}()
-	}
-
-	if m.client.validator != nil {
-		wg.Go(func() {
-			if err := m.client.validator.StartWatch(ctx); err != nil {
-				m.logger.Error(err, "storage schema watch failed")
-			}
-		})
 	}
 
 	wg.Go(func() {
@@ -401,23 +387,27 @@ func NewClient(opts Options) (client.Client, func(), error) {
 	}
 	migrationConn.Release()
 
-	var guard *validator.Guard
-	if opts.Validation != nil {
-		mode := opts.Validation.Mode
-		if mode == 0 {
-			mode = ValidationModeFetchOnWrite
-		}
-		guard = validator.NewGuard(mode, pool, opts.Logger.WithName("validation"))
+	validators, err := loadValidators(ctx, opts)
+	if err != nil {
+		pool.Close()
+		return nil, nil, fmt.Errorf("pgruntime: load validation CRDs: %w", err)
 	}
 
 	c := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: buildRESTMapper(opts.Scheme),
-		validator:  guard,
+		validators: validators,
 	}
 
 	return c, pool.Close, nil
+}
+
+func loadValidators(ctx context.Context, opts Options) (*validator.Set, error) {
+	if opts.ValidationCRDs == nil {
+		return nil, nil
+	}
+	return validator.LoadFS(ctx, opts.ValidationCRDs, opts.Logger.WithName("validator"))
 }
 
 var _ manager.Manager = (*pgManager)(nil)

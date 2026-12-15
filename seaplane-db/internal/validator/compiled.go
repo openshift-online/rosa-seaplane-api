@@ -3,11 +3,12 @@ package validator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
-	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
+	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
@@ -15,81 +16,127 @@ import (
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	apivalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	apiservercel "k8s.io/apiserver/pkg/apis/cel"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	celconfig "k8s.io/apiserver/pkg/apis/cel"
 )
 
-// MaxObjectSizeBytes caps the JSON payload validated and saved per object (3 MiB).
-const MaxObjectSizeBytes = 3 * 1024 * 1024
+const (
+	// MaxObjectSizeBytes caps candidate payloads before JSON decoding and CEL evaluation.
+	MaxObjectSizeBytes = 3 * 1024 * 1024
+	// DefaultCELCostBudget mirrors Kubernetes's per-call CEL evaluation budget.
+	DefaultCELCostBudget = celconfig.RuntimeCELCostBudget
+)
 
-// CompiledValidator holds a precompiled OpenAPI v3 and CEL validator for one
-// immutable CRD revision. Safe for concurrent use after Compile returns.
+// ErrBudgetExhausted indicates CEL validation ran out of its cost budget.
+var ErrBudgetExhausted = errors.New("CEL evaluation budget exhausted")
+
+// FieldViolation identifies one invalid field without exposing rejected values.
+type FieldViolation struct {
+	Field   string
+	Message string
+}
+
+// ValidationError represents invalid object content (client/writer input error).
+type ValidationError struct {
+	GVK    string
+	Fields []FieldViolation
+}
+
+func (e *ValidationError) Error() string {
+	parts := make([]string, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		if f.Field != "" {
+			parts = append(parts, fmt.Sprintf("%s: %s", f.Field, f.Message))
+		} else {
+			parts = append(parts, f.Message)
+		}
+	}
+	return fmt.Sprintf("storage validation failed for %s: %s", e.GVK, strings.Join(parts, "; "))
+}
+
+// CompiledValidator holds the compiled OpenAPI v3 and CEL validators for one CRD GVK.
 type CompiledValidator struct {
-	GVK             string
-	Revision        int64
-	schemaValidator apivalidation.SchemaValidator
+	GVK             schema.GroupVersionKind
+	gvkStr          string
 	structural      *structuralschema.Structural
+	schemaValidator apivalidation.SchemaValidator
 	celValidator    *schemacel.Validator
 	costBudget      int64
 }
 
-// Compile parses and validates crdJSON and builds its OpenAPI + CEL validators.
-// It fails closed on malformed JSON, invalid CRD structure, or invalid CEL.
-func Compile(ctx context.Context, gvk string, revision int64, crdJSON []byte) (*CompiledValidator, error) {
-	var v1CRD apiextensionsv1.CustomResourceDefinition
-	if err := json.Unmarshal(crdJSON, &v1CRD); err != nil {
-		return nil, fmt.Errorf("unmarshal CRD JSON: %w", err)
+// CompileCRD parses a CRD YAML or JSON document, runs Kubernetes static CRD
+// validation, and compiles one immutable validator per served version.
+func CompileCRD(ctx context.Context, raw []byte) (map[schema.GroupVersionKind]*CompiledValidator, error) {
+	jsonBytes, err := utilyaml.ToJSON(raw)
+	if err != nil {
+		return nil, fmt.Errorf("convert CRD to JSON: %w", err)
 	}
 
-	internalCRD := &apiextensions.CustomResourceDefinition{}
-	if err := apiextensionsv1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(&v1CRD, internalCRD, nil); err != nil {
-		return nil, fmt.Errorf("convert CRD to internal type: %w", err)
+	var crdV1 apiextensionsv1.CustomResourceDefinition
+	if err := json.Unmarshal(jsonBytes, &crdV1); err != nil {
+		return nil, fmt.Errorf("unmarshal CRD: %w", err)
 	}
-	if len(internalCRD.Status.StoredVersions) == 0 {
-		for _, ver := range internalCRD.Spec.Versions {
-			if ver.Storage {
-				internalCRD.Status.StoredVersions = append(internalCRD.Status.StoredVersions, ver.Name)
+	if crdV1.APIVersion != "apiextensions.k8s.io/v1" || crdV1.Kind != "CustomResourceDefinition" {
+		return nil, fmt.Errorf("unexpected CRD document GVK %s/%s", crdV1.APIVersion, crdV1.Kind)
+	}
+
+	internal := &apiextensions.CustomResourceDefinition{}
+	if err := apiextensionsv1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(&crdV1, internal, nil); err != nil {
+		return nil, fmt.Errorf("convert CRD to internal version: %w", err)
+	}
+	if len(internal.Status.StoredVersions) == 0 {
+		for _, v := range internal.Spec.Versions {
+			if v.Storage {
+				internal.Status.StoredVersions = append(internal.Status.StoredVersions, v.Name)
 			}
 		}
 	}
-
-	if errs := crdvalidation.ValidateCustomResourceDefinition(ctx, internalCRD); len(errs) > 0 {
-		return nil, fmt.Errorf("invalid CRD: %s", errs.ToAggregate().Error())
+	if errs := crdvalidation.ValidateCustomResourceDefinition(ctx, internal); len(errs) > 0 {
+		return nil, fmt.Errorf("invalid CRD %s: %s", internal.Name, errs.ToAggregate().Error())
 	}
 
-	wantGroup, wantVersion, wantKind, err := splitGVKString(gvk)
-	if err != nil {
-		return nil, err
-	}
-	if internalCRD.Spec.Group != wantGroup || internalCRD.Spec.Names.Kind != wantKind {
-		return nil, fmt.Errorf("CRD identity %s/%s does not match requested GVK %s",
-			internalCRD.Spec.Group, internalCRD.Spec.Names.Kind, gvk)
-	}
+	out := make(map[schema.GroupVersionKind]*CompiledValidator, len(internal.Spec.Versions))
+	for _, ver := range internal.Spec.Versions {
+		if !ver.Served {
+			continue
+		}
+		var root *apiextensions.JSONSchemaProps
+		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
+			root = ver.Schema.OpenAPIV3Schema
+		} else if internal.Spec.Validation != nil {
+			root = internal.Spec.Validation.OpenAPIV3Schema
+		}
+		if root == nil {
+			return nil, fmt.Errorf("CRD %s version %s has no OpenAPI v3 schema", internal.Name, ver.Name)
+		}
 
-	rootSchema := selectVersionSchema(internalCRD, wantVersion)
-	if rootSchema == nil {
-		return nil, fmt.Errorf("CRD %s has no openAPIV3Schema for version %s", gvk, wantVersion)
-	}
+		structural, err := structuralschema.NewStructural(root)
+		if err != nil {
+			return nil, fmt.Errorf("build structural schema for %s/%s: %w", internal.Name, ver.Name, err)
+		}
+		schemaVal, _, err := apivalidation.NewSchemaValidator(root)
+		if err != nil {
+			return nil, fmt.Errorf("compile OpenAPI validator for %s/%s: %w", internal.Name, ver.Name, err)
+		}
+		celVal := schemacel.NewValidator(structural, true, celconfig.PerCallLimit)
 
-	schemaVal, _, err := apivalidation.NewSchemaValidator(rootSchema)
-	if err != nil {
-		return nil, fmt.Errorf("build OpenAPI schema validator: %w", err)
+		gvk := schema.GroupVersionKind{
+			Group:   internal.Spec.Group,
+			Version: ver.Name,
+			Kind:    internal.Spec.Names.Kind,
+		}
+		out[gvk] = &CompiledValidator{
+			GVK:             gvk,
+			gvkStr:          formatGVK(gvk),
+			structural:      structural,
+			schemaValidator: schemaVal,
+			celValidator:    celVal,
+			costBudget:      DefaultCELCostBudget,
+		}
 	}
-
-	s, err := structuralschema.NewStructural(rootSchema)
-	if err != nil {
-		return nil, fmt.Errorf("build structural schema: %w", err)
-	}
-
-	celVal := schemacel.NewValidator(s, true, apiservercel.PerCallLimit)
-	return &CompiledValidator{
-		GVK:             gvk,
-		Revision:        revision,
-		schemaValidator: schemaVal,
-		structural:      s,
-		celValidator:    celVal,
-		costBudget:      apiservercel.RuntimeCELCostBudget,
-	}, nil
+	return out, nil
 }
 
 // Validate checks candidateJSON (and optional oldJSON for updates) without
@@ -97,13 +144,12 @@ func Compile(ctx context.Context, gvk string, revision int64, crdJSON []byte) (*
 // cancellation or exhausted CEL budget and strips rejected values from errors.
 func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON []byte) error {
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
+		return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, err)
 	}
 
 	if len(candidateJSON) > MaxObjectSizeBytes {
 		return &ValidationError{
-			GVK:      v.GVK,
-			Revision: v.Revision,
+			GVK: v.gvkStr,
 			Fields: []FieldViolation{{
 				Field:   "",
 				Message: fmt.Sprintf("object size exceeds %d bytes limit", MaxObjectSizeBytes),
@@ -114,9 +160,8 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 	cur, err := decodeExactUnstructured(candidateJSON)
 	if err != nil {
 		return &ValidationError{
-			GVK:      v.GVK,
-			Revision: v.Revision,
-			Fields:   []FieldViolation{{Field: "", Message: "invalid JSON object"}},
+			GVK:    v.gvkStr,
+			Fields: []FieldViolation{{Field: "", Message: "invalid JSON object"}},
 		}
 	}
 
@@ -124,7 +169,7 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 	if len(oldJSON) > 0 {
 		prev, err = decodeExactUnstructured(oldJSON)
 		if err != nil {
-			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): decode stored JSON: %w", v.GVK, v.Revision, err)
+			return fmt.Errorf("storage validation infrastructure error for %s: decode stored JSON: %w", v.gvkStr, err)
 		}
 	}
 
@@ -143,7 +188,7 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 
 	if v.celValidator != nil {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
+			return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, err)
 		}
 		var oldObj any
 		if prev != nil {
@@ -158,10 +203,10 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 			v.costBudget,
 		)
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, err)
+			return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, err)
 		}
 		if remaining < 0 {
-			return fmt.Errorf("storage validation infrastructure error for %s (revision %d): %w", v.GVK, v.Revision, ErrBudgetExhausted)
+			return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, ErrBudgetExhausted)
 		}
 		for _, fe := range celErrs {
 			violations = append(violations, sanitizeFieldError(fe))
@@ -170,9 +215,8 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 
 	if len(violations) > 0 {
 		return &ValidationError{
-			GVK:      v.GVK,
-			Revision: v.Revision,
-			Fields:   violations,
+			GVK:    v.gvkStr,
+			Fields: violations,
 		}
 	}
 	return nil
@@ -186,29 +230,6 @@ func decodeExactUnstructured(raw []byte) (map[string]any, error) {
 		return nil, err
 	}
 	return u.Object, nil
-}
-
-func splitGVKString(gvk string) (group, version, kind string, err error) {
-	parts := strings.SplitN(gvk, "/", 3)
-	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
-		return "", "", "", fmt.Errorf("invalid GVK %q: expected group/version/kind", gvk)
-	}
-	return parts[0], parts[1], parts[2], nil
-}
-
-func selectVersionSchema(crd *apiextensions.CustomResourceDefinition, wantVersion string) *apiextensions.JSONSchemaProps {
-	for _, ver := range crd.Spec.Versions {
-		if ver.Name != wantVersion {
-			continue
-		}
-		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
-			return ver.Schema.OpenAPIV3Schema
-		}
-		if crd.Spec.Validation != nil {
-			return crd.Spec.Validation.OpenAPIV3Schema
-		}
-	}
-	return nil
 }
 
 var (
