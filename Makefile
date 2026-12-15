@@ -354,10 +354,10 @@ deps:
 # ── Code Generation ──────────────────────────────────────────────────────
 
 CRD_VARIANTS     := $(abspath bin/crd-variants)
-CRD_BASES_DIR    := seaplane-operator/config/crd/bases
+CRD_BASES_DIR    := api/crds
 
 manifests: codegen-passthrough codegen-conversion $(CONTROLLER_GEN) build-api-codegen
-	cd seaplane-operator && $(CONTROLLER_GEN) crd:allowDangerousTypes=true paths="../api/v1alpha1" output:crd:dir=config/crd/bases
+	cd seaplane-operator && $(CONTROLLER_GEN) crd:allowDangerousTypes=true paths="../api/v1alpha1" output:crd:dir=../api/crds
 	$(CRD_VARIANTS) --apply-validation-overrides --crd-dir $(CRD_BASES_DIR)
 
 generate-deepcopy: codegen-passthrough $(CONTROLLER_GEN)

@@ -1,23 +1,17 @@
-# CRD manifests (`config/crd/bases`)
+# CRD manifests (`api/crds`)
 
-These YAML files are the generated OpenAPI/structural schemas for the
-`seaplane.io` custom resources (Cluster, NodePool, DNSReservation, OidcConfig,
-Placement, ManagementCluster, Index, …).
-
-The generated AWSAccountAssociation and RoleDiscovery schemas describe API
-resource envelopes only. Associations are stored in DynamoDB, and role discovery
-is computed by Platform API; neither has an operator reconciler.
+The generated OpenAPI/structural schemas for the `seaplane.io` custom resources
+live in `api/crds/` (embedded via `api/crds/embed.go`).
 
 ## What they are used for
 
-- **Tests only.** `envtest`-backed controller tests load them via
-  `CRDDirectoryPaths` (see `seaplane-operator/internal/controller/suite_test.go`),
-  so the test apiserver validates resources against the real schema. (The
-  `seaplane-db/test/parity` suite uses its own fixtures under
-  `seaplane-db/examples/crd`, not these files.)
+- **Shared validation and tests.** Both `seaplane-api` and `seaplane-operator`
+  embed `api/crds` at build time for `seaplane-db` write validation, and
+  `envtest`-backed controller tests load them via `CRDDirectoryPaths`
+  (see `seaplane-operator/internal/controller/suite_test.go`).
 - They are **generated**, never hand-edited. `make manifests` regenerates
-  `bases/` from the Go types in `api/v1alpha1` (controller-gen + a CEL strip
-  pass). Edit the Go types, then run `make manifests`.
+  `api/crds/` from the Go types in `api/v1alpha1` (controller-gen + targeted
+  lifecycle validation overrides). Edit the Go types, then run `make manifests`.
 
 ## What they are NOT
 

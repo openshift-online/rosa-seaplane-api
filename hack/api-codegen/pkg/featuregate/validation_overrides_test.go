@@ -25,7 +25,7 @@ import (
 
 func loadBaseCRD(t *testing.T, filename string) *apiextensionsv1.CustomResourceDefinition {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("../../../../seaplane-operator/config/crd/bases", filename))
+	path, err := filepath.Abs(filepath.Join("../../../../api/crds", filename))
 	if err != nil {
 		t.Fatalf("resolve %s: %v", filename, err)
 	}
@@ -293,7 +293,7 @@ func TestApplyValidationOverridesDir_RejectsNonCRDAndValidatesCopy(t *testing.T)
 
 	// Copy a real CRD into a temp dir and verify ApplyValidationOverridesDir succeeds.
 	validDir := t.TempDir()
-	src, err := filepath.Abs("../../../../seaplane-operator/config/crd/bases/seaplane.io_oidcconfigs.yaml")
+	src, err := filepath.Abs("../../../../api/crds/seaplane.io_oidcconfigs.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
