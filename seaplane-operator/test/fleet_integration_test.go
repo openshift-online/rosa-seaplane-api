@@ -126,7 +126,7 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(second).To(Equal(first))
 	}, SpecTimeout(5*time.Minute))
 
-	It("honors the regional cap across schedulers and keeps an in-flight target through an exclusion", func(ctx SpecContext) {
+	It("honors each management cluster's cap across schedulers and keeps in-flight targets through an exclusion", func(ctx SpecContext) {
 		storage := newFleetDB("managed")
 		fixture, err := loadFleetFixture()
 		Expect(err).NotTo(HaveOccurred())
@@ -145,11 +145,12 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		publish := &controller.ChannelReconciler{Client: storage, Catalog: catalog}
 		var keys []client.ObjectKey
-		for index := range 3 {
+		for index, placement := range []string{"mc01", "mc01", "mc02", "mc02"} {
 			cluster := newTestCluster(fmt.Sprintf("managed-%d", index))
 			cluster.Spec.Channel = key.Name
 			cluster.Spec.HostedCluster.Release.Image = images[initialFleetVersion]
 			Expect(storage.Create(ctx, cluster)).To(Succeed())
+			cluster.Status.PlacementRef = &seaplanev1alpha1.PlacementReference{ManagementCluster: placement}
 			cluster.Status.Phase = seaplanev1alpha1.ClusterPhaseReady
 			cluster.Status.Version = initialFleetVersion
 			cluster.Status.Conditions = []metav1.Condition{{Type: "Available", Status: metav1.ConditionTrue, Reason: "Ready"}}
@@ -182,27 +183,30 @@ var _ = Describe("Fleet simulation", func() {
 		}
 		workers.Wait()
 		Expect(results).To(Equal([2]error{}))
-		assertTargets := func(version string) client.ObjectKey {
-			var count int
-			var targeted client.ObjectKey
+		assertTargets := func(mc01Version string) map[string]client.ObjectKey {
+			versions := map[string]string{"mc01": mc01Version, "mc02": targetFleetVersion}
+			targeted := make(map[string]client.ObjectKey)
 			for _, key := range keys {
 				var cluster seaplanev1alpha1.Cluster
 				Expect(storage.Get(ctx, key, &cluster)).To(Succeed())
-				if cluster.Status.Upgrade != nil {
-					count++
-					targeted = key
-					Expect(cluster.Status.Upgrade.Target.Version).To(Equal(version))
+				if upgrade := cluster.Status.Upgrade; upgrade != nil {
+					placement := cluster.Status.PlacementRef.ManagementCluster
+					Expect(upgrade.ManagementCluster).To(Equal(placement))
+					Expect(targeted).NotTo(HaveKey(placement))
+					targeted[placement] = key
+					version := versions[placement]
+					Expect(upgrade.Target.Version).To(Equal(version))
 					Expect(cluster.Spec.HostedCluster.Release.Image).To(Equal(images[version]))
 				}
 			}
-			Expect(count).To(Equal(1))
+			Expect(targeted).To(HaveLen(2))
 			return targeted
 		}
 		targeted := assertTargets(targetFleetVersion)
 		replay(fixture.Steps[2].Name, initialFleetVersion)
 		Expect(scheduler().Reconcile(ctx)).To(Succeed())
 		Expect(assertTargets(targetFleetVersion)).To(Equal(targeted))
-		Expect(fixtureReplay.apply(ctx, fixture.Steps[2], storage, targeted)).To(Succeed())
+		Expect(fixtureReplay.apply(ctx, fixture.Steps[2], storage, targeted["mc01"])).To(Succeed())
 		Expect(scheduler().Reconcile(ctx)).To(Succeed())
 		Expect(assertTargets(initialFleetVersion)).To(Equal(targeted))
 	}, SpecTimeout(time.Minute))

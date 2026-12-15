@@ -9107,6 +9107,11 @@ spec:
                     healthySince:
                       format: date-time
                       type: string
+                    managementCluster:
+                      description: |-
+                        ManagementCluster identifies the slot holder's placement at admission,
+                        even if the Cluster is deleted before its reservation is released.
+                      type: string
                     pinVersion:
                       type: string
                     soakInterrupted:
@@ -9132,6 +9137,7 @@ spec:
                       type: string
                   required:
                     - channel
+                    - managementCluster
                     - target
                     - targetedAt
                   type: object

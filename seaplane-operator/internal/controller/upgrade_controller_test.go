@@ -131,7 +131,46 @@ func TestPinBackToPriorReleaseRequiresApplyAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
+func TestUpgradeSlotsAreIndependentPerManagementCluster(t *testing.T) {
+	ctx := t.Context()
+	channel := newExampleChannel(exampleChannel, "15", exampleVersions())
+	a := newExampleCluster("a", exampleChannel, "13")
+	b := newExampleCluster("b", exampleChannel, "13")
+	c := newExampleCluster("c", exampleChannel, "13")
+	c.Status.PlacementRef.ManagementCluster = "mc02"
+	unplaced := newExampleCluster("unplaced", exampleChannel, "13")
+	unplaced.Status.PlacementRef = nil
+	unplaced.Labels[api.PinVersionLabel] = exampleRelease("14").Version
+	db := exampleClient(t, channel, a, b, c, unplaced)
+	reconcile := func() map[string]api.ClusterUpgrade {
+		t.Helper()
+		r := UpgradeReconciler{Client: db, MaxConcurrent: 1, Clock: func() time.Time { return exampleEpoch }}
+		if err := r.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		claims, err := r.Reservations(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claims
+	}
+
+	// UID ordering puts b ahead of c, but only mc01 is full.
+	claims := reconcile()
+	if len(claims) != 2 || claims["a"].ManagementCluster != "mc01" || claims["c"].ManagementCluster != "mc02" {
+		t.Fatalf("want a and c on separate management clusters, got %+v", claims)
+	}
+	if err := db.Delete(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	// A restarted scheduler can retire a's orphaned claim without looking up its placement.
+	after := reconcile()
+	if len(after) != 2 || after["b"].ManagementCluster != "mc01" || !sameUpgrade(after["c"], claims["c"]) {
+		t.Fatalf("orphan cleanup should free only the mc01 slot, got %+v", after)
+	}
+}
+
+func TestEUSUpgradeSurvivesRestartAndGetsNextSlot(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	release := func(version string) api.ChannelRelease {
@@ -152,14 +191,13 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
 		result.Spec.HostedCluster.Release.Image = initial.Image
 		result.Status = api.ClusterStatus{
 			Phase: api.ClusterPhaseReady, Version: initial.Version,
+			PlacementRef:     &api.PlacementReference{ManagementCluster: "mc01"},
 			CompletedRelease: &api.CompletedRelease{ChannelRelease: initial, Healthy: true},
 			Conditions:       []metav1.Condition{{Type: "Available", Status: metav1.ConditionTrue}},
 		}
 		return result
 	}
 	firstCluster, queued := cluster("first"), cluster("queued")
-	firstCluster.Status.PlacementRef = &api.PlacementReference{ManagementCluster: "mc01"}
-	queued.Status.PlacementRef = &api.PlacementReference{ManagementCluster: "mc02"}
 	scheme := runtime.NewScheme()
 	if err := api.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

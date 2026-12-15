@@ -139,7 +139,7 @@ Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
    you want to publish to later. The form prefills the next patch across the
    checked tiers. The seed uses Cincinnati's amd64 graphs and simulated CI
    results. A pending retest preserves the last finished result.
-4. Watch the distribution by Z and the five regional slots. Open
+4. Watch the distribution by Z and the five upgrade slots. Open
    **Observability** to see a stuck or soak-stuck alert. Open its cluster and
    select **Recover now**. Prometheus evaluates the resulting metric change,
    and the alert stays in the run's history as resolved.
@@ -151,7 +151,7 @@ Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
 
 The lab uses one simulated management cluster with up to 99 HCP slots. **Timing &
 limits** controls installation, upgrade and soak seconds, the stuck timeout,
-the regional upgrade cap, and the default provision count (10). **Pause** and
+the upgrade limit per management cluster, and the default provision count (10). **Pause** and
 **Step 1s** control the simulated clock. Use **Advance date** in the header to
 age releases by days for the regional day-offset. Install, upgrade and soak
 timers continue at their configured pace. **Cincinnati & CI** shows when a
@@ -191,7 +191,7 @@ upgrades:
   successfulTimeout: 1h
 ```
 
-Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. Channels and regional slots are stored in Postgres.
+Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. With `maxConcurrent: 1`, each management cluster can run one upgrade at a time, including soak. Postgres stores channels and slot reservations.
 
 For a test region without CI evidence, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. The selector still rejects an exact payload with a failed CI result and applies the configured offsets and exclusions.
 

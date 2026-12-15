@@ -34,7 +34,7 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
    +    - {version: 4.20.14, image: ocp-release:4.20.14}
    ```
 
-5. **Schedule the upgrade.** The Upgrade controller sees `4.20.13` behind the default, reserves a regional slot, and records `TargetedForUpgrade` for `4.20.14`.
+5. **Schedule the upgrade.** The Upgrade controller sees `4.20.13` behind the default, reserves a slot on the management cluster, and records `TargetedForUpgrade` for `4.20.14`.
 6. **Send the new image.** The scheduler writes the new `spec.hostedCluster.release.image`. The Cluster controller sends it through DynamoDB. The newest HostedCluster `status.controlPlaneVersion.history` entry is `Partial` while the running version still shows `4.20.13`.
 7. **Observe completion.** HyperShift reports the control plane `Completed` on `4.20.14`. The Cluster controller updates `status.version`. The scheduler records `UpgradeSuccessful` once the HostedCluster is available and healthy. The guest Cluster Version Operator can still be rolling out worker components.
 8. **Finish the soak.** After one minute on the test clock, the scheduler records `UpgradeSuccessfulSoak`. The cluster is `Ready` on `4.20.14`, available, and healthy.
@@ -46,9 +46,11 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
 | Completed | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessful` |
 | Soaked | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessfulSoak` |
 
-## Regional capacity
+## Upgrade slots per management cluster
 
-The Helm value `upgrades.maxConcurrent` sets a fixed number of slots shared by all management clusters in the region. It defaults to one. Each scheduler pass reads the whole region to order the queue and identify deleted clusters by UID. A stuck upgrade keeps its slot until it soaks or the cluster is deleted. A pin can replace the target in the same slot.
+The Helm value `upgrades.maxConcurrent` sets the number of simultaneous upgrades on each management cluster. At the default of one, a stalled upgrade on `mc01` blocks the next upgrade on `mc01` while `mc02` can still admit one. A pin can replace the target in the same slot.
+
+The scheduler waits for placement before admission. Each pass reads the regional fleet to order the queue and find reservations whose cluster UID has disappeared. Each reservation records its management cluster so cleanup can release the correct slot after deletion.
 
 ## Y+1 upgrade
 
@@ -67,7 +69,7 @@ The cluster installs at `4.20.13`. The test publishes `stable-4.21` with default
 | Cincinnati reports a platform risk for `4.21.7` | HTTP 422. The destination has no eligible default. |
 | Test worker status reports `4.18.11` | HTTP 422. Moving to `4.21` would put workers three minors behind. |
 | Both grants, acknowledgment, eligible default, and workers on `4.20` | HTTP 200. The Upgrade controller targets `4.21.7` and sends it through DynamoDB Local. |
-| HostedCluster completes and soaks | The cluster is `Ready` on `4.21.7` with `UpgradeSuccessfulSoak`, and the regional slot is released. |
+| HostedCluster completes and soaks | The cluster is `Ready` on `4.21.7` with `UpgradeSuccessfulSoak`, and the management cluster slot is released. |
 
 ## Non-happy paths
 
@@ -80,7 +82,7 @@ go -C test test -race -count=1 -v . -ginkgo.focus 'Single-cluster non-happy path
 | Change one input | Expected result |
 | --- | --- |
 | CI evidence is missing or failed, or Cincinnati excludes the new Z | The normal candidate remains the default. An excluded hotfix floor pages SRE and keeps that candidate. When the offsets leave no candidate, the channel is blocked for new installs. Restoring eligibility resumes rollout. |
-| HostedCluster stalls, sends stale feedback, then fails | The target and regional slot survive a scheduler restart. The timeout gauge stays raised until valid completion, and the slot stays held through soak. |
+| HostedCluster stalls, sends stale feedback, then fails | The target and slot survive a scheduler restart. The timeout gauge stays raised until valid completion, and the slot stays held through soak. |
 | HostedCluster loses health during soak | The soak gauge is raised and the slot stays held. Recovery starts a fresh full soak. |
 | A pin is unknown, then replaced by a valid pin | The unknown pin leaves the active target in place. The valid pin changes the target in the same slot. Unpinning resumes automatic rollout. |
 

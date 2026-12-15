@@ -87,6 +87,7 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 	objects := []client.Object{channel}
 	for i := range 8 {
 		cluster := newExampleCluster(fmt.Sprintf("cluster-%d", i), exampleChannel, "13")
+		cluster.Status.PlacementRef.ManagementCluster = fmt.Sprintf("mc%d", i/4)
 		if i%2 == 0 {
 			cluster.Labels[api.PinVersionLabel] = exampleRelease("14").Version
 		}
@@ -117,8 +118,13 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 			before[string(cluster.UID)] = cluster
 		}
 		claims, _ = s.reconcile(t)
-		if len(claims) > s.r.MaxConcurrent {
-			t.Fatalf("tick %d I1: %d reservations at cap %d", tick, len(claims), s.r.MaxConcurrent)
+		used := make(map[string]int)
+		for uid, claim := range claims {
+			mc := before[uid].Status.PlacementRef.ManagementCluster
+			used[mc]++
+			if claim.ManagementCluster != mc || used[mc] > s.r.MaxConcurrent {
+				t.Fatalf("tick %d I1: %s claimed %s, placement %s has %d reservations at cap %d", tick, uid, claim.ManagementCluster, mc, used[mc], s.r.MaxConcurrent)
+			}
 		}
 		if err := s.db.List(ctx, &fleet); err != nil {
 			t.Fatal(err)
@@ -260,6 +266,9 @@ func checkAutomaticAdmission(t *testing.T, tick int, uid string, before map[stri
 		t.Fatalf("tick %d I28: cluster %s started an automatic upgrade while disabled", tick, uid)
 	}
 	for other, waiting := range before {
+		if waiting.Status.PlacementRef.ManagementCluster != input.Status.PlacementRef.ManagementCluster {
+			continue
+		}
 		_, alreadyHeld := previous[other]
 		_, gotSlot := claims[other]
 		pin := waiting.Labels[api.PinVersionLabel]

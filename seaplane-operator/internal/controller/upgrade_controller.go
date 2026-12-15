@@ -26,7 +26,7 @@ const DefaultUnhealthyUpgradeWarnAfter = 7 * 24 * time.Hour
 type UpgradeReconciler struct {
 	Client             client.Client
 	Interval           time.Duration
-	MaxConcurrent      int
+	MaxConcurrent      int // In-flight upgrades per management cluster, including soak.
 	MinReady           time.Duration
 	SuccessfulTimeout  time.Duration
 	UnhealthyWarnAfter time.Duration
@@ -175,7 +175,12 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 		return cmp.Compare(string(a.cluster.UID), string(b.cluster.UID))
 	})
 	var reconcileErr error
+	full := make(map[string]bool)
 	for _, candidate := range candidates {
+		mc := candidate.cluster.Status.PlacementRef.ManagementCluster
+		if full[mc] {
+			continue
+		}
 		if err := r.checkCandidateSkew(ctx, candidate); err != nil {
 			if errors.Is(err, upgrades.ErrUpgradeLegWorkerSkew) {
 				logf.FromContext(ctx).V(1).Info("Minor upgrade waiting for compatible node pools", "cluster", client.ObjectKeyFromObject(candidate.cluster), "reason", err.Error())
@@ -190,7 +195,8 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 			return errors.Join(reconcileErr, err)
 		}
 		if !admitted {
-			break
+			full[mc] = true
+			continue
 		}
 		if err := r.processReservation(ctx, candidate.cluster, actual, now); err != nil && !apierrors.IsConflict(err) {
 			reconcileErr = errors.Join(reconcileErr, fmt.Errorf("target %s: %w", client.ObjectKeyFromObject(candidate.cluster), err))
@@ -220,10 +226,14 @@ func (r *UpgradeReconciler) checkCandidateSkew(ctx context.Context, candidate up
 }
 
 func newUpgradeIntent(cluster *api.Cluster, target api.ChannelRelease, pin string, now time.Time) api.ClusterUpgrade {
-	return api.ClusterUpgrade{
+	intent := api.ClusterUpgrade{
 		Target: target, Channel: cluster.Spec.Channel, PinVersion: pin,
 		TargetedAt: metav1.NewTime(now.Truncate(time.Second)),
 	}
+	if placement := cluster.Status.PlacementRef; placement != nil {
+		intent.ManagementCluster = placement.ManagementCluster
+	}
+	return intent
 }
 
 func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.ChannelRelease) *api.ChannelRelease {
@@ -238,6 +248,9 @@ func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.Channe
 }
 
 func nextUpgrade(cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, *api.UpgradeQueue) {
+	if placement := cluster.Status.PlacementRef; placement == nil || placement.ManagementCluster == "" {
+		return nil, nil
+	}
 	pin := cluster.Labels[api.PinVersionLabel]
 	target := immediateChannelTarget(cluster, targets)
 	priority := 0

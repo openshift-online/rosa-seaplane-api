@@ -66,6 +66,7 @@ func newExampleCluster(name, channel, patch string) *api.Cluster {
 	installed := metav1.NewTime(exampleEpoch.Add(-time.Hour))
 	c.Status = api.ClusterStatus{
 		Phase: api.ClusterPhaseReady, Version: running.Version,
+		PlacementRef:     &api.PlacementReference{ManagementCluster: "mc01"},
 		CompletedRelease: &api.CompletedRelease{ChannelRelease: running, Healthy: true, CompletedAt: &installed, HealthySince: &installed},
 		Conditions:       []metav1.Condition{{Type: "Available", Status: metav1.ConditionTrue}},
 	}
@@ -293,7 +294,7 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 		}
 		if capBranch && at == "100s" {
 			if _, held := reservations["competing"]; !held {
-				t.Error("T8 alternative did not reach the regional cap")
+				t.Error("T8 alternative did not reach the management cluster cap")
 			}
 		}
 		if id == "T19" {

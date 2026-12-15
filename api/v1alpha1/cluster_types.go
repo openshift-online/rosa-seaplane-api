@@ -176,14 +176,17 @@ type CompletedRelease struct {
 }
 
 type ClusterUpgrade struct {
-	Target          ChannelRelease `json:"target"`
-	Channel         string         `json:"channel"`
-	TargetedAt      metav1.Time    `json:"targetedAt"`
-	SuccessfulAt    *metav1.Time   `json:"successfulAt,omitempty"`
-	HealthySince    *metav1.Time   `json:"healthySince,omitempty"`
-	SoakInterrupted bool           `json:"soakInterrupted,omitempty"`
-	SoakedAt        *metav1.Time   `json:"soakedAt,omitempty"`
-	PinVersion      string         `json:"pinVersion,omitempty"`
+	// ManagementCluster identifies the slot holder's placement at admission,
+	// even if the Cluster is deleted before its reservation is released.
+	ManagementCluster string         `json:"managementCluster"`
+	Target            ChannelRelease `json:"target"`
+	Channel           string         `json:"channel"`
+	TargetedAt        metav1.Time    `json:"targetedAt"`
+	SuccessfulAt      *metav1.Time   `json:"successfulAt,omitempty"`
+	HealthySince      *metav1.Time   `json:"healthySince,omitempty"`
+	SoakInterrupted   bool           `json:"soakInterrupted,omitempty"`
+	SoakedAt          *metav1.Time   `json:"soakedAt,omitempty"`
+	PinVersion        string         `json:"pinVersion,omitempty"`
 }
 
 type UpgradeQueue struct {

@@ -17,7 +17,7 @@ hcpSlotCount: 4
 # Regional catalog inputs. An empty map leaves the upgrade controllers disabled.
 upgradeReleaseCatalog: {}
 upgrades:
-  # In-flight upgrades across all management clusters in this region, including soak.
+  # Maximum in-flight upgrades on each management cluster, including soak.
   maxConcurrent: 1
   minReadyDuration: 15m
   successfulTimeout: 1h

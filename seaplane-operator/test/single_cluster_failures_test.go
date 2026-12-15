@@ -1,14 +1,11 @@
 package integration
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var _ = Describe("Single-cluster non-happy paths", func() {
@@ -225,18 +222,16 @@ func (s *upgradeScenario) expectGauge(name string, want float64) {
 }
 
 func (s *upgradeScenario) expectSlot(version string) {
-	var index api.Index
-	Expect(client.IgnoreNotFound(k8sClient.Get(s.ctx, client.ObjectKey{Namespace: "seaplane-upgrades", Name: "regional-capacity"}, &index))).To(Succeed())
-	var claims map[string]api.ClusterUpgrade
-	if value := index.Annotations["seaplane.io/upgrade-reservations"]; value != "" {
-		Expect(json.Unmarshal([]byte(value), &claims)).To(Succeed())
-	}
+	claims, err := s.upgrades.Reservations(s.ctx)
+	Expect(err).NotTo(HaveOccurred())
 	if version == "" {
 		Expect(claims).To(BeEmpty())
-		s.log("No regional slot held.")
+		s.log("No upgrade slot held.")
 		return
 	}
 	Expect(claims).To(HaveLen(1))
-	Expect(claims[string(s.readCluster().UID)].Target.Version).To(Equal(version))
-	s.log("Regional slot held for %s.", version)
+	claim := claims[string(s.readCluster().UID)]
+	Expect(claim.Target.Version).To(Equal(version))
+	Expect(claim.ManagementCluster).To(Equal(mc))
+	s.log("Slot on %s held for %s.", mc, version)
 }

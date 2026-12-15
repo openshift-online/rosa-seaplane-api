@@ -14,8 +14,8 @@ import (
 )
 
 // Upgrade state uses two private namespaces on the regional Index store.
-// Capacity is a single compare-and-swap document so competing schedulers can
-// enforce the regional cap. A released or deleted cluster loses its claim.
+// Competing schedulers check each management cluster's capacity and reserve
+// its slots in a single compare-and-swap document keyed by Cluster UID.
 // Start history is a regional rollout ledger keyed by cluster UID. Its rows
 // deliberately outlive Cluster deletion to preserve the SLO denominator (I7).
 const upgradeReservationsAnnotation = "seaplane.io/upgrade-reservations"
@@ -86,10 +86,13 @@ func encodeUpgradeStarts(row *api.Index, entries []upgradeStart) error {
 }
 
 func sameUpgrade(a, b api.ClusterUpgrade) bool {
-	return a.Target == b.Target && a.Channel == b.Channel && a.PinVersion == b.PinVersion && a.TargetedAt.Equal(&b.TargetedAt)
+	return a.ManagementCluster == b.ManagementCluster && a.Target == b.Target &&
+		a.Channel == b.Channel && a.PinVersion == b.PinVersion && a.TargetedAt.Equal(&b.TargetedAt)
 }
 
 func (r *UpgradeReconciler) replaceReservation(ctx context.Context, uid string, old, replacement api.ClusterUpgrade) (*api.ClusterUpgrade, error) {
+	// A pin replaces the target in its original slot.
+	replacement.ManagementCluster = old.ManagementCluster
 	var result *api.ClusterUpgrade
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		index, claims, err := r.readCapacity(ctx)
@@ -138,7 +141,13 @@ func (r *UpgradeReconciler) reserve(ctx context.Context, uid string, intent api.
 			actual, admitted = existing, true
 			return nil
 		}
-		if len(claims) >= limit {
+		used := 0
+		for _, claim := range claims {
+			if claim.ManagementCluster == intent.ManagementCluster {
+				used++
+			}
+		}
+		if used >= limit {
 			return nil
 		}
 		claims[uid] = intent

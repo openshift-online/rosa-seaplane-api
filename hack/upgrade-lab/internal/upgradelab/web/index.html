@@ -43,7 +43,7 @@
     <section class="stats" aria-label="Rollout summary">
       <div class="stat"><span>Fleet size</span><strong id="fleet-size">—</strong><small id="fleet-meta">Simulated clusters</small></div>
       <div class="stat"><span>Stable</span><strong id="stable">—</strong><small id="stable-meta">Clusters with no active upgrade</small></div>
-      <div class="stat"><span>Upgrade slots</span><strong id="slots">—</strong><small id="slots-meta">Regional concurrency</small></div>
+      <div class="stat"><span>Upgrade slots</span><strong id="slots">—</strong><small id="slots-meta">Per management cluster</small></div>
       <div class="stat"><span>GitOps revision</span><strong id="revision">—</strong><small id="revision-meta">Catalog policy</small></div>
     </section>
 
@@ -219,7 +219,7 @@
     <div class="modal-heading"><h2 id="timing-heading">Timing &amp; limits</h2><button id="timing-close" class="button secondary small">Close</button></div>
     <form id="timing-form" class="stack">
       <div class="field-grid">
-        <label><span>Regional upgrade slots</span><input name="slots" type="number" min="1" max="99" required></label>
+        <label><span>Upgrade slots per MC</span><input name="slots" type="number" min="1" max="99" required></label>
         <label><span>Default provision count</span><input name="defaultProvisionCount" type="number" min="1" max="99" required></label>
         <label><span>Install seconds</span><input name="installSeconds" type="number" min="1" max="600" required></label>
         <label><span>Upgrade seconds</span><input name="upgradeSeconds" type="number" min="1" max="600" required></label>
