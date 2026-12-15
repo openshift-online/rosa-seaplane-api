@@ -151,7 +151,7 @@ func assertUpgradeFault(t *testing.T, sim *Simulator, cluster *HostedCluster, wr
 		}
 	}
 	mustSucceed(t, sim.Recover(t.Context(), "uid"))
-	history := cluster.Hosted.Status.Version.History
+	history := cluster.Hosted.Status.ControlPlaneVersion.History
 	if cluster.Active != "" || cluster.Triggered || len(cluster.pending) != 0 ||
 		len(history) != 2 || history[0].State != configv1.CompletedUpdate || history[1].Version != "4.20.1" {
 		t.Fatalf("fault recovery lost the completed upgrade history: %+v", history)
@@ -247,12 +247,12 @@ func TestSimulatorRetriesFailedStatusWrite(t *testing.T) {
 	if err := sim.Advance(t.Context(), 2*time.Second); err == nil || !strings.Contains(err.Error(), "send Completed HostedCluster status") {
 		t.Fatalf("expected completion write to fail: %v", err)
 	}
-	if cluster.Hosted.Status.Version.History[0].State != configv1.PartialUpdate || len(cluster.pending) != 1 {
+	if cluster.Hosted.Status.ControlPlaneVersion.History[0].State != configv1.PartialUpdate || len(cluster.pending) != 1 {
 		t.Fatal("event was consumed before committing its status")
 	}
 	mustSucceed(t, sim.Advance(t.Context(), time.Second))
-	completed := cluster.Hosted.Status.Version.History[0].CompletionTime
-	if calls != 3 || len(cluster.pending) != 0 || completed == nil || !completed.Time.Equal(now.Add(2*time.Second)) {
+	completed := cluster.Hosted.Status.ControlPlaneVersion.History[0].CompletionTime
+	if calls != 3 || len(cluster.pending) != 0 || !completed.Time.Equal(now.Add(2*time.Second)) {
 		t.Fatalf("retry changed the completion timestamp: calls=%d, completed=%v", calls, completed)
 	}
 }

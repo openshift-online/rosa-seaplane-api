@@ -55,6 +55,8 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Each pass needs the full region for queue ordering and orphan cleanup.
+	// A shard-local list would retire claims held by clusters on other shards.
 	var fleet api.ClusterList
 	if err := r.Client.List(ctx, &fleet); err != nil {
 		return fmt.Errorf("list regional clusters: %w", err)

@@ -117,9 +117,9 @@ var _ = It("runs the single-cluster Y+1 upgrade walkthrough", func(ctx SpecConte
 	s.awaitDesire(target)
 	s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
 	hosted := readSimulatedHostedCluster(ctx, mc, s.mock.ReadID)
-	Expect(hosted.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
-	Expect(hosted.Status.Version.History[0].Version).To(Equal(target))
-	s.log("DynamoDB delivered %s. HostedCluster history=%s.", hosted.Spec.Release.Image, hosted.Status.Version.History[0].State)
+	Expect(hosted.Status.ControlPlaneVersion.History[0].State).To(Equal(configv1.PartialUpdate))
+	Expect(hosted.Status.ControlPlaneVersion.History[0].Version).To(Equal(target))
+	s.log("DynamoDB delivered %s. Control plane history=%s.", hosted.Spec.Release.Image, hosted.Status.ControlPlaneVersion.History[0].State)
 
 	By("Observing healthy completion, then a full soak on 4.21")
 	s.advance(s.mock.Behavior.UpgradeAfter)

@@ -1329,6 +1329,12 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 			if hc.Status.ControlPlaneEndpoint.Host != "" {
 				latest.Status.ControlPlaneEndpoint = hc.Status.ControlPlaneEndpoint
 			}
+			// Older HyperShift versions only report the guest version. Preserve
+			// it for display on legacy clusters, never as upgrade completion.
+			if latest.Spec.Channel == "" && len(hc.Status.ControlPlaneVersion.History) == 0 &&
+				hc.Status.Version != nil && len(hc.Status.Version.History) > 0 {
+				latest.Status.Version = hc.Status.Version.History[0].Version
+			}
 			observeClusterRelease(&latest.Status, hc)
 			if release := latest.Status.CompletedRelease; release != nil && appliedHostedGeneration != 0 &&
 				hc.Generation == appliedHostedGeneration && latest.Generation == cluster.Generation {
@@ -1350,22 +1356,22 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 }
 
 func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) {
-	observed := hc.Status.Version
-	if observed == nil || len(observed.History) == 0 {
-		status.CompletedRelease = nil
+	status.CompletedRelease = nil
+	history := hc.Status.ControlPlaneVersion.History
+	if len(history) == 0 {
 		return
 	}
-	for _, entry := range observed.History {
-		if entry.State == configv1.CompletedUpdate || entry.State == "" {
+	for _, entry := range history {
+		if entry.State == configv1.CompletedUpdate && entry.Version != "" {
 			status.Version = entry.Version
 			break
 		}
 	}
-	head := observed.History[0]
-	if head.State != configv1.CompletedUpdate || head.Image == "" || head.CompletionTime == nil ||
-		(hc.Spec.Release.Image != "" && hc.Spec.Release.Image != head.Image) ||
-		(observed.ObservedGeneration != 0 && observed.ObservedGeneration != hc.Generation) {
-		status.CompletedRelease = nil
+	// HyperShift copies controlPlaneVersion.observedGeneration from the
+	// HostedControlPlane. Only the HostedCluster conditions use hc.Generation.
+	head := history[0]
+	if head.State != configv1.CompletedUpdate || head.Version == "" || head.Image == "" || head.CompletionTime.IsZero() ||
+		(hc.Spec.Release.Image != "" && hc.Spec.Release.Image != head.Image) {
 		return
 	}
 	available := meta.FindStatusCondition(hc.Status.Conditions, "Available")
@@ -1373,12 +1379,12 @@ func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershif
 	release := &seaplanev1alpha1.CompletedRelease{
 		ChannelRelease:     seaplanev1alpha1.ChannelRelease{Version: head.Version, Image: head.Image},
 		ObservedGeneration: hc.Generation,
-		CompletedAt:        head.CompletionTime,
+		CompletedAt:        &head.CompletionTime,
 	}
 	if available != nil && available.ObservedGeneration == hc.Generation && available.Status == metav1.ConditionTrue &&
 		(degraded == nil || degraded.ObservedGeneration == hc.Generation && degraded.Status == metav1.ConditionFalse) {
 		release.Healthy = true
-		healthySince := *head.CompletionTime
+		healthySince := head.CompletionTime
 		if available.LastTransitionTime.After(healthySince.Time) {
 			healthySince = available.LastTransitionTime
 		}

@@ -40,13 +40,63 @@ func TestStaleReservationCannotReplaceDeliveredTarget(t *testing.T) {
 	}
 }
 
+func TestUpgradeFollowsControlPlaneInsteadOfGuest(t *testing.T) {
+	target := exampleRelease("14")
+	previous := exampleRelease("13")
+	at := metav1.NewTime(exampleEpoch)
+	hc := &hypershift.HostedCluster{ObjectMeta: metav1.ObjectMeta{Generation: 2}}
+	hc.Spec.Release.Image = target.Image
+	hc.Status.Conditions = []metav1.Condition{
+		{Type: "Available", Status: metav1.ConditionTrue, ObservedGeneration: hc.Generation, LastTransitionTime: at},
+	}
+	hc.Status.Version = &hypershift.ClusterVersionStatus{
+		History: []configv1.UpdateHistory{{State: configv1.CompletedUpdate, Version: target.Version, Image: target.Image, CompletionTime: &at}},
+	}
+	status := api.ClusterStatus{
+		Version:          previous.Version,
+		CompletedRelease: &api.CompletedRelease{ChannelRelease: previous, Healthy: true},
+		Upgrade:          &api.ClusterUpgrade{Target: target, TargetedAt: at},
+	}
+	observeClusterRelease(&status, hc)
+	if status.CompletedRelease != nil || status.Version != previous.Version {
+		t.Fatalf("guest completion alone advanced the control plane: %+v", status)
+	}
+
+	hc.Status.ControlPlaneVersion = hypershift.ControlPlaneVersionStatus{
+		ObservedGeneration: 7, // HostedControlPlane and HostedCluster generations are independent.
+		History: []hypershift.ControlPlaneUpdateHistory{
+			{State: configv1.PartialUpdate, Version: target.Version, Image: target.Image},
+			{State: configv1.CompletedUpdate, Version: previous.Version, Image: previous.Image, CompletionTime: at},
+		},
+	}
+	status.Version = ""
+	observeClusterRelease(&status, hc)
+	if status.Version != previous.Version || status.CompletedRelease != nil || observeUpgrade(&status, 2, exampleEpoch, time.Minute) {
+		t.Fatalf("partial control plane rollout started soaking: %+v", status)
+	}
+
+	hc.Status.Version.History[0].State = configv1.PartialUpdate
+	hc.Status.Version.History[0].CompletionTime = nil
+	head := &hc.Status.ControlPlaneVersion.History[0]
+	head.State = configv1.CompletedUpdate
+	observeClusterRelease(&status, hc)
+	if status.CompletedRelease != nil {
+		t.Fatal("accepted a control plane completion with no timestamp")
+	}
+	head.CompletionTime = metav1.NewTime(exampleEpoch.Add(time.Minute))
+	observeClusterRelease(&status, hc)
+	if status.Version != target.Version || !observeUpgrade(&status, 2, head.CompletionTime.Time, time.Minute) ||
+		!head.CompletionTime.Equal(status.Upgrade.SuccessfulAt) || status.Upgrade.SoakedAt != nil {
+		t.Fatalf("control plane completion did not start the soak while the guest was updating: %+v", status.Upgrade)
+	}
+}
+
 func TestHostedClusterHealthRequiresCurrentConditions(t *testing.T) {
 	at := metav1.NewTime(exampleEpoch)
 	for _, generations := range [][2]int64{{1, 2}, {2, 1}, {2, 2}} {
 		hc := &hypershift.HostedCluster{ObjectMeta: metav1.ObjectMeta{Generation: 2}}
-		hc.Status.Version = &hypershift.ClusterVersionStatus{
-			ObservedGeneration: 2,
-			History:            []configv1.UpdateHistory{{Version: "4.20.14", Image: "image", State: configv1.CompletedUpdate, CompletionTime: &at}},
+		hc.Status.ControlPlaneVersion = hypershift.ControlPlaneVersionStatus{
+			History: []hypershift.ControlPlaneUpdateHistory{{Version: "4.20.14", Image: "image", State: configv1.CompletedUpdate, CompletionTime: at}},
 		}
 		hc.Status.Conditions = []metav1.Condition{
 			{Type: "Available", ObservedGeneration: generations[0], Status: metav1.ConditionTrue, LastTransitionTime: at},
@@ -108,6 +158,8 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextRegionalSlot(t *testing.T) {
 		return result
 	}
 	firstCluster, queued := cluster("first"), cluster("queued")
+	firstCluster.Status.PlacementRef = &api.PlacementReference{ManagementCluster: "mc01"}
+	queued.Status.PlacementRef = &api.PlacementReference{ManagementCluster: "mc02"}
 	scheme := runtime.NewScheme()
 	if err := api.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

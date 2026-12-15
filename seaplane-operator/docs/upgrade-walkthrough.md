@@ -34,9 +34,9 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
    +    - {version: 4.20.14, image: ocp-release:4.20.14}
    ```
 
-5. **Schedule the upgrade.** The Upgrade controller sees `4.20.13` behind the default, reserves a slot, and records `TargetedForUpgrade` for `4.20.14`.
-6. **Send the new image.** The scheduler writes the new `spec.hostedCluster.release.image`. The Cluster controller sends it through DynamoDB. HostedCluster history becomes `Partial` while the running version still shows `4.20.13`.
-7. **Observe completion.** The simulator reports `4.20.14` completed and healthy. `status.version` moves to `4.20.14` and the scheduler records `UpgradeSuccessful`.
+5. **Schedule the upgrade.** The Upgrade controller sees `4.20.13` behind the default, reserves a regional slot, and records `TargetedForUpgrade` for `4.20.14`.
+6. **Send the new image.** The scheduler writes the new `spec.hostedCluster.release.image`. The Cluster controller sends it through DynamoDB. The newest HostedCluster `status.controlPlaneVersion.history` entry is `Partial` while the running version still shows `4.20.13`.
+7. **Observe completion.** HyperShift reports the control plane `Completed` on `4.20.14`. The Cluster controller updates `status.version`. The scheduler records `UpgradeSuccessful` once the HostedCluster is available and healthy. The guest Cluster Version Operator can still be rolling out worker components.
 8. **Finish the soak.** After one minute on the test clock, the scheduler records `UpgradeSuccessfulSoak`. The cluster is `Ready` on `4.20.14`, available, and healthy.
 
 | Checkpoint | Desired image | Running version | Upgrade conditions present |
@@ -45,6 +45,10 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
 | Upgrade in progress | `4.20.14` | `4.20.13` | `TargetedForUpgrade` |
 | Completed | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessful` |
 | Soaked | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessfulSoak` |
+
+## Regional capacity
+
+The Helm value `upgrades.maxConcurrent` sets a fixed number of slots shared by all management clusters in the region. It defaults to one. Each scheduler pass reads the whole region to order the queue and identify deleted clusters by UID. A stuck upgrade keeps its slot until it soaks or the cluster is deleted. A pin can replace the target in the same slot.
 
 ## Y+1 upgrade
 

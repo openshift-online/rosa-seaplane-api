@@ -177,17 +177,17 @@ func (s *Simulator) startAttempt(ctx context.Context, cluster *HostedCluster, ho
 	started := s.Clock.Now()
 	stamp := metav1.NewTime(started)
 	hosted.Generation = 1
-	history := []configv1.UpdateHistory{{State: configv1.PartialUpdate, StartedTime: stamp, Version: version, Image: image}}
+	history := []hypershiftv1beta1.ControlPlaneUpdateHistory{{State: configv1.PartialUpdate, StartedTime: stamp, Version: version, Image: image}}
 	delay := cluster.Behavior.InstallAfter
 	if cluster.Hosted != nil {
 		delay = cluster.Behavior.UpgradeAfter
 		hosted.Generation = cluster.Hosted.Generation + 1
-		history = append(history, cluster.Hosted.Status.Version.History...)
-		if history[1].CompletionTime == nil {
-			history[1].CompletionTime = &stamp
+		history = append(history, cluster.Hosted.Status.ControlPlaneVersion.History...)
+		if history[1].CompletionTime.IsZero() {
+			history[1].CompletionTime = stamp
 		}
 	}
-	hosted.Status.Version = &hypershiftv1beta1.ClusterVersionStatus{
+	hosted.Status.ControlPlaneVersion = hypershiftv1beta1.ControlPlaneVersionStatus{
 		Desired:            configv1.Release{Version: version, Image: image},
 		ObservedGeneration: hosted.Generation,
 		History:            history,
@@ -245,15 +245,14 @@ func (s *Simulator) Advance(ctx context.Context, by time.Duration) error {
 func applyHostedPhase(hosted *hypershiftv1beta1.HostedCluster, phase Phase, when metav1.Time) {
 	available := metav1.ConditionFalse
 	degraded := metav1.ConditionFalse
+	history := hosted.Status.ControlPlaneVersion.History
 	if phase == Completed {
 		available = metav1.ConditionTrue
-		history := &hosted.Status.Version.History[0]
-		if history.State != configv1.CompletedUpdate {
-			history.State, history.CompletionTime = configv1.CompletedUpdate, &when
+		if history[0].State != configv1.CompletedUpdate {
+			history[0].State, history[0].CompletionTime = configv1.CompletedUpdate, when
 		}
 	}
-	if phase == Progressing && len(hosted.Status.Version.History) > 1 &&
-		hosted.Status.Version.History[1].State == configv1.CompletedUpdate {
+	if phase == Progressing && len(history) > 1 && history[1].State == configv1.CompletedUpdate {
 		available = metav1.ConditionTrue
 	}
 	if phase == Failed || phase == Unhealthy {

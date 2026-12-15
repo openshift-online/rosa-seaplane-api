@@ -67,7 +67,7 @@ var _ = Describe("Fleet simulation", func() {
 
 		awaitDesiredRelease(initialFleetVersion)
 		Expect(sim.Advance(specCtx, mock.Behavior.InstallAfter-time.Second)).To(Succeed())
-		Expect(readSimulatedHostedCluster(specCtx, mc, mock.ReadID).Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
+		Expect(readSimulatedHostedCluster(specCtx, mc, mock.ReadID).Status.ControlPlaneVersion.History[0].State).To(Equal(configv1.PartialUpdate))
 		Expect(sim.Advance(specCtx, time.Second)).To(Succeed())
 		awaitObservedRelease(initialFleetVersion)
 		installed := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
@@ -87,9 +87,9 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(upgrade.Reconcile(specCtx)).To(Succeed())
 		awaitDesiredRelease(targetFleetVersion)
 		progress := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
-		Expect(progress.Status.Version.History[0].State).To(Equal(configv1.PartialUpdate))
+		Expect(progress.Status.ControlPlaneVersion.History[0].State).To(Equal(configv1.PartialUpdate))
 		Expect(progress.Generation).To(Equal(installed.Generation + 1))
-		Expect(progress.Status.Version.History[1].Version).To(Equal(initialFleetVersion))
+		Expect(progress.Status.ControlPlaneVersion.History[1].Version).To(Equal(initialFleetVersion))
 
 		// Replay an old callback after the new image is already desired. Only
 		// the simulator's current attempt should complete when the clock advances.
@@ -97,14 +97,14 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(sim.ObserveDesires(specCtx)).To(Succeed())
 		Expect(sim.Advance(specCtx, mock.Behavior.UpgradeAfter-time.Second)).To(Succeed())
 		stale := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
-		Expect(stale.Status.Version.ObservedGeneration).To(Equal(installed.Generation))
-		Expect(stale.Status.Version.History[0].Version).To(Equal(initialFleetVersion))
+		Expect(stale.Status.ControlPlaneVersion.ObservedGeneration).To(Equal(installed.Status.ControlPlaneVersion.ObservedGeneration))
+		Expect(stale.Status.ControlPlaneVersion.History[0].Version).To(Equal(initialFleetVersion))
 
 		Expect(sim.Advance(specCtx, time.Second)).To(Succeed())
 		completed := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
-		Expect(completed.Status.Version.History[0].State).To(Equal(configv1.CompletedUpdate))
-		Expect(completed.Status.Version.History[0].Version).To(Equal(targetFleetVersion))
-		Expect(completed.Status.Version.ObservedGeneration).To(Equal(progress.Generation))
+		Expect(completed.Status.ControlPlaneVersion.History[0].State).To(Equal(configv1.CompletedUpdate))
+		Expect(completed.Status.ControlPlaneVersion.History[0].Version).To(Equal(targetFleetVersion))
+		Expect(completed.Status.ControlPlaneVersion.ObservedGeneration).To(Equal(progress.Status.ControlPlaneVersion.ObservedGeneration))
 		awaitObservedRelease(targetFleetVersion)
 		Expect(upgrade.Reconcile(specCtx)).To(Succeed())
 		var upgraded seaplanev1alpha1.Cluster
@@ -251,8 +251,7 @@ func readSimulatedHostedCluster(ctx context.Context, managementCluster, readID s
 	Expect(status.KubeContent).NotTo(BeNil())
 	var hosted hypershiftv1beta1.HostedCluster
 	Expect(json.Unmarshal(status.KubeContent.Raw, &hosted)).To(Succeed())
-	Expect(hosted.Status.Version).NotTo(BeNil())
-	Expect(hosted.Status.Version.History).NotTo(BeEmpty())
+	Expect(hosted.Status.ControlPlaneVersion.History).NotTo(BeEmpty())
 	return &hosted
 }
 
@@ -264,7 +263,7 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 		waiting := 0
 		if sim != nil {
 			for _, cluster := range sim.Clusters {
-				if cluster.Hosted == nil || cluster.Hosted.Status.Version.History[0].State == configv1.PartialUpdate {
+				if cluster.Hosted == nil || cluster.Hosted.Status.ControlPlaneVersion.History[0].State == configv1.PartialUpdate {
 					waiting++
 				}
 			}
@@ -432,7 +431,7 @@ func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulat
 		wantStatus := meta.FindStatusCondition(mock.Hosted.Status.Conditions, "Available")
 		Expect(wantStatus).NotTo(BeNil(), "%s: missing simulated health for %s", step, cluster.Name)
 		Expect(status.Reason).To(Equal(wantStatus.Reason), "%s: reason of %s", step, cluster.Name)
-		observed := mock.Hosted.Status.Version.History[0]
+		observed := mock.Hosted.Status.ControlPlaneVersion.History[0]
 		if observed.State == configv1.CompletedUpdate {
 			Expect(cluster.Status.Version).To(Equal(observed.Version), "%s: version of %s", step, cluster.Name)
 		}
