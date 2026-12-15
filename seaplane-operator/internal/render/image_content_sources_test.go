@@ -309,3 +309,45 @@ func TestClusterResourcesCustomProtectedRepositoryPrefixes(t *testing.T) {
 		t.Fatalf("ClusterResources() error = %v, want success with custom prefix list", err)
 	}
 }
+
+func TestZeroEgressRequested(t *testing.T) {
+	cluster := testCluster()
+	if ZeroEgressRequested(cluster) {
+		t.Fatal("ZeroEgressRequested() = true for absent property, want false")
+	}
+	cluster.Spec.Properties = map[string]string{"zero_egress": "true"}
+	if !ZeroEgressRequested(cluster) {
+		t.Fatal("ZeroEgressRequested() = false for zero_egress=true, want true")
+	}
+	cluster.Spec.Properties = map[string]string{"zero_egress": "banana"}
+	if ZeroEgressRequested(cluster) {
+		t.Fatal("ZeroEgressRequested() = true for unparsable value, want false")
+	}
+}
+
+func TestClusterResourcesFailsClosedForZeroEgressWithoutPlatformSources(t *testing.T) {
+	cluster := testCluster()
+	cluster.Spec.Properties = map[string]string{"zero_egress": "true"}
+	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil); err == nil {
+		t.Fatal("ClusterResources() error = nil, want fail-closed error for zero-egress without platform sources")
+	} else if !strings.Contains(err.Error(), "zero_egress") {
+		t.Fatalf("ClusterResources() error = %v, want mention of zero_egress", err)
+	}
+}
+
+func TestClusterResourcesZeroEgressWithPlatformSources(t *testing.T) {
+	cluster := testCluster()
+	cluster.Spec.Properties = map[string]string{"zero_egress": "true"}
+	service := []hypershiftv1beta1.ImageContentSource{{
+		Source:  "quay.io/service/app",
+		Mirrors: []string{"mirror.example.com/service"},
+	}}
+	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, service)
+	if err != nil {
+		t.Fatalf("ClusterResources() error = %v", err)
+	}
+	hostedCluster := hostedClusterFrom(t, resources)
+	if len(hostedCluster.Spec.ImageContentSources) != 1 || hostedCluster.Spec.ImageContentSources[0].Source != "quay.io/service/app" {
+		t.Fatalf("rendered imageContentSources = %#v", hostedCluster.Spec.ImageContentSources)
+	}
+}
