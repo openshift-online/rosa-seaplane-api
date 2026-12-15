@@ -111,7 +111,7 @@ Start with the [single-cluster upgrade walkthrough](upgrade-walkthrough.md) to s
 With Podman running, start the simulation from the `seaplane-operator` directory.
 
 ```bash
-go test -race -count=1 -v ./test -ginkgo.focus 'Fleet simulation'
+go -C test test -race -count=1 -v . -ginkgo.focus 'Fleet simulation'
 ```
 
 The suite starts local Postgres and DynamoDB containers. Edit [`fleet-simulation.json`](../test/testdata/fleet-simulation.json) to change simulated install and upgrade times, release snapshots, GitOps revisions, or pin events. Clusters cycle through the fixture profiles. An empty event list for a release simulates a stall.
@@ -156,13 +156,13 @@ the regional upgrade cap, and the default provision count (10). **Pause** and
 age releases by days for the regional day-offset. Install, upgrade and soak
 timers continue at their configured pace. **Cincinnati & CI** shows when a
 release was listed and when its day-offset clears. The seeded releases use
-promotion times from the [upstream channel history](../internal/upgradelab/cincinnati-listing-history.json).
+promotion times from the [upstream channel history](../../hack/upgrade-lab/internal/upgradelab/cincinnati-listing-history.json).
 A simulated release starts aging when the lab catalog first observes it.
 **Fleet distribution** shows the remaining wait for each Latest Z.
 
 **Observability** also shows searchable metric samples, links to the local
 Prometheus query UI, and serves raw metrics at `/metrics`. Prometheus scrapes
-and evaluates once per second using the [rendered regional upgrade rules](../internal/upgradelab/hcp-upgrade-rules.yaml).
+and evaluates once per second using the [rendered regional upgrade rules](../../hack/upgrade-lab/internal/upgradelab/hcp-upgrade-rules.yaml).
 The rules use real-time hold periods. Local alerts stay in the lab.
 
 **Export run** saves inputs and action timing as JSON. **Reset run** starts a

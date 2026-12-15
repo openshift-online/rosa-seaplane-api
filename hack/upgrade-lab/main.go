@@ -12,7 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/upgradelab"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/hack/upgrade-lab/internal/upgradelab"
 )
 
 func main() {

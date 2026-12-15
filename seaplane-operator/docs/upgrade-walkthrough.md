@@ -3,7 +3,7 @@
 Run the happy path from `seaplane-operator` with Podman running.
 
 ```bash
-go test -race -count=1 -v ./test -ginkgo.focus 'single-cluster upgrade walkthrough'
+go -C test test -race -count=1 -v . -ginkgo.focus 'single-cluster upgrade walkthrough'
 ```
 
 The `Walkthrough` report prints the inputs, the actual Postgres Channel row before and after the bump, the desired image, the running version, and the upgrade conditions. The test runs the real Platform API create handler and operator controllers against Postgres and DynamoDB Local. It serves Cincinnati from a fixture and simulates HostedCluster feedback with a test clock. [Fixture](../test/testdata/single-cluster-upgrade.json) · [Test](../test/single_cluster_upgrade_test.go)
@@ -55,7 +55,7 @@ The Helm value `upgrades.maxConcurrent` sets a fixed number of slots shared by a
 Run the Y+1 walkthrough from `seaplane-operator`. [Test](../test/single_cluster_y_upgrade_test.go)
 
 ```bash
-go test -race -count=1 -v ./test -ginkgo.focus 'single-cluster Y\+1 upgrade walkthrough'
+go -C test test -race -count=1 -v . -ginkgo.focus 'single-cluster Y\+1 upgrade walkthrough'
 ```
 
 The cluster installs at `4.20.13`. The test publishes `stable-4.21` with default `4.21.7`, then sends the channel change through the Platform API update handler.
@@ -74,7 +74,7 @@ The cluster installs at `4.20.13`. The test publishes `stable-4.21` with default
 Run the variants from `seaplane-operator`. They reuse the same fixture, Postgres checkpoints, and test clock. [Tests](../test/single_cluster_failures_test.go)
 
 ```bash
-go test -race -count=1 -v ./test -ginkgo.focus 'Single-cluster non-happy paths'
+go -C test test -race -count=1 -v . -ginkgo.focus 'Single-cluster non-happy paths'
 ```
 
 | Change one input | Expected result |
