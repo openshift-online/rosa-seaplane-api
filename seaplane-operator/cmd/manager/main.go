@@ -32,6 +32,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/openshift-online/rosa-seaplane-api/api/crds"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
 	seaplanedb "github.com/openshift-online/rosa-seaplane-api/seaplane-db"
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
@@ -179,7 +180,7 @@ func main() {
 		},
 		Logger:                 log,
 		HealthProbeBindAddress: probeAddr,
-		Validation:             &seaplanedb.ValidationConfig{Mode: seaplanedb.ValidationModeWatchCached},
+		ValidationCRDs:         crds.FS,
 	})
 	if err != nil {
 		setupLog.Error(err, "Failed to create pgruntime manager")

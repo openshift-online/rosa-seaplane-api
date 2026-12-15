@@ -16,6 +16,7 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/openshift-online/rosa-seaplane-api/api/crds"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 )
@@ -49,9 +50,9 @@ func NewClient(ctx context.Context, dsn string, logger *slog.Logger) (*Client, e
 	}
 
 	c, cleanup, err := seaplanedb.NewClient(seaplanedb.Options{
-		Scheme:     scheme,
-		DSN:        dsn,
-		Validation: &seaplanedb.ValidationConfig{Mode: seaplanedb.ValidationModeFetchOnWrite},
+		Scheme:         scheme,
+		DSN:            dsn,
+		ValidationCRDs: crds.FS,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create pgruntime client: %w", err)
