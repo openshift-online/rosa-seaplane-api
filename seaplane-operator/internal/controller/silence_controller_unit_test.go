@@ -261,6 +261,111 @@ func TestSilenceReconcilerDuplicateCleanup(t *testing.T) {
 	}
 }
 
+func TestSilenceReconcilerEmptyPhaseRequeues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterName = "silence-empty-phase-cluster"
+		testNS      = "cluster-silence-empty-phase-id"
+	)
+
+	cluster := clusterWithPhase(clusterName, testNS, "")
+	fakeSilence := silence.NewFakeClient()
+	reconciler := newSilenceReconciler(t, cluster, fakeSilence, time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC))
+
+	result, err := reconciler.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName},
+	})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if result.RequeueAfter != silencePollInterval {
+		t.Fatalf("expected RequeueAfter=%s for empty phase, got %s", silencePollInterval, result.RequeueAfter)
+	}
+}
+
+func TestSilenceReconcilerReadyNoRequeue(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterName = "silence-ready-norequeue-cluster"
+		testNS      = "cluster-silence-ready-norequeue-id"
+	)
+
+	cluster := clusterWithPhase(clusterName, testNS, seaplanev1alpha1.ClusterPhaseReady)
+	fakeSilence := silence.NewFakeClient()
+	reconciler := newSilenceReconciler(t, cluster, fakeSilence, time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC))
+
+	result, err := reconciler.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName},
+	})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if result.RequeueAfter != 0 {
+		t.Fatalf("expected no RequeueAfter for Ready phase, got %s", result.RequeueAfter)
+	}
+}
+
+func TestSilenceReconcilerPhaseTransitionCreatesSilence(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterName = "silence-transition-cluster"
+		testNS      = "cluster-silence-transition-id"
+	)
+
+	cluster := clusterWithPhase(clusterName, testNS, "")
+	fakeSilence := silence.NewFakeClient()
+	reconciler := newSilenceReconciler(t, cluster, fakeSilence, time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC))
+
+	ctx := context.Background()
+
+	// First reconcile: empty phase → no intent → safety-net requeue, no silence.
+	result, err := reconciler.Reconcile(ctx, reconcile.Request{
+		NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName},
+	})
+	if err != nil {
+		t.Fatalf("reconcile (empty phase): %v", err)
+	}
+	if result.RequeueAfter != silencePollInterval {
+		t.Fatalf("expected safety-net requeue, got %s", result.RequeueAfter)
+	}
+
+	identity := silence.ClusterIdentity{Namespace: testNS, Name: clusterName}
+	silences, err := fakeSilence.List(ctx, identity)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(silences) != 0 {
+		t.Fatalf("expected no silences for empty phase, got %d", len(silences))
+	}
+
+	// Simulate phase transition: update cluster status to Provisioning.
+	var updated seaplanev1alpha1.Cluster
+	if err := reconciler.Get(ctx, types.NamespacedName{Namespace: testNS, Name: clusterName}, &updated); err != nil {
+		t.Fatalf("get cluster: %v", err)
+	}
+	updated.Status.Phase = seaplanev1alpha1.ClusterPhaseProvisioning
+	if err := reconciler.Status().Update(ctx, &updated); err != nil {
+		t.Fatalf("update status: %v", err)
+	}
+
+	// Second reconcile: Provisioning → intent=Installing → silence created.
+	reconcileCluster(t, reconciler, testNS, clusterName)
+
+	silences, err = fakeSilence.List(ctx, identity)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(silences) != 1 {
+		t.Fatalf("expected 1 silence after transition to Provisioning, got %d", len(silences))
+	}
+	if !silence.MatchesReason(silences[0], silence.ReasonInstalling) {
+		t.Fatalf("unexpected comment: %s", silences[0].Comment)
+	}
+}
+
 func TestSilenceReconcilerRenewalExpireFailureRequeues(t *testing.T) {
 	t.Parallel()
 

@@ -20,11 +20,15 @@ import (
 	"context"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/metrics"
@@ -32,6 +36,11 @@ import (
 )
 
 const silenceAPIRetryDelay = time.Minute
+
+// silencePollInterval is a safety-net requeue interval for clusters that have
+// no silence intent but are not yet Ready. This ensures the silence reconciler
+// re-evaluates the cluster periodically even if a status-stream event is missed.
+const silencePollInterval = 2 * time.Minute
 
 // SilenceReconciler manages Alertmanager silences for cluster lifecycle phases.
 // Delete cleanup relies on silence TTL rather than a CR finalizer; Ready-phase
@@ -42,6 +51,7 @@ type SilenceReconciler struct {
 	Metrics                 *metrics.SilenceMetrics
 	Clock                   func() time.Time
 	MaxConcurrentReconciles int
+	StatusEvents            chan event.GenericEvent
 }
 
 func (r *SilenceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -78,6 +88,12 @@ func (r *SilenceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			log.Error(nil, "failed to expire silences")
 			r.recordError()
 			return ctrl.Result{RequeueAfter: silenceAPIRetryDelay}, nil
+		}
+		// Safety-net poll: when the cluster is not Ready and not being deleted,
+		// requeue periodically so a missed status-stream event does not leave
+		// the silence reconciler stuck.
+		if cluster.DeletionTimestamp.IsZero() && cluster.Status.Phase != seaplanev1alpha1.ClusterPhaseReady {
+			return ctrl.Result{RequeueAfter: silencePollInterval}, nil
 		}
 		return ctrl.Result{}, nil
 	}
@@ -135,11 +151,28 @@ func (r *SilenceReconciler) expireAll(ctx context.Context, silences []silence.Ge
 }
 
 func (r *SilenceReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&seaplanev1alpha1.Cluster{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: r.MaxConcurrentReconciles}).
-		Named("cluster-silence").
-		Complete(r)
+		Named("cluster-silence")
+
+	if r.StatusEvents != nil {
+		b = b.WatchesRawSource(source.Channel(
+			r.StatusEvents,
+			handler.EnqueueRequestsFromMapFunc(
+				func(_ context.Context, obj client.Object) []reconcile.Request {
+					return []reconcile.Request{{
+						NamespacedName: types.NamespacedName{
+							Namespace: obj.GetNamespace(),
+							Name:      obj.GetName(),
+						},
+					}}
+				},
+			),
+		))
+	}
+
+	return b.Complete(r)
 }
 
 var _ reconcile.Reconciler = &SilenceReconciler{}
