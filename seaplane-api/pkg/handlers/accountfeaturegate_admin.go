@@ -53,16 +53,11 @@ func (h *AccountFeatureGateAdminHandler) Create(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := h.db.CreateAccountFeatureGateForAccount(r.Context(), accountID, cfg); err != nil {
-		if seaplanedb.IsAlreadyExists(err) {
-			writeAPIError(w, ErrAccountFeatureGateCreateNameConflict, h.logger)
-			return
-		}
-		if seaplanedb.IsInvalid(err) {
-			writeAPIError(w, ErrAccountFeatureGateCreateInvalidBody.WithErrors(storageValidationErrors(err)), h.logger)
-			return
-		}
-		h.logger.Error("failed to create account feature gates", "error", err, "account_id", accountID)
-		writeAPIError(w, ErrAccountFeatureGateCreateFailed, h.logger)
+		writeStorageCreateError(w, err,
+			ErrAccountFeatureGateCreateNameConflict,
+			ErrAccountFeatureGateCreateInvalidBody,
+			ErrAccountFeatureGateCreateFailed,
+			h.logger, "failed to create account feature gates", "account_id", accountID)
 		return
 	}
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicAccountFeatureGate(cfg)); err != nil {
