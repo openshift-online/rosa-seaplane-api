@@ -17,10 +17,15 @@ limitations under the License.
 package seaplane
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/openshift-online/rosa-seaplane-api/clientset/platform"
 	hfrest "github.com/openshift-online/rosa-seaplane-api/clientset/rest"
 )
 
@@ -36,6 +41,46 @@ func validConfig() *hfrest.Config {
 			Region:      "us-east-1",
 			Credentials: staticCreds(),
 		},
+	}
+}
+
+// Regression test for ROSAENG-78245: NewForConfig must wire
+// platform.ResourcePathRewrites() into the HTTP transport, so the generated
+// resource segment (operator_role_discovery) is rewritten to the nested
+// Platform API path (seaplane_discovery/role_policy_mapping) before the
+// request is sent. Previously NewForConfig built the bare transport.NewAdapter,
+// leaving the rewrite map as dead code, and discovery Gets failed with
+// ROUTE-001: route not found.
+func TestNewForConfig_AppliesResourcePathRewrites(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"seaplane.io/v1alpha1","kind":"OperatorRoleDiscovery",` +
+			`"metadata":{"name":"operator-roles"},"spec":{"version":"test"}}`))
+	}))
+	defer srv.Close()
+
+	cfg := validConfig()
+	cfg.Host = srv.URL
+	cfg.Region = "us-east-1"
+
+	cs, err := NewForConfig(cfg)
+	if err != nil {
+		t.Fatalf("NewForConfig: %v", err)
+	}
+
+	_, err = cs.SeaplaneV1alpha1().OperatorRoleDiscoveries().
+		Get(context.Background(), "operator-roles", platform.GetOptions{})
+	if err != nil {
+		t.Fatalf("Get OperatorRoleDiscovery: %v", err)
+	}
+
+	if strings.Contains(gotPath, "operator_role_discovery") {
+		t.Errorf("request used the raw generated resource path %q; rewrite not applied", gotPath)
+	}
+	if !strings.Contains(gotPath, "seaplane_discovery/role_policy_mapping/operator-roles") {
+		t.Errorf("request path %q does not contain the rewritten nested resource path", gotPath)
 	}
 }
 
