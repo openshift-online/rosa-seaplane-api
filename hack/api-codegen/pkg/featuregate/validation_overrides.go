@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -36,11 +37,7 @@ type ValidationOverride struct {
 	AddCEL []apiextensionsv1.ValidationRule
 }
 
-func boolPtr(v bool) *bool    { return &v }
-func int64Ptr(v int64) *int64 { return &v }
-func floatPtr(v float64) *float64 {
-	return &v
-}
+func ptr[T any](v T) *T { return &v }
 
 // LifecycleValidationOverrides lists the targeted mid-lifecycle overrides per
 // CRD Kind. Any field not listed here inherits its kubebuilder and upstream
@@ -51,13 +48,13 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			// Bound services array so upstream CEL rules stay within Kubernetes
 			// static cost budgets, and accept JSON null when no services are set.
 			FieldPath: "spec.hostedCluster.services",
-			Required:  boolPtr(false),
-			Nullable:  boolPtr(true),
-			MaxItems:  int64Ptr(20),
+			Required:  ptr(false),
+			Nullable:  ptr(true),
+			MaxItems:  ptr(int64(20)),
 		},
 		{
 			FieldPath:      "spec.hostedCluster.release.image",
-			Required:       boolPtr(false),
+			Required:       ptr(false),
 			ClearMinLength: true,
 			ReplaceCEL: map[string]string{
 				`self.matches('^(\\w+\\S+)$')`: `self == '' || self.matches('^(\\w+\\S+)$')`,
@@ -76,7 +73,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		},
 		{
 			FieldPath: "spec.hostedCluster.etcd",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 			ReplaceCEL: map[string]string{
 				"self.managementType == 'Managed' ? has(self.managed) : !has(self.managed)":       "(has(self.managementType) && self.managementType == 'Managed') ? has(self.managed) : !has(self.managed)",
 				"self.managementType == 'Unmanaged' ? has(self.unmanaged) : !has(self.unmanaged)": "(has(self.managementType) && self.managementType == 'Unmanaged') ? has(self.unmanaged) : !has(self.unmanaged)",
@@ -84,7 +81,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		},
 		{
 			FieldPath: "spec.hostedCluster.etcd.managementType",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 			Enum:      []string{"", "Managed", "Unmanaged"},
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "oldSelf == '' || self == oldSelf",
@@ -92,7 +89,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		},
 		{
 			FieldPath: "spec.hostedCluster.networking",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 			ReplaceCEL: map[string]string{
 				"(!has(self.machineNetwork) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)) || (has(self.machineNetwork) && (self.machineNetwork.all(m, self.clusterNetwork.all(c, m.cidr != c.cidr)) && self.machineNetwork.all(m, self.serviceNetwork.all(s, m.cidr != s.cidr)) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)))))": "!has(self.clusterNetwork) || !has(self.serviceNetwork) || (!has(self.machineNetwork) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)) || (has(self.machineNetwork) && (self.machineNetwork.all(m, self.clusterNetwork.all(c, m.cidr != c.cidr)) && self.machineNetwork.all(m, self.serviceNetwork.all(s, m.cidr != s.cidr)) && self.clusterNetwork.all(c, self.serviceNetwork.all(s, c.cidr != s.cidr)))))",
 			},
@@ -123,15 +120,15 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		},
 		{
 			FieldPath: "spec.hostedCluster.platform",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 		},
 		{
 			FieldPath: "spec.hostedCluster.platform.type",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 		},
 		{
 			FieldPath: "spec.hostedCluster.pullSecret",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 		},
 	},
 	"NodePool": {
@@ -139,19 +136,19 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			// Bound taints array so upstream taint regex CEL rules stay within
 			// Kubernetes static cost budgets.
 			FieldPath: "spec.nodePool.taints",
-			MaxItems:  int64Ptr(50),
+			MaxItems:  ptr(int64(50)),
 		},
 		{
 			FieldPath:    "spec.nodePool.platform.aws.rootVolume.size",
 			ClearMinimum: true,
 			AnyOf: []apiextensionsv1.JSONSchemaProps{
 				{Enum: []apiextensionsv1.JSON{{Raw: []byte("0")}}},
-				{Minimum: floatPtr(8)},
+				{Minimum: ptr(8.0)},
 			},
 		},
 		{
 			FieldPath:      "spec.nodePool.release.image",
-			Required:       boolPtr(false),
+			Required:       ptr(false),
 			ClearMinLength: true,
 			ReplaceCEL: map[string]string{
 				`self.matches('^(\\w+\\S+)$')`: `self == '' || self.matches('^(\\w+\\S+)$')`,
@@ -166,7 +163,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 		},
 		{
 			FieldPath: "spec.nodePool.management.upgradeType",
-			Required:  boolPtr(false),
+			Required:  ptr(false),
 			Enum:      []string{"", "Replace", "InPlace"},
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "oldSelf == '' ? (self == '' || self == 'Replace') : self == oldSelf",
@@ -275,27 +272,27 @@ func writeFileAtomically(path string, data []byte) error {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
 	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = os.Remove(tmpName)
-	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
 		return fmt.Errorf("writing temp file: %w", err)
 	}
 	if err := tmp.Chmod(0644); err != nil {
-		_ = tmp.Close()
-		cleanup()
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		cleanup()
 		return fmt.Errorf("closing temp file: %w", err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		cleanup()
 		return fmt.Errorf("renaming temp file: %w", err)
 	}
+	renamed = true
 	return nil
 }
 
@@ -411,18 +408,8 @@ func mutateSchemaPath(
 }
 
 func setRequiredEntry(list []string, name string, required bool) []string {
-	var out []string
-	found := false
-	for _, item := range list {
-		if item == name {
-			found = true
-			if !required {
-				continue
-			}
-		}
-		out = append(out, item)
-	}
-	if required && !found {
+	out := slices.DeleteFunc(slices.Clone(list), func(item string) bool { return item == name })
+	if required {
 		out = append(out, name)
 		sort.Strings(out)
 	}
@@ -447,18 +434,23 @@ func ValidateCompiledCRD(ctx context.Context, crd *apiextensionsv1.CustomResourc
 		return fmt.Errorf("%s", errs.ToAggregate().Error())
 	}
 	for _, ver := range internal.Spec.Versions {
-		var root *apiextensions.JSONSchemaProps
-		if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
-			root = ver.Schema.OpenAPIV3Schema
-		} else if internal.Spec.Validation != nil {
-			root = internal.Spec.Validation.OpenAPIV3Schema
-		}
+		root := versionOpenAPISchema(internal, ver)
 		if root == nil {
 			continue
 		}
 		if _, err := structuralschema.NewStructural(root); err != nil {
 			return fmt.Errorf("version %s structural schema: %w", ver.Name, err)
 		}
+	}
+	return nil
+}
+
+func versionOpenAPISchema(crd *apiextensions.CustomResourceDefinition, ver apiextensions.CustomResourceDefinitionVersion) *apiextensions.JSONSchemaProps {
+	if ver.Schema != nil && ver.Schema.OpenAPIV3Schema != nil {
+		return ver.Schema.OpenAPIV3Schema
+	}
+	if crd.Spec.Validation != nil {
+		return crd.Spec.Validation.OpenAPIV3Schema
 	}
 	return nil
 }

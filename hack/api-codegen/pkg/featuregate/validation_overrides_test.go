@@ -319,7 +319,7 @@ func TestApplySingleOverride_RejectsUnknownPathAndUnmatchedCEL(t *testing.T) {
 
 	err := applySingleOverride(root, ValidationOverride{
 		FieldPath: "spec.doesNotExist",
-		Nullable:  boolPtr(true),
+		Nullable:  ptr(true),
 	})
 	if err == nil || !strings.Contains(err.Error(), "unknown schema path") {
 		t.Fatalf("expected unknown schema path error, got %v", err)
