@@ -283,14 +283,11 @@ func main() {
 		// https://alertmanager.example.com). When set, the cluster silence
 		// reconciler is registered; when unset, lifecycle silencing is disabled.
 		setupLog.Info("Registering cluster silence reconciler")
-		silenceStatusEvents := make(chan event.GenericEvent, 256)
-		eventRouter.AddListener(silenceStatusEvents)
 		silenceMetrics := metrics.NewSilenceMetrics(crmetrics.Registry)
 		if err := (&controller.SilenceReconciler{
 			Client:                  mgr.GetClient(),
 			SilenceClient:           silence.NewAlertmanagerClient(alertmanagerURL, nil),
 			Metrics:                 silenceMetrics,
-			StatusEvents:            silenceStatusEvents,
 			MaxConcurrentReconciles: maxConcurrentReconciles,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "Failed to create controller", "controller", "cluster-silence")
