@@ -200,8 +200,13 @@ func setVersionPin(cluster *v1.Cluster, version string) {
 }
 
 func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated *v1.Cluster, gates validation.FeatureGateContext) *APIError {
-	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades && !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
-		return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant", upgradeControlGrantRequired)
+	if old.Spec.DisableUpgrades != updated.Spec.DisableUpgrades {
+		if !h.internalUpgradeControl(gates, disableAutomaticUpgrades) {
+			return channelInputError("spec.disableUpgrades", "disabled automatic upgrades require a non-production account grant", upgradeControlGrantRequired)
+		}
+		if updated.Spec.DisableUpgrades && updated.Spec.Channel == "" {
+			return channelInputError("spec.channel", "select an upgrade channel", channelRequired)
+		}
 	}
 	if (old.Spec.Channel != "" || updated.Spec.Channel != "") && old.Spec.HostedCluster.Release.Image != updated.Spec.HostedCluster.Release.Image {
 		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install", metav1.CauseTypeFieldValueInvalid)

@@ -189,7 +189,7 @@ func TestClusterInstallPinRequiresBothControls(t *testing.T) {
 	}
 }
 
-func TestPinUpdateRequiresChannel(t *testing.T) {
+func TestUpgradeControlsRequireChannel(t *testing.T) {
 	release := v1.ChannelRelease{Version: "4.20.14", Image: "pin-image"}
 	channel := &v1.Channel{
 		ObjectMeta: metav1.ObjectMeta{Name: "stable-4.20", Namespace: v1.ChannelNamespace},
@@ -198,9 +198,17 @@ func TestPinUpdateRequiresChannel(t *testing.T) {
 	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel).Build()
 	logger := slog.Default()
 	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger, WithUpgradeTestControls(true))
-	grants := validation.NewFeatureGateContext(featuregate.Default, map[string]bool{clusterUpgradeVersionPin: true})
+	grants := validation.NewFeatureGateContext(featuregate.Default, map[string]bool{clusterUpgradeVersionPin: true, disableAutomaticUpgrades: true})
 	ctx := testContext(testAccountID)
 	legacy := &v1.Cluster{Status: v1.ClusterStatus{Version: "4.20.13"}}
+	disabled := legacy.DeepCopy()
+	disabled.Spec.DisableUpgrades = true
+	if err := h.validateChannelUpdate(ctx, legacy, disabled, grants); err == nil {
+		t.Fatal("disabled upgrades without channel enrollment")
+	}
+	if err := h.validateChannelUpdate(ctx, disabled, legacy, grants); err != nil {
+		t.Fatalf("clearing a legacy disable failed: %+v", err)
+	}
 	updated := legacy.DeepCopy()
 	updated.Spec.PinVersion = release.Version
 	if err := h.validateChannelUpdate(ctx, legacy, updated, grants); err == nil || updated.Labels[v1.PinVersionLabel] != "" {
