@@ -54,6 +54,8 @@ The Helm value `upgrades.maxConcurrent` sets the number of simultaneous upgrades
 
 The scheduler waits for placement before admission. Each pass reads the regional fleet to order the queue and find reservations whose cluster UID has disappeared. Each reservation records its management cluster so cleanup can release the correct slot after deletion.
 
+If the scheduler cannot save a waiting pin's queue status, it pauses new admissions on that management cluster for the rest of the pass. It retries from fresh cluster data on the next pass. Existing upgrades and other management clusters continue.
+
 If two enabled channels list different images for a pinned version, the active upgrade continues and the scheduler sets `seaplane_cluster_upgrade_pin_unknown` to 1. Once the pin resolves to a single image, the scheduler can apply it without another request, reusing the slot if the upgrade is still active.
 
 ## Accepted risks
@@ -83,6 +85,15 @@ Compare the reservation, `status.upgrade.target` and `spec.hostedCluster.release
 Even when the timestamps differ and kube-applier confirms the new HostedCluster generation, the underlying HostedControlPlane can still be applying `4.20.14`. A pin back to `4.20.13` can surface the previous healthy completion for `4.20.13` before the control plane reconciles the change. The scheduler may start the soak and free the slot early.
 
 Returning to a previous patch during an upgrade requires the same [rollback approval and verification](upgrade-incident-sop.md#3-obtain-approval-before-changing-a-target) as returning after completion. Kube-applier confirms the HostedCluster write. Control-plane convergence can happen later.
+
+### Replacing a HostedCluster can leave stale feedback
+
+If a HostedCluster is recreated under the same Seaplane Cluster, the operator can keep reporting the previous control plane's version and health in two cases.
+
+- The two HostedClusters have different UIDs but the same creation timestamp down to the second. The operator cannot tell which UID is newer.
+- During rollout, the Cluster has no `status.hostedClusterObservation` yet. The replacement's generation can be lower than the generation recorded in the previous `Available` condition.
+
+Compare the live HostedCluster UID, creation time and generation with `status.hostedClusterObservation` and the Cluster's `Available` condition. If they disagree, verify the live control-plane release and health with the management cluster owner before relying on the reported soak or approving a rollback. A delayed report from the previous UID can look like a replacement, so accepting any UID change would also admit stale health.
 
 ### A transient read failure can interrupt a healthy soak
 
