@@ -187,6 +187,9 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(results).To(Equal([2]error{}))
 		assertTargets := func(mc01Version string) map[string]client.ObjectKey {
 			versions := map[string]string{"mc01": mc01Version, "mc02": targetFleetVersion}
+			claims, err := scheduler().Reservations(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(claims).To(HaveLen(len(versions)))
 			targeted := make(map[string]client.ObjectKey)
 			for _, key := range keys {
 				var cluster seaplanev1alpha1.Cluster
@@ -194,6 +197,7 @@ var _ = Describe("Fleet simulation", func() {
 				if upgrade := cluster.Status.Upgrade; upgrade != nil {
 					placement := cluster.Status.PlacementRef.ManagementCluster
 					Expect(upgrade.ManagementCluster).To(Equal(placement))
+					Expect(claims[string(cluster.UID)].ManagementCluster).To(Equal(placement))
 					Expect(targeted).NotTo(HaveKey(placement))
 					targeted[placement] = key
 					version := versions[placement]

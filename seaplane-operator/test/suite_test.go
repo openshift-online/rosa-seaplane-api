@@ -105,7 +105,7 @@ var _ = BeforeSuite(func() {
 		"-e", "POSTGRESQL_DATABASE=pgruntime_test",
 		"-e", "POSTGRESQL_USER=test",
 		"-e", "POSTGRESQL_PASSWORD="+postgresPassword,
-		"-p", fmt.Sprintf("%s:5432", pgPort),
+		"-p", fmt.Sprintf("127.0.0.1:%s:5432", pgPort),
 		postgresImage,
 	)
 	out, err := cmd.CombinedOutput()
@@ -132,7 +132,7 @@ var _ = BeforeSuite(func() {
 	cmd = exec.Command(
 		containerTool, "run", "-d", "--rm",
 		"--name", ddbContainerName,
-		"-p", fmt.Sprintf("%s:8000", ddbPort),
+		"-p", fmt.Sprintf("127.0.0.1:%s:8000", ddbPort),
 		dynamoLocalImage,
 	)
 	out, err = cmd.CombinedOutput()
@@ -178,7 +178,7 @@ var _ = BeforeSuite(func() {
 		"--user", "0:0",
 		"--tmpfs", "/alertmanager:rw,exec",
 		"--name", amContainerName,
-		"-p", fmt.Sprintf("%s:9093", amPort),
+		"-p", fmt.Sprintf("127.0.0.1:%s:9093", amPort),
 		"--pull=never",
 		alertmanagerImage,
 	)...)
