@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -53,6 +54,12 @@ func NewClient(ctx context.Context, dsn string, logger *slog.Logger) (*Client, e
 		Scheme:         scheme,
 		DSN:            dsn,
 		ValidationCRDs: crds.FS,
+		ValidationExcludedGVKs: []schema.GroupVersionKind{
+			hypershiftv1beta1.GroupVersion.WithKind("HostedCluster"),
+			hypershiftv1beta1.GroupVersion.WithKind("NodePool"),
+			// shortcut: temporary account allowlist stores empty core/v1 ConfigMaps in seaplane-db; remove once migrated to DynamoDB.
+			corev1.SchemeGroupVersion.WithKind("ConfigMap"),
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create pgruntime client: %w", err)

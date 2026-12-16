@@ -181,6 +181,11 @@ func main() {
 		Logger:                 log,
 		HealthProbeBindAddress: probeAddr,
 		ValidationCRDs:         crds.FS,
+		ValidationExcludedGVKs: []schema.GroupVersionKind{
+			hypershiftv1beta1.GroupVersion.WithKind("HostedCluster"),
+			hypershiftv1beta1.GroupVersion.WithKind("NodePool"),
+			preflight.SchemeGroupVersion.WithKind("PreflightResource"),
+		},
 	})
 	if err != nil {
 		setupLog.Error(err, "Failed to create pgruntime manager")
