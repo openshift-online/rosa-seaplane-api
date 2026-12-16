@@ -199,6 +199,8 @@ upgrades:
 
 Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. With `maxConcurrent: 1`, each management cluster can run one upgrade at a time, including soak. Postgres stores channels and slot reservations.
 
+With a catalog enabled, the scheduler rejects negative durations. Setting `upgrades.minReadyDuration` to `0s` releases the slot on the first healthy completion. Setting `upgrades.successfulTimeout` to `0s` reports an upgrade as stuck immediately if it has no healthy result. The defaults are `15m` and `1h`, respectively.
+
 For a test region without CI evidence, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. The selector still rejects an exact payload with a failed CI result and applies the configured offsets and exclusions.
 
 Set `app.requireUpgradeChannel: true` in the API Helm values once the regional catalog is ready and callers can supply a channel. Until then, a create with no channel or upgrade controls follows the existing install path. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.

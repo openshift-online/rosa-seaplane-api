@@ -350,7 +350,7 @@ type regionalUpgrades struct {
 
 func (opts regionalUpgrades) registerOrExit(mgr manager.Manager, ordinal int) {
 	// Only the first replica schedules upgrades for the region.
-	if ordinal != 0 || opts.catalogPath == "" {
+	if ordinal != 0 {
 		return
 	}
 	if err := opts.register(mgr); err != nil {
@@ -360,6 +360,12 @@ func (opts regionalUpgrades) registerOrExit(mgr manager.Manager, ordinal int) {
 }
 
 func (opts regionalUpgrades) register(mgr manager.Manager) error {
+	if opts.catalogPath == "" {
+		return nil
+	}
+	if err := opts.validateDurations(); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(opts.catalogPath)
 	if err != nil {
 		return fmt.Errorf("read release catalog: %w", err)
@@ -382,6 +388,16 @@ func (opts regionalUpgrades) register(mgr manager.Manager) error {
 		UnhealthyWarnAfter: opts.unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
 	}); err != nil {
 		return fmt.Errorf("register upgrade controller: %w", err)
+	}
+	return nil
+}
+
+func (opts regionalUpgrades) validateDurations() error {
+	if opts.minReady < 0 {
+		return fmt.Errorf("--upgrade-min-ready-duration must be non-negative, got %s", opts.minReady)
+	}
+	if opts.successfulTimeout < 0 {
+		return fmt.Errorf("--upgrade-successful-timeout must be non-negative, got %s", opts.successfulTimeout)
 	}
 	return nil
 }

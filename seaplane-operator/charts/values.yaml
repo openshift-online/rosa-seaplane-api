@@ -19,6 +19,7 @@ upgradeReleaseCatalog: {}
 upgrades:
   # Maximum in-flight upgrades on each management cluster, including soak.
   maxConcurrent: 1
+  # Both durations must be non-negative. Zero skips the soak or reports a stuck upgrade immediately.
   minReadyDuration: 15m
   successfulTimeout: 1h
   unhealthyUpgradeWarnAfter: "" # Uses the operator default of 168h.
