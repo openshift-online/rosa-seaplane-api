@@ -763,7 +763,9 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 
 	if err := h.db.UpdateCluster(ctx, candidate); err != nil {
 		if queueClaimCreated {
-			if releaseErr := h.db.ReleaseSpotTerminationQueue(context.WithoutCancel(ctx), queueURL, clusterName); releaseErr != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterCreateCleanupTimeout)
+			defer cancel()
+			if releaseErr := h.db.ReleaseSpotTerminationQueue(cleanupCtx, queueURL, clusterName); releaseErr != nil {
 				h.logger.Warn("failed to release Spot termination handler queue claim after cluster update failure", "error", releaseErr, "account_id", accountID, "cluster_name", clusterName)
 			}
 		}

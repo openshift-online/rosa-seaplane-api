@@ -4,10 +4,12 @@ package seaplanedb_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/openshift-online/rosa-seaplane-api/api/crds"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
@@ -51,8 +53,9 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 	require.NoError(t, err)
 	opClient := opMgr.GetClient()
 
-	acctCtx := context.WithValue(ctx, middleware.ContextKeyAccountID, "123456789012")
-	ns := apiclient.AccountNamespace("123456789012")
+	accountID := fmt.Sprintf("%012d", time.Now().UnixNano()%1_000_000_000_000)
+	acctCtx := context.WithValue(ctx, middleware.ContextKeyAccountID, accountID)
+	ns := apiclient.AccountNamespace(accountID)
 
 	// Valid mid-lifecycle Cluster create through API + status update through operator.
 	delay := int32(60)
@@ -60,10 +63,10 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ns,
 			Name:      "demo",
-			Labels:    map[string]string{seaplanev1alpha1.AccountIDLabel: "123456789012"},
+			Labels:    map[string]string{seaplanev1alpha1.AccountIDLabel: accountID},
 		},
 		Spec: seaplanev1alpha1.ClusterSpec{
-			AccountID:         "123456789012",
+			AccountID:         accountID,
 			HostedClusterName: seaplanev1alpha1.HostedClusterNamePending,
 			HostedCluster: seaplanev1alpha1.HostedClusterSpecPassthrough{
 				Autoscaling: hypershiftv1beta1.ClusterAutoscaling{
@@ -92,7 +95,7 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 			Namespace: ns,
 			Name:      "demo.workers",
 			Labels: map[string]string{
-				seaplanev1alpha1.AccountIDLabel:  "123456789012",
+				seaplanev1alpha1.AccountIDLabel:  accountID,
 				seaplanev1alpha1.ClusterUIDLabel: string(cluster.UID),
 			},
 			OwnerReferences: []metav1.OwnerReference{
@@ -100,7 +103,7 @@ func TestStorageValidation_FullPipelineE2E(t *testing.T) {
 			},
 		},
 		Spec: seaplanev1alpha1.NodePoolSpec{
-			AccountID: "123456789012",
+			AccountID: accountID,
 			MaxSurge:  &surge,
 			NodePool: seaplanev1alpha1.NodePoolSpecPassthrough{
 				ClusterName: "demo",
