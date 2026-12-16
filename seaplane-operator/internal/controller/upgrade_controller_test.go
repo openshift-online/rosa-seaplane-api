@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -37,6 +36,51 @@ func TestStaleReservationCannotReplaceDeliveredTarget(t *testing.T) {
 	}
 	if cluster.Spec.HostedCluster.Release.Image != current.Target.Image || cluster.Status.Upgrade == nil || !sameUpgrade(*cluster.Status.Upgrade, current) {
 		t.Fatalf("stale reservation changed the delivered target: %+v", cluster.Status.Upgrade)
+	}
+}
+
+func TestAmbiguousPinPreservesActiveTargetUntilResolved(t *testing.T) {
+	ctx := t.Context()
+	cluster := newExampleCluster("example", exampleChannel, "13")
+	channel := newExampleChannel(exampleChannel, "14", exampleVersions())
+	s := upgradeTimeline{db: exampleClient(t, cluster, channel), cluster: cluster, now: exampleEpoch}
+	s.restart()
+	claims, _ := s.reconcile(t)
+	original := claims[string(cluster.UID)]
+	if original.Target != exampleRelease("14") {
+		t.Fatalf("expected an active upgrade to 4.20.14, got %+v", original)
+	}
+
+	// The catalog can become ambiguous after the API accepts a valid pin.
+	s.action(t, "pin:15")
+	pinned := exampleRelease("15")
+	conflict := newExampleChannel("fast-4.20", "14", []api.ChannelRelease{{Version: pinned.Version, Image: "another-image"}})
+	if err := s.db.Create(ctx, conflict); err != nil {
+		t.Fatal(err)
+	}
+	s.now = s.now.Add(time.Second)
+	claims, metrics := s.reconcile(t)
+	if !sameUpgrade(claims[string(cluster.UID)], original) || cluster.Status.Upgrade == nil ||
+		!sameUpgrade(*cluster.Status.Upgrade, original) || cluster.Spec.HostedCluster.Release.Image != original.Target.Image {
+		t.Fatalf("ambiguous pin changed the upgrade: claim=%+v status=%+v image=%q", claims, cluster.Status.Upgrade, cluster.Spec.HostedCluster.Release.Image)
+	}
+	if metrics["seaplane_cluster_upgrade_target_unresolved/"] != 1 {
+		t.Fatal("expected an unresolved target while the channels disagree")
+	}
+
+	if err := s.db.Delete(ctx, conflict); err != nil {
+		t.Fatal(err)
+	}
+	s.now = s.now.Add(time.Second)
+	claims, metrics = s.reconcile(t)
+	current := claims[string(cluster.UID)]
+	if len(claims) != 1 || current.ManagementCluster != original.ManagementCluster || current.Target != pinned ||
+		current.PinVersion != pinned.Version || cluster.Spec.HostedCluster.Release.Image != pinned.Image ||
+		cluster.Status.Upgrade == nil || !sameUpgrade(*cluster.Status.Upgrade, current) {
+		t.Fatalf("resolved pin did not replace the target in its slot: claim=%+v status=%+v", claims, cluster.Status.Upgrade)
+	}
+	if metrics["seaplane_cluster_upgrade_target_unresolved/"] != 0 {
+		t.Fatal("unresolved target remained after the channels agreed")
 	}
 }
 
@@ -170,8 +214,50 @@ func TestUpgradeSlotsAreIndependentPerManagementCluster(t *testing.T) {
 	}
 }
 
+func TestConcurrentSchedulersShareOneUpgradeSlot(t *testing.T) {
+	ctx := t.Context()
+	channel := newExampleChannel(exampleChannel, "14", exampleVersions())
+	a := newExampleCluster("a", exampleChannel, "13")
+	b := newExampleCluster("b", exampleChannel, "13")
+	db := exampleClient(t, channel, a, b)
+
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() {
+			r := UpgradeReconciler{Client: db, MaxConcurrent: 1, Clock: func() time.Time { return exampleEpoch }}
+			if err := r.Reconcile(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	workers.Wait()
+
+	claims, err := (&UpgradeReconciler{Client: db}).Reservations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 1 {
+		t.Fatalf("want exactly one reservation, got %+v", claims)
+	}
+	// Either queue write may win. Only the slot holder may change its image.
+	for _, cluster := range []*api.Cluster{a, b} {
+		if err := db.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+			t.Fatal(err)
+		}
+		claim, held := claims[string(cluster.UID)]
+		want := exampleRelease("13")
+		if held {
+			want = exampleRelease("14")
+		}
+		if cluster.Spec.HostedCluster.Release.Image != want.Image || held != (cluster.Status.Upgrade != nil) ||
+			(held && !sameUpgrade(*cluster.Status.Upgrade, claim)) {
+			t.Fatalf("%s: slot held=%t, image=%q, status=%+v", cluster.Name, held, cluster.Spec.HostedCluster.Release.Image, cluster.Status.Upgrade)
+		}
+	}
+}
+
 func TestEUSUpgradeSurvivesRestartAndGetsNextSlot(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	release := func(version string) api.ChannelRelease {
 		return api.ChannelRelease{Version: version, Image: "image-" + version}
@@ -219,15 +305,7 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextSlot(t *testing.T) {
 			t.Fatalf("%s image = %s, final channel = %s, error = %v, want %s", c.Name, c.Spec.HostedCluster.Release.Image, c.Spec.Channel, err, want)
 		}
 	}
-	var shards sync.WaitGroup
-	for range 2 {
-		shards.Go(func() {
-			if err := start().Reconcile(ctx); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	shards.Wait()
+	run(start())
 	check(firstCluster, first.Image)
 	check(queued, initial.Image)
 	destination.Status.Default = &newFinal

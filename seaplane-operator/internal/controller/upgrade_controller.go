@@ -127,7 +127,8 @@ func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api
 		return false, r.retireReservation(ctx, uid, intent)
 	}
 	pin := cluster.Labels[api.PinVersionLabel]
-	if pinned, known := releases[pin]; known && pin != "" && pin != intent.PinVersion && pinned != intent.Target {
+	// Conflicting channel images leave the version in the catalog with an empty image.
+	if pinned := releases[pin]; pin != "" && pinned.Image != "" && pin != intent.PinVersion && pinned != intent.Target {
 		// Record the original admission even if delivery was interrupted.
 		if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
 			return false, err

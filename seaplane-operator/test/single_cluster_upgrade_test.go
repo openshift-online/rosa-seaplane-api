@@ -98,12 +98,12 @@ func newUpgradeScenario(ctx SpecContext) *upgradeScenario {
 	s.cluster = client.ObjectKeyFromObject(newTestCluster("walkthrough"))
 	s.sim = newHostedFleetSimulator(dynamoDBCli, mc, versions)
 	s.inputs = newFleetFixtureReplay(s.fixture.fleetFixture)
+	DeferCleanup(s.inputs.server.Close)
 	s.soak = time.Duration(s.fixture.Soak) * time.Second
 	s.startScheduler()
 	s.conn, err = pgx.Connect(ctx, postgresDSN)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(s.conn.Close(context.Background())).To(Succeed()) })
-	DeferCleanup(s.inputs.server.Close)
 	DeferCleanup(func() { AddReportEntry("Walkthrough", strings.TrimSpace(s.trace.String())) })
 	DeferCleanup(func(ctx SpecContext) {
 		for _, name := range s.fixture.GitOps.DiscoveryChannels {

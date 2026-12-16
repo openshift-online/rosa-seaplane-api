@@ -52,6 +52,22 @@ The Helm value `upgrades.maxConcurrent` sets the number of simultaneous upgrades
 
 The scheduler waits for placement before admission. Each pass reads the regional fleet to order the queue and find reservations whose cluster UID has disappeared. Each reservation records its management cluster so cleanup can release the correct slot after deletion.
 
+If two enabled channels list different images for a pinned version, the active upgrade continues and the scheduler sets `seaplane_cluster_upgrade_pin_unknown` to 1. Once the pin resolves to a single image, the scheduler can apply it without another request, reusing the slot if the upgrade is still active.
+
+## Accepted risks
+
+### An automatic upgrade can start after upgrades are disabled
+
+The scheduler reserves a slot and records `TargetedForUpgrade` in separate writes. If a customer sets `spec.disableUpgrades` after the scheduler selects a cluster, the scheduler can still reserve a slot. The status write can then fail because the cluster changed. On the next pass, the scheduler can use the saved reservation to start that upgrade even though automatic upgrades are disabled.
+
+When checking whether the disable took effect, inspect both the slot reservation and the desired release image. An absent `TargetedForUpgrade` condition alone does not rule out a pending upgrade. An upgrade already in progress continues, and explicit pins remain available.
+
+### Returning to a prior version can start the soak early
+
+The scheduler records target times to the second. Suppose a cluster completes `4.20.13`, targets `4.20.14`, and receives a pin back to `4.20.13` within the same second. The old completion and the new target can have identical timestamps. The scheduler can then count the earlier health report as success and start the soak before kube-applier confirms the new desired configuration. This can release the slot too early.
+
+When investigating a rapid pin change, compare `status.completedRelease.appliedClusterGeneration` with `metadata.generation`. If the first value is missing or older, cluster status lacks confirmation that kube-applier applied the current configuration.
+
 ## Y+1 upgrade
 
 Run the Y+1 walkthrough from `seaplane-operator`. [Test](../test/single_cluster_y_upgrade_test.go)
