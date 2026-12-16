@@ -202,12 +202,26 @@ func TestUpgradeDesignTimelines(t *testing.T) {
 		t.Fatal("update the timeline clock configuration to match the design examples")
 	}
 	timelines := make(map[string][]upgradeExampleRow)
+	checkpoints := make(map[string]int)
 	for _, row := range upgradeExampleRows(t, document) {
-		if strings.HasPrefix(row.table, "T") && len(row.cells) == 8 {
-			timelines[row.table] = append(timelines[row.table], row)
+		if !strings.HasPrefix(row.table, "T") || len(row.cells) != 8 {
+			continue
+		}
+		timelines[row.table] = append(timelines[row.table], row)
+		key := row.table + "@" + row.cells[0]
+		if strings.HasPrefix(row.cells[1], "Alternative:") {
+			key += "/cap"
+		}
+		checkpoints[key]++
+	}
+	for key := range timelineActions {
+		if checkpoints[key] == 0 {
+			t.Errorf("no checkpoint for timeline action %s", key)
 		}
 	}
-	used := make(map[string]bool)
+	if checkpoints["T8@100s"] != 1 || checkpoints["T8@100s/cap"] != 1 {
+		t.Fatal("T8 needs one free-slot and one at-capacity outcome at 100s")
+	}
 	for i := 1; i <= len(timelines); i++ {
 		id := "T" + strconv.Itoa(i)
 		rows := timelines[id]
@@ -215,22 +229,15 @@ func TestUpgradeDesignTimelines(t *testing.T) {
 			t.Fatalf("%s missing its initial checkpoint", id)
 		}
 		t.Run(id, func(t *testing.T) {
-			runUpgradeTimeline(t, id, rows, used, false)
+			runUpgradeTimeline(t, id, rows, false)
 			if id == "T8" {
-				t.Run("cap", func(t *testing.T) { runUpgradeTimeline(t, id, rows, used, true) })
+				t.Run("cap", func(t *testing.T) { runUpgradeTimeline(t, id, rows, true) })
 			}
 		})
 	}
-	if len(used) != len(timelineActions) {
-		for key := range timelineActions {
-			if !used[key] {
-				t.Errorf("no checkpoint for timeline action %s", key)
-			}
-		}
-	}
 }
 
-func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used map[string]bool, capBranch bool) {
+func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, capBranch bool) {
 	t.Helper()
 	c := newExampleCluster("example", exampleChannel, "13")
 	channel := newExampleChannel(exampleChannel, "14", exampleVersions())
@@ -248,7 +255,7 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 	for _, row := range rows {
 		at, event, conditions, slot := row.cells[0], row.cells[1], row.cells[2], row.cells[3]
 		key := id + "@" + at
-		if id == "T8" && at == "100s" && strings.HasPrefix(event, "Alternative:") != capBranch {
+		if key == "T8@100s" && strings.HasPrefix(event, "Alternative:") != capBranch {
 			continue
 		}
 		elapsed := 7 * 24 * time.Hour
@@ -260,10 +267,7 @@ func runUpgradeTimeline(t *testing.T, id string, rows []upgradeExampleRow, used 
 			}
 		}
 		s.now = exampleEpoch.Add(elapsed)
-		if action, ok := timelineActions[key]; ok {
-			used[key] = true
-			s.action(t, action)
-		}
+		s.action(t, timelineActions[key])
 		if key == "T13@60s" || key == "T18@45s" {
 			// These checkpoints include fresh confirmation that the cluster
 			// is still healthy on the payload it just pinned back to.
