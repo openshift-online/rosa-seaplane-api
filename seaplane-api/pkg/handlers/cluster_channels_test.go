@@ -251,3 +251,22 @@ func TestEligibleChannelsChecksTheEUSIntermediate(t *testing.T) {
 	channels[1].Status.ExcludedVersions = []string{"4.21.7"}
 	check(1) // A platform exclusion also blocks the full EUS move.
 }
+
+func TestChannelMustRemainReachableAfterActiveUpgrade(t *testing.T) {
+	old := &v1.Channel{
+		ObjectMeta: metav1.ObjectMeta{Name: "fast-4.20", Namespace: v1.ChannelNamespace},
+		Status:     v1.ChannelStatus{Default: &v1.ChannelRelease{Version: "4.20.15", Image: "fast"}},
+	}
+	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(old).Build()
+	h := NewClusterHandler(seaplanedb.NewClientFrom(db, slog.Default()), "", 0, clusterAuthorizer(t, lifecyclePermit), slog.Default())
+	c := &v1.Cluster{Spec: v1.ClusterSpec{Channel: "stable-4.21"}, Status: v1.ClusterStatus{Version: "4.20.14"}}
+	gates := validation.DefaultFeatureGateContext()
+	change := func() *APIError { return h.validateChannelChange(t.Context(), c, old.Name, nil, gates, false) }
+	if err := change(); err != nil {
+		t.Fatalf("before admission the cluster can stay on 4.20: %v", err)
+	}
+	c.Status.Upgrade = &v1.ClusterUpgrade{Target: v1.ChannelRelease{Version: "4.21.7", Image: "next"}}
+	if change() == nil || len(eligibleChannelTargets(c, []v1.Channel{*old}, gates, nil, false, time.Now())) != 0 {
+		t.Fatal("the active upgrade makes fast-4.20 unreachable")
+	}
+}

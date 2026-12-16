@@ -11,6 +11,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+func TestSoakedPinBeforeEUSWalk(t *testing.T) {
+	c := newExampleCluster("pinned", "eus-4.22", "14")
+	soaked := metav1.NewTime(exampleEpoch)
+	c.Status.Upgrade = &api.ClusterUpgrade{Target: exampleRelease("14"), Channel: c.Spec.Channel, PinVersion: "4.20.14", SoakedAt: &soaked}
+	if completedEUSIntermediate(c) {
+		t.Fatal("a pin on 4.20 must not give the first leg to 4.21 continuation priority")
+	}
+}
+
 func TestUpgradeDesignSlotOrder(t *testing.T) {
 	count := 0
 	for _, row := range upgradeExampleRows(t, upgradeExampleDocument(t)) {

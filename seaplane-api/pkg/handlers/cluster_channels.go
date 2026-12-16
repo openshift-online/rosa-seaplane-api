@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -224,6 +225,17 @@ func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated
 	return h.validateChannelChange(ctx, old, updated.Spec.Channel, updated.Spec.UpgradeAcknowledgements, gates, false)
 }
 
+// The active upgrade finishes first. Keep validating the full path from
+// the running version, including any intermediate acknowledgements.
+func channelChangeHop(cluster *v1.Cluster, target string) (uint, string, error) {
+	if active := cluster.Status.Upgrade; active != nil && active.SoakedAt == nil {
+		if _, _, err := upgrades.ChannelHop(active.Target.Version, target); err != nil {
+			return 0, "", fmt.Errorf("channel unreachable after upgrade to %s: %w", active.Target.Version, err)
+		}
+	}
+	return upgrades.ChannelHop(cluster.Status.Version, target)
+}
+
 // Trusted override callers can skip acknowledgements only after authorization.
 func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.Cluster, target string, acknowledgements []string, gates validation.FeatureGateContext, skipAcknowledgements bool) *APIError {
 	if cluster.Spec.Channel == target {
@@ -239,7 +251,7 @@ func (h *ClusterHandler) validateChannelChange(ctx context.Context, cluster *v1.
 	if !final.HasUsableDefault() {
 		return channelInputError("spec.channel", "channel has no eligible default release", channelNoDefault)
 	}
-	hops, intermediateName, err := upgrades.ChannelHop(cluster.Status.Version, target)
+	hops, intermediateName, err := channelChangeHop(cluster, target)
 	if err != nil {
 		return channelInputError("spec.channel", err.Error(), channelHopUnsupported)
 	}
@@ -309,7 +321,7 @@ func eligibleChannelTargets(cluster *v1.Cluster, channels []v1.Channel, gates va
 		if name == cluster.Spec.Channel || !channel.HasUsableDefault() || !channelSelectable(channel, gates, internal, now) {
 			continue
 		}
-		distance, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, name)
+		distance, intermediate, err := channelChangeHop(cluster, name)
 		if err != nil || (distance > 0 && upgrades.ValidateUpgradeLeg(channel, cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) ||
 			(intermediate != "" && upgrades.ValidateUpgradeLeg(listed[intermediate], cluster.Spec.UpgradeAcknowledgements, pools, false) != nil) {
 			continue

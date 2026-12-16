@@ -340,7 +340,7 @@ func completedEUSIntermediate(cluster *api.Cluster) bool {
 	}
 	group, _, destination, valid := api.ChannelMinor(cluster.Spec.Channel)
 	running, err := version.ParseSemantic(cluster.Status.Version)
-	return valid && group == "eus" && err == nil && running.Minor() < uint(destination)
+	return valid && group == "eus" && err == nil && running.Minor()+1 == uint(destination)
 }
 
 func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, now time.Time) error {
