@@ -49,14 +49,14 @@ func ptr[T any](v T) *T { return &v }
 var LifecycleValidationOverrides = map[string][]ValidationOverride{
 	"Cluster": {
 		{
-			// Bound services array so upstream CEL rules stay within Kubernetes
-			// static cost budgets, and accept JSON null when no services are set.
+			// [mid-lifecycle] Bound services for CEL static cost budget and allow null before render populates services.
 			FieldPath: "spec.hostedCluster.services",
 			Required:  ptr(false),
 			Nullable:  ptr(true),
 			MaxItems:  ptr(int64(20)),
 		},
 		{
+			// [mid-lifecycle] Release image is resolved asynchronously after Cluster creation.
 			FieldPath:      "spec.hostedCluster.release.image",
 			Required:       ptr(false),
 			ClearMinLength: true,
@@ -65,17 +65,20 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Unset autoscaling.scaling serializes as "" until defaulted.
 			FieldPath:    "spec.hostedCluster.autoscaling.scaling",
 			ClearDefault: true,
 			Enum:         []string{"", "ScaleUpOnly", "ScaleUpAndScaleDown"},
 		},
 		{
+			// [defaulting gap] Allow scaleDown when scaling is still unset ("") before defaulting.
 			FieldPath: "spec.hostedCluster.autoscaling",
 			ReplaceCEL: map[string]string{
 				"self.scaling == 'ScaleUpAndScaleDown' ? true : !has(self.scaleDown)": "!has(self.scaleDown) || !has(self.scaling) || self.scaling == '' || self.scaling == 'ScaleUpAndScaleDown'",
 			},
 		},
 		{
+			// [mid-lifecycle] Allow omitted etcd or backup-only managed etcd before render defaults Managed; freeze managementType once set.
 			FieldPath: "spec.hostedCluster.etcd",
 			Required:  ptr(false),
 			ReplaceCEL: map[string]string{
@@ -88,12 +91,12 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			}},
 		},
 		{
-			// Backup-only Cluster requests omit platform-owned etcd storage until
-			// the operator renders PersistentVolume defaults, serializing type as "".
+			// [mid-lifecycle] Backup-only Cluster requests omit etcd storage until render applies PersistentVolume defaults.
 			FieldPath: "spec.hostedCluster.etcd.managed.storage.type",
 			Enum:      []string{"", "PersistentVolume"},
 		},
 		{
+			// [defaulting gap] Allow unset managementType ("") before render defaults Managed; immutable once set.
 			FieldPath: "spec.hostedCluster.etcd.managementType",
 			Required:  ptr(false),
 			Enum:      []string{"", "Managed", "Unmanaged"},
@@ -102,6 +105,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Networking CIDRs are defaulted at render time when omitted on create.
 			FieldPath: "spec.hostedCluster.networking",
 			Required:  ptr(false),
 			ReplaceCEL: map[string]string{
@@ -109,50 +113,57 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Allow initial populate of clusterNetwork when empty; immutable once set.
 			FieldPath: "spec.hostedCluster.networking.clusterNetwork",
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
 			},
 		},
 		{
+			// [defaulting gap] Allow initial populate of serviceNetwork when empty; immutable once set.
 			FieldPath: "spec.hostedCluster.networking.serviceNetwork",
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
 			},
 		},
 		{
+			// [defaulting gap] Allow initial populate of machineNetwork when empty; immutable once set.
 			FieldPath: "spec.hostedCluster.networking.machineNetwork",
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "size(oldSelf) == 0 || self == oldSelf",
 			},
 		},
 		{
+			// [defaulting gap] Allow initial populate of networkType when empty; immutable once set.
 			FieldPath: "spec.hostedCluster.networking.networkType",
 			ReplaceCEL: map[string]string{
 				"self == oldSelf": "oldSelf == '' || self == oldSelf",
 			},
 		},
 		{
+			// [defaulting gap] Platform block is populated by the operator renderer when omitted on create.
 			FieldPath: "spec.hostedCluster.platform",
 			Required:  ptr(false),
 		},
 		{
+			// [defaulting gap] Platform type is defaulted to AWS at render time when omitted on create.
 			FieldPath: "spec.hostedCluster.platform.type",
 			Required:  ptr(false),
 		},
 		{
+			// [mid-lifecycle] PullSecret is service-set and wired by the operator at render time.
 			FieldPath: "spec.hostedCluster.pullSecret",
 			Required:  ptr(false),
 		},
 	},
 	"NodePool": {
 		{
-			// Bound taints array so upstream taint regex CEL rules stay within
-			// Kubernetes static cost budgets.
+			// [mid-lifecycle] Bound taints array so upstream taint regex CEL rules fit static cost budgets.
 			FieldPath: "spec.nodePool.taints",
 			MaxItems:  ptr(int64(50)),
 		},
 		{
+			// [defaulting gap] Unset rootVolume.size serializes as 0 until render applies default volume size.
 			FieldPath:    "spec.nodePool.platform.aws.rootVolume.size",
 			ClearMinimum: true,
 			AnyOf: []apiextensionsv1.JSONSchemaProps{
@@ -161,6 +172,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [mid-lifecycle] Release image is resolved asynchronously after NodePool creation.
 			FieldPath:      "spec.nodePool.release.image",
 			Required:       ptr(false),
 			ClearMinLength: true,
@@ -169,6 +181,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Renderer defaults empty upgradeType to Replace (InPlace is valid only on create), so empty may transition only to Replace.
 			FieldPath: "spec.nodePool.management",
 			AddCEL: []apiextensionsv1.ValidationRule{{
 				Rule:    "(!has(oldSelf.upgradeType) || oldSelf.upgradeType == '') ? (!has(self.upgradeType) || self.upgradeType == '' || self.upgradeType == 'Replace') : (has(self.upgradeType) && self.upgradeType == oldSelf.upgradeType)",
@@ -176,6 +189,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			}},
 		},
 		{
+			// [defaulting gap] Match parent upgradeType rule: allow "" on create and "" -> Replace only.
 			FieldPath: "spec.nodePool.management.upgradeType",
 			Required:  ptr(false),
 			Enum:      []string{"", "Replace", "InPlace"},
@@ -184,6 +198,7 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Allow rollingUpdate when replace.strategy is unset ("") before render defaults RollingUpdate.
 			FieldPath:    "spec.nodePool.management.replace",
 			ClearDefault: true,
 			ReplaceCEL: map[string]string{
@@ -191,16 +206,19 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			},
 		},
 		{
+			// [defaulting gap] Unset replace.strategy serializes as "" before render defaults RollingUpdate.
 			FieldPath: "spec.nodePool.management.replace.strategy",
 			Enum:      []string{"", "RollingUpdate", "OnDelete"},
 		},
 		{
+			// [defaulting gap] Allow maxSurge when upgradeType is unset ("") because render defaults it to Replace.
 			FieldPath: "spec",
 			ReplaceCEL: map[string]string{
 				"!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || self.nodePool.management.upgradeType == 'Replace'": "!has(self.maxSurge) || !has(self.nodePool) || !has(self.nodePool.management) || !has(self.nodePool.management.upgradeType) || self.nodePool.management.upgradeType == '' || self.nodePool.management.upgradeType == 'Replace'",
 			},
 		},
 		{
+			// [defaulting gap] Clear CRD default so unset HTTP tokens stays empty until render preserves HyperShift default.
 			FieldPath:    "spec.ec2InstanceMetadataHttpTokens",
 			ClearDefault: true,
 		},
