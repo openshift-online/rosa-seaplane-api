@@ -47,16 +47,10 @@ func TestUpgradeDesignInstallAndPin(t *testing.T) {
 func readUpgradeExampleTables(t *testing.T) string {
 	t.Helper()
 	path := os.Getenv("SEAPLANE_UPGRADE_EXAMPLES")
-	var document []byte
-	var err error
 	if path == "" {
-		document, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md") //nolint:misspell // The sibling worktree has this literal directory name.
-		if os.IsNotExist(err) {
-			document, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
-		}
-	} else {
-		document, err = os.ReadFile(path)
+		path = "../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md"
 	}
+	document, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

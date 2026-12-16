@@ -16,16 +16,10 @@ var ciExampleStart = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 func ciExampleRows(t *testing.T, prefix string) [][]string {
 	t.Helper()
 	path := os.Getenv("SEAPLANE_UPGRADE_EXAMPLES")
-	var content []byte
-	var err error
 	if path == "" {
-		content, err = os.ReadFile("../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md") //nolint:misspell // The sibling worktree has this literal directory name.
-		if os.IsNotExist(err) {
-			content, err = os.ReadFile("../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md")
-		}
-	} else {
-		content, err = os.ReadFile(path)
+		path = "../../../seaplane-operator/internal/controller/testdata/cluster-upgrades-examples.md"
 	}
+	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,10 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-const (
-	exampleChannel         = "stable-4.20"
-	workingUpgradeExamples = "../../../../rosa-seaplane-cluster-ugprades/docs/design/cluster-upgrades-examples.md" //nolint:misspell // The sibling worktree has this literal directory name.
-)
+const exampleChannel = "stable-4.20"
 
 var exampleEpoch = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 
@@ -38,18 +35,10 @@ var exampleTables string
 func upgradeExampleDocument(t *testing.T) string {
 	t.Helper()
 	path := os.Getenv("SEAPLANE_UPGRADE_EXAMPLES")
-	if path != "" {
-		doc, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.ReplaceAll(string(doc), "\r\n", "\n")
-	}
-	// Prefer the working design when the two worktrees are siblings.
-	doc, err := os.ReadFile(workingUpgradeExamples)
-	if os.IsNotExist(err) {
+	if path == "" {
 		return exampleTables
 	}
+	doc, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,14 +119,10 @@ func readUpgradeExampleRows(t *testing.T, document string, includeHeaders bool) 
 }
 
 func TestUpgradeDesignSnapshot(t *testing.T) {
-	doc, err := os.ReadFile(workingUpgradeExamples)
-	if os.IsNotExist(err) {
-		t.Skip("sibling upgrade design worktree is absent")
+	if os.Getenv("SEAPLANE_UPGRADE_EXAMPLES") == "" {
+		t.Skip("set SEAPLANE_UPGRADE_EXAMPLES to compare the design with the embedded tables")
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	live, snapshot := readUpgradeExampleRows(t, string(doc), true), readUpgradeExampleRows(t, exampleTables, true)
+	live, snapshot := readUpgradeExampleRows(t, upgradeExampleDocument(t), true), readUpgradeExampleRows(t, exampleTables, true)
 	for i := 0; i < min(len(live), len(snapshot)); i++ {
 		if !reflect.DeepEqual(live[i], snapshot[i]) {
 			t.Fatalf("update testdata/cluster-upgrades-examples.md: %s row %s\nworking design: %q\nembedded copy:  %q",
