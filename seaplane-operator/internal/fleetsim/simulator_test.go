@@ -229,6 +229,39 @@ func TestAcknowledgeApplyDesireRevisions(t *testing.T) {
 	}
 }
 
+func TestAcknowledgeApplyDesiresContinuesAfterFailedWrite(t *testing.T) {
+	const now = "2026-12-12T00:00:00Z"
+	attempts := map[string]int{}
+	db := stubDynamo(t, func(operation string, input dynamoRequest) (int, any) {
+		switch operation {
+		case "Scan":
+			return http.StatusOK, dynamoItem{"Items": []dynamoItem{
+				{"documentID": stringAttribute("first"), "updateTime": stringAttribute(now)},
+				{"documentID": stringAttribute("second"), "updateTime": stringAttribute(now)},
+			}}
+		case "PutItem":
+			id := input.Item["documentID"].(map[string]any)["S"].(string)
+			attempts[id]++
+			if id == "first" && attempts[id] == 1 {
+				return http.StatusInternalServerError, dynamoItem{"message": "write failed"}
+			}
+			return http.StatusOK, dynamoItem{}
+		default:
+			t.Fatalf("unexpected operation %s", operation)
+			return 0, nil
+		}
+	})
+	acknowledged := map[string]string{}
+	err := AcknowledgeApplyDesires(t.Context(), db, "test", acknowledged)
+	if err == nil || !strings.Contains(err.Error(), "first") || acknowledged["first"] != "" || acknowledged["second"] != "/"+now {
+		t.Fatalf("expected only the second desire to be acknowledged: %v, %v", acknowledged, err)
+	}
+	mustSucceed(t, AcknowledgeApplyDesires(t.Context(), db, "test", acknowledged))
+	if attempts["first"] != 2 || attempts["second"] != 1 || len(acknowledged) != 2 {
+		t.Fatalf("expected only the failed write to be retried: %v, %v", attempts, acknowledged)
+	}
+}
+
 func TestSimulatorRetriesFailedStatusWrite(t *testing.T) {
 	const img = "registry.invalid/4.20.1"
 	calls := 0

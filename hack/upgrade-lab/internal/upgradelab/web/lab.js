@@ -19,6 +19,7 @@ let detailSignature = "";
 let stateRequest = 0;
 let renderedRequest = 0;
 let csrfToken = "";
+const pendingControls = new WeakSet();
 let provisioning = false;
 let provisionDefault;
 let resetting = false;
@@ -97,8 +98,20 @@ async function request(path, data) {
   return response.json();
 }
 
+function updateActionControl(control) {
+  const form = control.form?.id;
+  const blockedByReplay = ["policy", "rollout-policy", "advance-date", "new-release"].includes(form) && state.replaying > 0;
+  const canRecover = control !== $("recover") || state.clusters.some(row => row.name === selectedCluster && row.faultTriggered);
+  const waitingForRelease = form === "new-release" && (publishingRelease || !selectedReleaseTargets().length);
+  control.disabled = pendingControls.has(control) || !state.ready || blockedByReplay || !canRecover || waitingForRelease;
+}
+
 async function perform(data, control) {
-  if (control) control.disabled = true;
+  if (control) {
+    if (pendingControls.has(control)) return false;
+    pendingControls.add(control);
+    control.disabled = true;
+  }
   try {
     const result = await request("/lab/action", data);
     notify(result.message);
@@ -108,7 +121,10 @@ async function perform(data, control) {
     notify(error.message, true);
     return false;
   } finally {
-    if (control) control.disabled = false;
+    if (control) {
+      pendingControls.delete(control);
+      updateActionControl(control);
+    }
   }
 }
 
@@ -173,10 +189,9 @@ function renderState() {
     count.value = provisionDefault;
   }
   updateProvisionButton();
-  timingForm.querySelector("button").disabled = !state.ready;
-  $("policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
-  $("rollout-policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
-  $("advance-date").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  for (const form of [timingForm, $("policy"), $("rollout-policy"), $("advance-date")]) {
+    updateActionControl(form.querySelector("button"));
+  }
   $("import").disabled = !state.ready;
   fillChannelOptions($("provision").elements.channel);
   fillChannelOptions($("release-channel"));
@@ -339,7 +354,7 @@ function suggestReleaseVersion(channel, channelChanged = false) {
   if (loadedReleaseChannel !== channel) return;
   const targets = selectedReleaseTargets();
   const form = $("new-release");
-  form.querySelector("button").disabled = publishingRelease || !state.ready || state.replaying > 0 || !targets.length;
+  updateActionControl(form.querySelector("button"));
   if (!targets.length) return;
   const stablePatch = /^\d+\.\d+\.(\d+)(?:\+[\w.-]+)?$/;
   const ownLatest = releases.find(row => stablePatch.test(row.version))?.version;
@@ -568,7 +583,7 @@ async function drawDetails() {
   $("detail-running").textContent = row.version || "—";
   $("detail-image").textContent = row.image || "—";
   $("detail-fault").textContent = row.faultTriggered ? row.fault : row.fault ? "Scheduled · " + row.fault : row.armed ? "Armed · " + row.armed : "—";
-  $("recover").disabled = !row.faultTriggered;
+  updateActionControl($("recover"));
   $("conditions").replaceChildren(...(row.conditions || []).map(condition => {
     const element = el("div", "", "condition");
     element.append(badge(condition.type, condition.status === "True" ? "good" : ""), el("small", condition.message || condition.reason));

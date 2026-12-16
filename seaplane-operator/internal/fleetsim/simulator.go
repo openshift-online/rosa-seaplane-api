@@ -293,7 +293,11 @@ func AcknowledgeApplyDesires(ctx context.Context, db *dynamodb.Client, managemen
 		return err
 	}
 	table := dynamo.StatusPrefix(managementCluster) + dynamo.TableSuffixApplyDesires
+	var failures []error
 	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		docID := AttributeString(item, "documentID")
 		updatedAt := AttributeString(item, "updateTime")
 		revision := AttributeString(item, "specHash") + "/" + updatedAt
@@ -302,7 +306,8 @@ func AcknowledgeApplyDesires(ctx context.Context, db *dynamodb.Client, managemen
 		}
 		observed, err := time.Parse(time.RFC3339, updatedAt)
 		if err != nil {
-			return fmt.Errorf("parse updateTime for desire %s: %w", docID, err)
+			failures = append(failures, fmt.Errorf("parse updateTime for desire %s: %w", docID, err))
+			continue
 		}
 		status, err := attributevalue.MarshalMap(dynamo.ApplyDesireStatus{
 			ObservedDesireUpdateTime: observed,
@@ -312,16 +317,18 @@ func AcknowledgeApplyDesires(ctx context.Context, db *dynamodb.Client, managemen
 			}},
 		})
 		if err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("marshal status for desire %s: %w", docID, err))
+			continue
 		}
 		if err := putDesireStatus(ctx, db, table, docID, "status", &dynamodbtypes.AttributeValueMemberM{Value: status}); err != nil {
-			return err
+			failures = append(failures, err)
+			continue
 		}
 		if acknowledged != nil {
 			acknowledged[docID] = revision
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func putDesireStatus(ctx context.Context, db *dynamodb.Client, table, docID, attribute string, value dynamodbtypes.AttributeValue) error {

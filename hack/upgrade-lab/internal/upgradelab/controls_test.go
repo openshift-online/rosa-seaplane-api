@@ -1,18 +1,66 @@
 package upgradelab
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	api "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/controller"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/fleetsim"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestLabRetriesFailedStatusBeforeScheduling(t *testing.T) {
+	var writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Amz-Target") {
+		case "DynamoDB_20120810.Scan":
+			// Both desire tables refer to the same simulated HostedCluster.
+			_, err := fmt.Fprintf(w, `{"Items":[{"documentID":{"S":"id"},"spec":{"M":{
+				"clusterID":{"S":"cluster"},"targetItem":{"M":{"resource":{"S":"hostedclusters"}}},"type":{"S":%q}}},
+				"spec_kubeContent":{"S":"{\"spec\":{\"release\":{\"image\":\"image\"}}}"}}]}`, dynamo.ApplyDesireTypeServerSideApply)
+			if err != nil {
+				t.Error(err)
+			}
+		case "DynamoDB_20120810.PutItem":
+			// Accept Progressing. Fail the next status twice, then recover.
+			if n := writes.Add(1); n == 2 || n == 3 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}
+		default:
+			t.Errorf("unexpected operation %s", r.Header.Get("X-Amz-Target"))
+		}
+	}))
+	defer server.Close()
+	db := dynamodb.New(dynamodb.Options{
+		Region: "us-east-1", BaseEndpoint: aws.String(server.URL),
+		Credentials: aws.AnonymousCredentials{}, Retryer: aws.NopRetryer{},
+	})
+	start := time.Now()
+	sim := fleetsim.New(db, managementCluster, map[string]string{"image": "4.20.13"}, start)
+	sim.AddCluster("cluster", fleetsim.Behavior{InstallAfter: tickSize})
+	// No scheduler client is configured. Scheduling during a failed tick or
+	// before the retried status can be observed would fail this test.
+	l := &lab{sim: sim, dynamo: db, acknowledged: map[string]string{"id": "/"}}
+	for i := 0; i < 3; i++ {
+		err := l.driveControllers(t.Context())
+		if (err != nil) != (i < 2) || !sim.Clock.Now().Equal(start.Add(tickSize)) {
+			t.Fatalf("tick %d: err=%v, clock=%v", i, err, sim.Clock.Now())
+		}
+	}
+	if writes.Load() != 4 || l.retryAdvance {
+		t.Fatalf("status retry did not finish: writes=%d retry=%v", writes.Load(), l.retryAdvance)
+	}
+}
 
 func TestAdvanceDateRequiresSuccessfulPublication(t *testing.T) {
 	l := newHTTPTestLab(t)

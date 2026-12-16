@@ -71,6 +71,7 @@ type lab struct {
 	nextPublish  time.Time
 	sourceError  string
 	runError     string
+	retryAdvance bool
 	paused       bool
 	ready        bool
 	view         viewState
@@ -148,7 +149,18 @@ func (l *lab) driveControllers(ctx context.Context) error {
 	if err := l.sim.ObserveDesires(ctx); err != nil {
 		return err
 	}
-	return errors.Join(l.sim.Advance(ctx, tickSize), l.scheduler.Reconcile(ctx))
+	// Retry an undelivered status at the same simulated time. Give the
+	// poller a tick to observe the recovery before scheduling again.
+	if l.retryAdvance {
+		err := l.sim.Advance(ctx, 0)
+		l.retryAdvance = err != nil
+		return err
+	}
+	if err := l.sim.Advance(ctx, tickSize); err != nil {
+		l.retryAdvance = true
+		return err
+	}
+	return l.scheduler.Reconcile(ctx)
 }
 
 func (l *lab) applyReplay(ctx context.Context) {
