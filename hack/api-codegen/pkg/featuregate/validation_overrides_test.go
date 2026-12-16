@@ -183,6 +183,23 @@ func TestValidationOverrides_ClusterAndNodePool(t *testing.T) {
 		if errs := validateCluster(etcdEmpty, nil); len(errs) > 0 {
 			t.Fatalf("expected etcd: {} without managementType allowed, got %v", errs)
 		}
+
+		// Backup-only managed etcd with unset managementType and storage.type="" is accepted.
+		etcdBackupOnly := baseCluster()
+		etcdBackupOnly.Spec.HostedCluster.Etcd.Managed = &hypershiftv1beta1.ManagedEtcdSpec{}
+		if errs := validateCluster(etcdBackupOnly, nil); len(errs) > 0 {
+			t.Fatalf("expected backup-only managed etcd allowed, got %v", errs)
+		}
+
+		// Clearing a previously set etcd.managementType via etcd: {} is rejected.
+		etcdManaged := baseCluster()
+		etcdManaged.Spec.HostedCluster.Etcd.ManagementType = hypershiftv1beta1.Managed
+		etcdManaged.Spec.HostedCluster.Etcd.Managed = &hypershiftv1beta1.ManagedEtcdSpec{
+			Storage: hypershiftv1beta1.ManagedEtcdStorageSpec{Type: hypershiftv1beta1.PersistentVolumeEtcdStorage},
+		}
+		if errs := validateCluster(etcdEmpty, etcdManaged); len(errs) == 0 {
+			t.Fatalf("expected clearing etcd.managementType via etcd: {} to be rejected")
+		}
 	})
 }
 
@@ -205,6 +222,15 @@ func TestApplyValidationOverridesDir_AndErrors(t *testing.T) {
 	}
 	if err := ApplyValidationOverridesDir(context.Background(), validDir); err != nil {
 		t.Fatalf("expected valid CRD dir to succeed, got %v", err)
+	}
+
+	multiDocDir := t.TempDir()
+	multiDoc := append(append([]byte{}, data...), []byte("\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n")...)
+	if err := os.WriteFile(filepath.Join(multiDocDir, "multi.yaml"), multiDoc, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyValidationOverridesDir(context.Background(), multiDocDir); err == nil || !strings.Contains(err.Error(), "multiple documents") {
+		t.Fatalf("expected multi-document YAML rejection, got %v", err)
 	}
 
 	root := &apiextensionsv1.JSONSchemaProps{

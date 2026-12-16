@@ -4528,6 +4528,7 @@ spec:
                                   type is the kind of persistent storage implementation to use for etcd.
                                   Only PersistentVolume is supported at the moment.
                                 enum:
+                                - ""
                                 - PersistentVolume
                                 type: string
                             required:
@@ -4741,11 +4742,17 @@ spec:
                     - message: Only managed configuration must be set when managementType
                         is Managed
                       rule: '(has(self.managementType) && self.managementType == ''Managed'')
-                        ? has(self.managed) : !has(self.managed)'
+                        ? has(self.managed) : ((!has(self.managementType) || self.managementType
+                        == '''') ? true : !has(self.managed))'
                     - message: Only unmanaged configuration must be set when managementType
                         is Unmanaged
                       rule: '(has(self.managementType) && self.managementType == ''Unmanaged'')
                         ? has(self.unmanaged) : !has(self.unmanaged)'
+                    - message: etcd managementType cannot be removed or changed once
+                        set
+                      rule: '(!has(oldSelf.managementType) || oldSelf.managementType
+                        == '''') ? true : (has(self.managementType) && self.managementType
+                        == oldSelf.managementType)'
                   fips:
                     description: fips indicates whether this cluster's nodes will
                       be running in FIPS mode.

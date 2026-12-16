@@ -1,9 +1,12 @@
 package featuregate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +17,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 )
 
@@ -75,9 +79,19 @@ var LifecycleValidationOverrides = map[string][]ValidationOverride{
 			FieldPath: "spec.hostedCluster.etcd",
 			Required:  ptr(false),
 			ReplaceCEL: map[string]string{
-				"self.managementType == 'Managed' ? has(self.managed) : !has(self.managed)":       "(has(self.managementType) && self.managementType == 'Managed') ? has(self.managed) : !has(self.managed)",
+				"self.managementType == 'Managed' ? has(self.managed) : !has(self.managed)":       "(has(self.managementType) && self.managementType == 'Managed') ? has(self.managed) : ((!has(self.managementType) || self.managementType == '') ? true : !has(self.managed))",
 				"self.managementType == 'Unmanaged' ? has(self.unmanaged) : !has(self.unmanaged)": "(has(self.managementType) && self.managementType == 'Unmanaged') ? has(self.unmanaged) : !has(self.unmanaged)",
 			},
+			AddCEL: []apiextensionsv1.ValidationRule{{
+				Rule:    "(!has(oldSelf.managementType) || oldSelf.managementType == '') ? true : (has(self.managementType) && self.managementType == oldSelf.managementType)",
+				Message: "etcd managementType cannot be removed or changed once set",
+			}},
+		},
+		{
+			// Backup-only Cluster requests omit platform-owned etcd storage until
+			// the operator renders PersistentVolume defaults, serializing type as "".
+			FieldPath: "spec.hostedCluster.etcd.managed.storage.type",
+			Enum:      []string{"", "PersistentVolume"},
 		},
 		{
 			FieldPath: "spec.hostedCluster.etcd.managementType",
@@ -229,6 +243,10 @@ func ApplyValidationOverridesFile(ctx context.Context, crdPath string) error {
 		return fmt.Errorf("reading CRD: %w", err)
 	}
 
+	if err := ensureSingleYAMLDocument(raw); err != nil {
+		return err
+	}
+
 	var crd apiextensionsv1.CustomResourceDefinition
 	if err := yaml.Unmarshal(raw, &crd); err != nil {
 		return fmt.Errorf("unmarshaling CRD: %w", err)
@@ -266,17 +284,40 @@ func ApplyValidationOverridesFile(ctx context.Context, crdPath string) error {
 	return writeFileAtomically(crdPath, out)
 }
 
-func writeFileAtomically(path string, data []byte) error {
+func ensureSingleYAMLDocument(raw []byte) error {
+	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
+	var doc any
+	if err := dec.Decode(&doc); err != nil {
+		return fmt.Errorf("decoding YAML document: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return fmt.Errorf("decoding trailing YAML document: %w", err)
+		}
+		return fmt.Errorf("expected single YAML document, found multiple documents")
+	}
+	return nil
+}
+
+func writeFileAtomically(path string, data []byte) (retErr error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".crd-override-*.yaml")
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
 	tmpName := tmp.Name()
+	closed := false
 	renamed := false
 	defer func() {
+		if !closed {
+			if cErr := tmp.Close(); cErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("closing temp file on cleanup: %w", cErr))
+			}
+		}
 		if !renamed {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
+			if rErr := os.Remove(tmpName); rErr != nil && !os.IsNotExist(rErr) {
+				retErr = errors.Join(retErr, fmt.Errorf("removing temp file on cleanup: %w", rErr))
+			}
 		}
 	}()
 
@@ -286,6 +327,7 @@ func writeFileAtomically(path string, data []byte) error {
 	if err := tmp.Chmod(0644); err != nil {
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
+	closed = true
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("closing temp file: %w", err)
 	}
