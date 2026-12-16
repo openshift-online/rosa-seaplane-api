@@ -1,11 +1,17 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	hypershift "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 var _ = Describe("Single-cluster non-happy paths", func() {
@@ -82,7 +88,7 @@ var _ = Describe("Single-cluster non-happy paths", func() {
 
 		By("Replaying the old completion at the timeout and restarting the scheduler")
 		s.advance(s.upgrades.SuccessfulTimeout)
-		Expect(s.sim.WriteStatus(ctx, s.mock.ReadID, installed)).To(Succeed())
+		s.replayOldCompletion(installed)
 		s.startScheduler()
 		s.reconcile()
 		s.expectCluster("Stalled after restart and stale completion", targetFleetVersion, initialFleetVersion, targetFleetVersion, 1)
@@ -163,8 +169,7 @@ var _ = Describe("Single-cluster non-happy paths", func() {
 		s.reconcile()
 		s.awaitDesire(initialFleetVersion)
 		s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
-		Expect(s.sim.WriteStatus(ctx, s.mock.ReadID, previousInstall)).To(Succeed())
-		s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
+		s.replayOldCompletion(previousInstall)
 		s.reconcile()
 		s.expectCluster("Retargeted in the same slot", initialFleetVersion, initialFleetVersion, initialFleetVersion, 1)
 		s.expectGauge("seaplane_cluster_upgrade_target_unresolved", 0)
@@ -193,6 +198,42 @@ var _ = Describe("Single-cluster non-happy paths", func() {
 		s.expectSlot("")
 	}, SpecTimeout(2*time.Minute))
 })
+
+type replayReader struct {
+	dynamo.DesireClient
+	observed *dynamo.ReadDesireStatus
+}
+
+func (r *replayReader) GetReadDesireStatus(ctx context.Context, prefix, id string) (*dynamo.ReadDesireStatus, error) {
+	status, err := r.DesireClient.GetReadDesireStatus(ctx, prefix, id)
+	r.observed = status
+	return status, err
+}
+
+func (s *upgradeScenario) replayOldCompletion(installed *hypershift.HostedCluster) {
+	Expect(installed.Generation).To(BeNumerically("<", s.mock.Hosted.Generation))
+	Expect(s.sim.WriteStatus(s.ctx, s.mock.ReadID, installed)).To(Succeed())
+
+	// Progressing is already true before the replay. Run one reconciliation
+	// synchronously and check exactly what it read before inspecting status.
+	r := clusterReconciler
+	reader := &replayReader{DesireClient: r.Dynamo}
+	r.Dynamo = reader
+	_, err := r.Reconcile(s.ctx, reconcile.Request{NamespacedName: s.cluster})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(reader.observed).NotTo(BeNil())
+	Expect(reader.observed.KubeContent).NotTo(BeNil())
+	payload, err := json.Marshal(installed)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(reader.observed.KubeContent.Raw).To(MatchJSON(payload))
+
+	cluster := s.readCluster()
+	available := meta.FindStatusCondition(cluster.Status.Conditions, "Available")
+	Expect(available).NotTo(BeNil())
+	Expect(available.ObservedGeneration).To(Equal(s.mock.Hosted.Generation))
+	Expect(available.Reason).To(Equal(string(hostedProgressing)))
+	Expect(cluster.Status.CompletedRelease).To(BeNil())
+}
 
 func (s *upgradeScenario) startUpgrade() {
 	s.publish("published", targetFleetVersion)

@@ -1312,15 +1312,15 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 			}
 			return err
 		}
+		if latest.UID != cluster.UID {
+			return nil
+		}
 
 		if len(applyEntries) > 0 {
 			meta.SetStatusCondition(&latest.Status.Conditions, syncedCond)
 		}
 
-		available := meta.FindStatusCondition(latest.Status.Conditions, "Available")
-		// A delayed read of an older HostedCluster generation must not
-		// replace current health, especially when a pin returns to an old image.
-		if hc != nil && (available == nil || hc.Generation == 0 || available.ObservedGeneration <= hc.Generation) {
+		if shouldObserveHostedCluster(&latest.Status, hc) {
 			for _, cond := range hc.Status.Conditions {
 				if cond.Type == "Available" || cond.Type == "Degraded" {
 					meta.SetStatusCondition(&latest.Status.Conditions, cond)
@@ -1353,6 +1353,16 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 	}); err != nil {
 		log.Error(err, "Failed to update cluster status from DynamoDB feedback")
 	}
+}
+
+// A delayed read of an older HostedCluster generation must not replace current
+// health, especially when a pin returns to an old image.
+func shouldObserveHostedCluster(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) bool {
+	if hc == nil {
+		return false
+	}
+	available := meta.FindStatusCondition(status.Conditions, "Available")
+	return available == nil || hc.Generation == 0 || available.ObservedGeneration <= hc.Generation
 }
 
 func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) {

@@ -70,6 +70,8 @@ var (
 	amBaseURL        string
 	silenceClient    *silence.AlertmanagerClient
 	eventRouter      *controller.EventRouter
+
+	clusterReconciler controller.ClusterReconciler
 )
 
 type preflightRunnerFunc func(context.Context, string, preflight.AssociationSnapshot) []preflight.CheckStatus
@@ -272,7 +274,7 @@ var _ = BeforeSuite(func() {
 		RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "e2e.example.com"},
 	}).SetupWithManager(mgr)).To(Succeed())
 
-	Expect((&controller.ClusterReconciler{
+	clusterReconciler = controller.ClusterReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Dynamo: dynamoCli,
@@ -284,7 +286,8 @@ var _ = BeforeSuite(func() {
 		EventRouter:                eventRouter,
 		PreflightPolicy:            preflightPolicy,
 		PreflightConfigFingerprint: seaplanecommon.ConfigurationRevision(*testInstallerRoleConfig),
-	}).SetupWithManager(mgr)).To(Succeed())
+	}
+	Expect(clusterReconciler.SetupWithManager(mgr)).To(Succeed())
 
 	Expect((&controller.NodePoolReconciler{
 		Client:       mgr.GetClient(),

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	configv1 "github.com/openshift/api/config/v1"
@@ -127,7 +129,7 @@ var _ = Describe("Fleet simulation", func() {
 	}, SpecTimeout(5*time.Minute))
 
 	It("honors each management cluster's cap across schedulers and keeps in-flight targets through an exclusion", func(ctx SpecContext) {
-		storage := newFleetDB("managed")
+		storage := newFleetDB(ctx, "managed")
 		fixture, err := loadFleetFixture()
 		Expect(err).NotTo(HaveOccurred())
 		images, _ := fleetReleaseImages(fixture)
@@ -283,7 +285,7 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 
 	// Each run uses its own schema and DynamoDB tables. Calling the same
 	// reconciler directly makes delivery deterministic and avoids poll delays.
-	storage := newFleetDB(run)
+	storage := newFleetDB(ctx, run)
 	managementCluster := "test-mc-fleet-" + run
 	createTables(dynamoDBCli, managementCluster)
 	reconciler := &controller.ClusterReconciler{
@@ -351,12 +353,21 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 	return outcomes
 }
 
-func newFleetDB(run string) client.Client {
+func newFleetDB(ctx context.Context, run string) client.Client {
+	Expect(run).To(MatchRegexp("^[a-z][a-z0-9_]*$"))
 	schema := "fleet_sim_" + run
-	output, err := runContainerCommand(integrationContainerTool(), 15*time.Second, "exec", "--env", "PGPASSWORD="+postgresPassword, pgContainerName,
-		"psql", "-h", "127.0.0.1", "-U", "test", "-d", "pgruntime_test", "-v", "ON_ERROR_STOP=1", "-c", "CREATE SCHEMA "+schema)
-	Expect(err).NotTo(HaveOccurred(), "%s", output)
-	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: postgresDSN + "&search_path=" + schema})
+	conn, err := pgx.Connect(ctx, postgresDSN)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { Expect(conn.Close(context.Background())).To(Succeed()) }()
+	_, err = conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize())
+	Expect(err).NotTo(HaveOccurred())
+
+	dsn, err := url.Parse(postgresDSN)
+	Expect(err).NotTo(HaveOccurred())
+	query := dsn.Query()
+	query.Set("search_path", schema)
+	dsn.RawQuery = query.Encode()
+	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: dsn.String()})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(closeStorage)
 	return storage
