@@ -54,9 +54,11 @@ The Helm value `upgrades.maxConcurrent` sets the number of simultaneous upgrades
 
 The scheduler waits for placement before admission. Each pass reads the regional fleet to order the queue and find reservations whose cluster UID has disappeared. Each reservation records its management cluster so cleanup can release the correct slot after deletion.
 
-If the scheduler cannot save a waiting pin's queue status, it pauses new admissions on that management cluster for the rest of the pass. It retries from fresh cluster data on the next pass. Existing upgrades and other management clusters continue.
+If the scheduler cannot save the queue status for a pin or an EUS continuation, it pauses new admissions on that management cluster for the rest of the pass. It retries from fresh cluster data on the next pass. Existing upgrades and other management clusters continue.
 
-If two enabled channels list different images for a pinned version, the active upgrade continues and the scheduler sets `seaplane_cluster_upgrade_pin_unknown` to 1. Once the pin resolves to a single image, the scheduler can apply it without another request, reusing the slot if the upgrade is still active.
+If two enabled channels list different images for a pinned version, the active upgrade continues and the scheduler sets `seaplane_cluster_upgrade_pin_unknown` to 1. Once a new pin resolves to a single image, the scheduler can apply it without another request, reusing the slot if the upgrade is still active.
+
+If the active attempt already holds that pin, a catalog change to a different digest for the same version leaves the in-flight target intact. After soak, the pin can trigger another attempt for the new digest. Escalate unexpected digest changes to the release owner and verify the approved image before relying on the version label.
 
 ## Accepted risks
 
@@ -106,6 +108,8 @@ If a HostedCluster is recreated under the same Seaplane Cluster, the operator ca
 The operator marks the retained completion unhealthy when it cannot identify which control plane is current. This stops the scheduler from counting that evidence toward success or soak. A delayed report from an older generation of the same known UID leaves current health intact.
 
 The operator still recognizes the last accepted UID. After a same-second replacement, another report from that UID at its recorded generation can restore the old health and let a soak finish. The ambiguity check alone cannot prove which control plane is live.
+
+The apply acknowledgement also lacks a HostedCluster UID. A replacement can reuse the previous generation number, so an acknowledgement for the replacement can be paired with an older health report during pin-back.
 
 Compare the live HostedCluster UID, creation time and generation with `status.hostedClusterObservation` and the Cluster's `Available` condition. If they disagree, verify the live control-plane release and health with the management cluster owner before relying on the reported soak or approving a rollback.
 
