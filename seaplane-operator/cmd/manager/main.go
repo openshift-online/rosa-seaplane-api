@@ -366,6 +366,10 @@ func (opts regionalUpgrades) register(mgr manager.Manager) error {
 	if err := opts.validateDurations(); err != nil {
 		return err
 	}
+	limit := envInt("MAX_CONCURRENT_UPGRADES", 1)
+	if limit < 1 {
+		return fmt.Errorf("MAX_CONCURRENT_UPGRADES must be positive, got %d", limit)
+	}
 	raw, err := os.ReadFile(opts.catalogPath)
 	if err != nil {
 		return fmt.Errorf("read release catalog: %w", err)
@@ -383,7 +387,7 @@ func (opts regionalUpgrades) register(mgr manager.Manager) error {
 	}
 	// EP1 registers normal upgrades. EOL migration and customer notices are outside EP1.
 	if err := mgr.Add(&controller.UpgradeReconciler{
-		Client: mgr.GetClient(), MaxConcurrent: envInt("MAX_CONCURRENT_UPGRADES", 1),
+		Client: mgr.GetClient(), MaxConcurrent: limit,
 		Interval: time.Minute, MinReady: opts.minReady, SuccessfulTimeout: opts.successfulTimeout,
 		UnhealthyWarnAfter: opts.unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
 	}); err != nil {

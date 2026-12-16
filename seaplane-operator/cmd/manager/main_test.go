@@ -9,6 +9,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
+func TestRegionalUpgradesRejectNonpositiveLimit(t *testing.T) {
+	opts := regionalUpgrades{catalogPath: "catalog.yaml"}
+	for _, limit := range []string{"0", "-1"} {
+		t.Setenv("MAX_CONCURRENT_UPGRADES", limit)
+		if err := opts.register(nil); err == nil || !strings.Contains(err.Error(), "MAX_CONCURRENT_UPGRADES") {
+			t.Fatalf("expected rejection of upgrade limit %s, got %v", limit, err)
+		}
+	}
+}
+
 func TestRegionalUpgradeDurations(t *testing.T) {
 	for _, tc := range []struct {
 		name           string

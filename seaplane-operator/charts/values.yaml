@@ -14,10 +14,10 @@ baseDomain: ""
 # HCP slots per management cluster (required, 1 to 99); must match the MCs' hcp_slot_count.
 hcpSlotCount: 4
 
-# Regional catalog inputs. An empty map leaves the upgrade controllers disabled.
+# An empty map disables the upgrade controllers. An enabled catalog requires a non-empty rules list.
 upgradeReleaseCatalog: {}
 upgrades:
-  # Maximum in-flight upgrades on each management cluster, including soak.
+  # Maximum in-flight upgrades on each management cluster, including soak. Minimum 1.
   maxConcurrent: 1
   # Both durations must be non-negative. Zero skips the soak or reports a stuck upgrade immediately.
   minReadyDuration: 15m
