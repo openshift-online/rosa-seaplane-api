@@ -7,9 +7,9 @@ This procedure uses `4.20.14` as the affected release and `4.20.13` as an exampl
 ## 1. Contain the release
 
 1. Record the affected version, digest, channels and detection time in the incident. Request the Cincinnati graph exclusion through the approved Zero Operator Access (ZOA) Trusted Action. Coordinate the scope with the graph owner because other consumers can share the graph. An alert alone does not block a release.
-2. Stop issuing pins or explicit install overrides to the affected image. Check outstanding requests and existing pins across regions. A pin can still select an excluded release. Escalate any pending override for immediate review through the approved action path.
+2. Stop issuing pins or explicit install overrides to the affected image. For clusters without a channel, also stop legacy creates and release image patches targeting the affected digest. Graph exclusions do not block these paths. Check outstanding requests and existing pins across regions. Escalate any pending override for immediate review through the approved action path.
 3. Verify propagation **in every region and affected channel**. Check that the Channel has `CatalogReady=True`, `status.excludedVersions` includes the bad version and `status.default` selects a safe image or is absent. A source outage can leave the previous default in place.
-4. Record the time each region stopped selecting the bad release. Recheck new installs and reservations made during propagation. If the catalog is stale, a channel still offers the image, or new requests keep targeting it, escalate to the regional operator and release owners. Keep containment open for that region.
+4. Record the time each region stopped selecting the bad release. Recheck new installs, legacy image patches and reservations made during propagation. If the catalog is stale, a channel still offers the image, or new requests keep targeting it, escalate to the regional operator and release owners. Keep containment open for that region.
 
 Use these [operator metrics](../internal/controller/upgrade_metrics.go) in each region to cross-check the Channel records. Missing telemetry leaves containment unverified.
 
@@ -33,6 +33,8 @@ Find clusters where the affected release appears in the pin, reservation, desire
 ## 3. Obtain approval before changing a target
 
 Confirm the proposed patch is safe for these clusters, belongs to the same minor release and resolves to one known image in each region. Escalate cross-minor recovery separately.
+
+For clusters without a channel, escalate to the regional owner for an approved recovery plan. The pin workflow below requires channel enrollment. The same rollback approval applies.
 
 **Approval to exclude a release does not authorize rollback.** The [SRE controls design](https://github.com/openshift-online/rosa-seaplane/blob/main/docs/design/cluster-upgrades.md#sre-controls) uses the ordinary pin Trusted Action for rollback. Until a dedicated action enforces additional approval, record the following in the incident before using the pin action.
 
