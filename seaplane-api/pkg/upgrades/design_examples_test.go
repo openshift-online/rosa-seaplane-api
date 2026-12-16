@@ -113,20 +113,21 @@ func TestUpgradeDesignMatrix(t *testing.T) {
 func matrixSources(t *testing.T, run Run, target api.ChannelRelease) []string {
 	t.Helper()
 	var got []string
-	installs := 0
+	var installs []string
 	for _, pair := range run.Pairs {
 		if pair.To != target {
 			t.Fatalf("pair lost its exact target: %+v", pair)
 		}
 		if pair.FromVersion == "" {
-			installs++
+			installs = append(installs, pair.Region)
 		} else {
 			got = append(got, pair.FromVersion)
 		}
 	}
-	if installs != 1 {
-		t.Fatalf("direct installs = %d, want 1", installs)
+	if !slices.Equal(installs, []string{"east", "west"}) {
+		t.Fatalf("direct install regions = %v, want east and west", installs)
 	}
+	slices.Sort(got)
 	return got
 }
 

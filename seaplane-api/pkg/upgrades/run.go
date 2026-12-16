@@ -74,23 +74,17 @@ func (r Run) resultIndex(results []TestResult) (map[TestPair]bool, error) {
 	if r.ID == "" || r.StartedAt.IsZero() || (r.Kind != NightlyRun && r.Kind != CandidateRun) || r.Target.Image == "" || r.Target.Version == "" {
 		return nil, fmt.Errorf("incomplete CI run")
 	}
-	expected := make(map[TestPair]bool, len(r.Pairs))
-	for _, pair := range r.Pairs {
-		if pair.To != r.Target || expected[pair] {
-			return nil, fmt.Errorf("invalid matrix for CI run %s", r.ID)
-		}
-		expected[pair] = true
-	}
-	if !expected[TestPair{To: r.Target}] {
-		return nil, fmt.Errorf("CI run %s has no direct install", r.ID)
+	expected, err := indexMatrix(r.Pairs, r.Target)
+	if err != nil {
+		return nil, fmt.Errorf("invalid matrix for CI run %s: %w", r.ID, err)
 	}
 	outcomes := make(map[TestPair]bool, len(results))
 	for _, result := range results {
 		if !expected[result.TestPair] {
-			return nil, fmt.Errorf("unexpected pairing from %q for CI run %s", result.FromVersion, r.ID)
+			return nil, fmt.Errorf("unexpected pairing in %q from %q for CI run %s", result.Region, result.FromVersion, r.ID)
 		}
 		if previous, found := outcomes[result.TestPair]; found && previous != result.Passed {
-			return nil, fmt.Errorf("conflicting results from %q for CI run %s", result.FromVersion, r.ID)
+			return nil, fmt.Errorf("conflicting results in %q from %q for CI run %s", result.Region, result.FromVersion, r.ID)
 		}
 		outcomes[result.TestPair] = result.Passed
 	}

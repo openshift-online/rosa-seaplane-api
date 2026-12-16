@@ -37,9 +37,10 @@ func RegionalInventory(region string, clusters []v1.Cluster) Inventory {
 	return result
 }
 
-// TestPair identifies one install or upgrade against a specific target image.
+// TestPair identifies one regional install or upgrade against a specific target image.
 // An empty FromVersion identifies a direct installation.
 type TestPair struct {
+	Region      string            `json:"region"`
 	FromVersion string            `json:"fromVersion,omitempty"`
 	To          v1.ChannelRelease `json:"to"`
 }
@@ -57,41 +58,58 @@ type PromotionEvidence struct {
 	ReleasedAt time.Time `json:"releasedAt"`
 }
 
-// Promotion requires a result for each expected pair, bound to the exact image.
+// indexMatrix validates both one-shot matrices and saved CI run artifacts.
+func indexMatrix(pairs []TestPair, target v1.ChannelRelease) (map[TestPair]bool, error) {
+	if len(pairs) == 0 {
+		return nil, fmt.Errorf("no expected install or upgrade pairs")
+	}
+	expected := make(map[TestPair]bool, len(pairs))
+	for _, pair := range pairs {
+		if pair.Region == "" || pair.To != target || pair.To.Image == "" || expected[pair] {
+			return nil, fmt.Errorf("invalid expected pairing in %q from %q to %q", pair.Region, pair.FromVersion, pair.To.Version)
+		}
+		expected[pair] = true
+	}
+	for _, pair := range pairs {
+		if !expected[TestPair{Region: pair.Region, To: target}] {
+			return nil, fmt.Errorf("no direct install for region %q", pair.Region)
+		}
+	}
+	return expected, nil
+}
+
+// Promotion requires a result for each regional pair, bound to the exact image.
 func Promotion(expected []TestPair, results []TestResult, releasedAt time.Time) (PromotionEvidence, error) {
 	if len(expected) == 0 {
 		return PromotionEvidence{}, fmt.Errorf("no expected install or upgrade pairs")
 	}
 	proof := PromotionEvidence{Image: expected[0].To.Image, ReleasedAt: releasedAt, Passed: true}
-	matrix := make(map[TestPair]struct{}, len(expected))
-	for _, pair := range expected {
-		if _, present := matrix[pair]; present || pair.To != expected[0].To || pair.To.Image == "" {
-			return PromotionEvidence{}, fmt.Errorf("invalid expected pairing from %q to %q", pair.FromVersion, pair.To.Version)
-		}
-		matrix[pair] = struct{}{}
+	matrix, err := indexMatrix(expected, expected[0].To)
+	if err != nil {
+		return PromotionEvidence{}, err
 	}
 	byPair := make(map[TestPair]bool, len(results))
 	for _, result := range results {
-		if _, present := matrix[result.TestPair]; !present {
-			return PromotionEvidence{}, fmt.Errorf("unexpected test result for %q to %q", result.FromVersion, result.To.Version)
+		if !matrix[result.TestPair] {
+			return PromotionEvidence{}, fmt.Errorf("unexpected test result in %q for %q to %q", result.Region, result.FromVersion, result.To.Version)
 		}
 		if _, present := byPair[result.TestPair]; present {
-			return PromotionEvidence{}, fmt.Errorf("duplicate test result for %q to %q", result.FromVersion, result.To.Version)
+			return PromotionEvidence{}, fmt.Errorf("duplicate test result in %q for %q to %q", result.Region, result.FromVersion, result.To.Version)
 		}
 		byPair[result.TestPair] = result.Passed
 	}
 	for _, pair := range expected {
 		passed, present := byPair[pair]
 		if !present {
-			return PromotionEvidence{}, fmt.Errorf("missing test result for %q to %q", pair.FromVersion, pair.To.Version)
+			return PromotionEvidence{}, fmt.Errorf("missing test result in %q for %q to %q", pair.Region, pair.FromVersion, pair.To.Version)
 		}
 		proof.Passed = proof.Passed && passed
 	}
 	return proof, nil
 }
 
-// Matrix deduplicates all regional versions, including pinned versions, and
-// creates the install plus the eligible source-version pairs for a target.
+// Matrix plans an install and each eligible upgrade independently per region.
+// A source that is both running and pinned in one region needs only one result there.
 func Matrix(regions []string, input []Inventory, target v1.ChannelRelease, includePriorMinor bool) ([]TestPair, error) {
 	to, err := version.ParseSemantic(target.Version)
 	if err != nil || target.Image == "" {
@@ -100,13 +118,20 @@ func Matrix(regions []string, input []Inventory, target v1.ChannelRelease, inclu
 	if len(regions) == 0 {
 		return nil, fmt.Errorf("at least one expected region is required")
 	}
-	provided := make(map[string]bool)
-	sources := make(map[string]bool)
-	for _, inventory := range input {
-		if inventory.Region == "" || provided[inventory.Region] {
-			return nil, fmt.Errorf("missing or duplicate inventory region %q", inventory.Region)
+	missing := make(map[string]bool, len(regions))
+	for _, region := range regions {
+		if region == "" || missing[region] {
+			return nil, fmt.Errorf("empty or duplicate expected region %q", region)
 		}
-		provided[inventory.Region] = true
+		missing[region] = true
+	}
+	var pairs []TestPair
+	for _, inventory := range input {
+		if !missing[inventory.Region] {
+			return nil, fmt.Errorf("unexpected or duplicate inventory region %q", inventory.Region)
+		}
+		delete(missing, inventory.Region)
+		pairs = append(pairs, TestPair{Region: inventory.Region, To: target})
 		for _, source := range slices.Concat(inventory.Running, inventory.Pinned) {
 			from, err := version.ParseSemantic(source)
 			if err != nil {
@@ -116,19 +141,17 @@ func Matrix(regions []string, input []Inventory, target v1.ChannelRelease, inclu
 				continue
 			}
 			if from.Minor() == to.Minor() || (includePriorMinor && from.Minor()+1 == to.Minor()) {
-				sources[source] = true
+				pairs = append(pairs, TestPair{Region: inventory.Region, FromVersion: source, To: target})
 			}
 		}
 	}
 	for _, region := range regions {
-		if !provided[region] {
+		if missing[region] {
 			return nil, fmt.Errorf("inventory for %s is missing", region)
 		}
 	}
-	pairs := []TestPair{{To: target}}
-	for source := range sources {
-		pairs = append(pairs, TestPair{FromVersion: source, To: target})
-	}
-	slices.SortFunc(pairs, func(a, b TestPair) int { return cmp.Compare(a.FromVersion, b.FromVersion) })
-	return pairs, nil
+	slices.SortFunc(pairs, func(a, b TestPair) int {
+		return cmp.Or(cmp.Compare(a.Region, b.Region), cmp.Compare(a.FromVersion, b.FromVersion))
+	})
+	return slices.Compact(pairs), nil
 }

@@ -2,6 +2,7 @@ package upgrades
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,30 +28,45 @@ func TestRegionalInventoryDeduplicatesRunningAndPinnedVersions(t *testing.T) {
 func TestMatrixAndPromotionUseAllRegionsAndExactImage(t *testing.T) {
 	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
 	input := []Inventory{
-		{Region: "east", Running: []string{"4.20.15", "4.21.0"}, Pinned: []string{"4.20.13"}},
-		{Region: "west", Running: []string{"4.20.15", "4.21.0"}},
+		{Region: "west", Running: []string{"4.20.15", "4.20.16"}},
+		{Region: "east", Running: []string{"4.20.15", "4.21.0"}, Pinned: []string{"4.20.13", "4.20.15"}},
 	}
 	pairs, err := Matrix([]string{"east", "west"}, input, target, true)
-	if err != nil || len(pairs) != 4 {
-		t.Fatalf("pairs = %+v, err = %v", pairs, err)
+	want := []TestPair{
+		{Region: "east", To: target},
+		{Region: "east", FromVersion: "4.20.13", To: target},
+		{Region: "east", FromVersion: "4.20.15", To: target},
+		{Region: "east", FromVersion: "4.21.0", To: target},
+		{Region: "west", To: target},
+		{Region: "west", FromVersion: "4.20.15", To: target},
+		{Region: "west", FromVersion: "4.20.16", To: target},
+	}
+	if err != nil || !slices.Equal(pairs, want) {
+		t.Fatalf("pairs = %+v, want %+v, err = %v", pairs, want, err)
 	}
 	if _, err := Matrix([]string{"east", "west", "south"}, input, target, true); err == nil {
 		t.Fatal("accepted missing regional inventory")
 	}
 	var results []TestResult
-	for _, pair := range pairs {
+	for _, pair := range want {
 		results = append(results, TestResult{TestPair: pair, Passed: true})
 	}
 	if proof, err := Promotion(pairs, results, time.Now()); err != nil || !proof.Passed || proof.Image != target.Image {
 		t.Fatalf("unexpected evidence %+v: %v", proof, err)
 	}
-	extra := TestResult{TestPair: TestPair{FromVersion: "4.21.99", To: target}, Passed: false}
+	extra := TestResult{TestPair: TestPair{Region: "east", FromVersion: "4.21.99", To: target}, Passed: false}
 	if _, err := Promotion(pairs, append(results, extra), time.Now()); err == nil {
 		t.Fatal("accepted an unexpected failing pairing alongside a complete passing matrix")
 	}
-	results[1].Passed = false
-	if proof, err := Promotion(pairs, results, time.Now()); err != nil || proof.Passed {
-		t.Fatalf("failure should withhold promotion: %+v %v", proof, err)
+	for i := range results {
+		results[i].Passed = false
+		if proof, err := Promotion(pairs, results, time.Now()); err != nil || proof.Passed {
+			t.Fatalf("failure of %+v should withhold promotion: %+v %v", results[i], proof, err)
+		}
+		results[i].Passed = true
+		if _, err := Promotion(pairs, slices.Concat(results[:i], results[i+1:]), time.Now()); err == nil {
+			t.Fatalf("accepted matrix missing %+v", results[i])
+		}
 	}
 	results[1].To.Image = "other"
 	if _, err := Promotion(pairs, results, time.Now()); err == nil {
@@ -58,10 +74,66 @@ func TestMatrixAndPromotionUseAllRegionsAndExactImage(t *testing.T) {
 	}
 }
 
+func TestRegionalRunRequiresSeparateResultsForTheSameVersion(t *testing.T) {
+	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
+	regions := []string{"east", "west"}
+	input := []Inventory{
+		{Region: "east", Running: []string{"4.21.0"}},
+		{Region: "west", Running: []string{"4.21.0"}},
+	}
+	now := time.Now()
+	run, err := StartRun("regional", CandidateRun, now, regions, input, target, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := []TestResult{
+		{TestPair: TestPair{Region: "east", To: target}, Passed: true},
+		{TestPair: TestPair{Region: "west", To: target}, Passed: true},
+		{TestPair: TestPair{Region: "east", FromVersion: "4.21.0", To: target}, Passed: true},
+	}
+	if _, err := run.Record(now, partial); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := run.State(); err != nil || state != RunPending {
+		t.Fatalf("missing western upgrade: state = %s, err = %v", state, err)
+	}
+	if evidence, err := LatestEvidence([]Run{run}); err != nil || len(evidence) != 0 {
+		t.Fatalf("incomplete regional coverage published evidence: %+v, %v", evidence, err)
+	}
+	west := TestResult{TestPair: TestPair{Region: "west", FromVersion: "4.21.0", To: target}, Passed: false}
+	if _, err := run.Record(now, []TestResult{west}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := run.State(); err != nil || state != RunFailed {
+		t.Fatalf("western failure: state = %s, err = %v", state, err)
+	}
+	evidence, err := LatestEvidence([]Run{run})
+	if proof, ok := EvidenceFor(evidence, target); err != nil || !ok || proof.Passed {
+		t.Fatalf("failure in west should block target despite east passing: %+v, %v", evidence, err)
+	}
+}
+
+func TestRegionalRunRejectsIncompleteMatrix(t *testing.T) {
+	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
+	run := Run{ID: "regional", Kind: CandidateRun, Target: target, StartedAt: time.Now()}
+	for name, pairs := range map[string][]TestPair{
+		"missing region":         {{To: target}},
+		"missing west install":   {{Region: "east", To: target}, {Region: "west", FromVersion: "4.21.0", To: target}},
+		"duplicate east install": {{Region: "east", To: target}, {Region: "east", To: target}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run.Pairs = pairs
+			if _, err := run.State(); err == nil {
+				t.Fatalf("accepted invalid matrix %+v", pairs)
+			}
+		})
+	}
+}
+
 func TestRecordRejectsInvalidTerminalFinishTime(t *testing.T) {
 	now := time.Now()
 	target := v1.ChannelRelease{Version: "4.21.1", Image: "target-image"}
-	pair := TestPair{To: target}
+	pair := TestPair{Region: "east", To: target}
 	run := Run{ID: "failed", Kind: NightlyRun, Target: target, StartedAt: now, Pairs: []TestPair{pair}, Results: []TestResult{{TestPair: pair}}}
 	if _, err := run.Record(now, nil); err == nil {
 		t.Fatal("accepted a failed run with no finish time")

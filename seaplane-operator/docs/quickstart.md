@@ -211,6 +211,9 @@ Set `upgrades.unhealthyUpgradeWarnAfter` to control how long an unhealthy cluste
 
 From `seaplane-api`, run `go run ./cmd/upgrade-matrix < input.json`.
 
+Each planned pair and worker result must include a `region`. If you have older run artifacts without regions, regenerate the matrix and rerun those tests to establish regional coverage.
+
 1. Start a run with `runId`, `kind` (`nightly` or `candidate`), `at` (RFC 3339), `regions`, `inventory`, and `target` with `version` and `image`. Set `includePriorMinor` for a Y+1 candidate. Each regional inventory document contains `region`, `running`, and `pinned`. Keep the returned run so its matrix stays fixed.
-2. Record pairing results with `run`, `at`, and `results`. Keep the updated `run` from the response. A failed nightly also returns an OCP `revertRequest` with the run ID for deduplication.
-3. Supply the saved `runs` to produce the evidence document for `evidenceURL`. Only finished runs contribute evidence. The latest finished run for each payload replaces its previous result.
+2. Run a direct install and the listed upgrades in each region. If two regions run the same source version, each needs its own result. Repeated running and pinned versions within a region share a single test.
+3. Record results with `run`, `at`, and `results`. Copy each planned pair, including `region` and the exact target image, and add `passed`. Keep the updated `run` from the response. A failure in any region fails the run immediately. A failed nightly also returns an OCP `revertRequest` with the run ID for deduplication.
+4. Supply the saved `runs` to produce the evidence document for `evidenceURL`. A run can pass only after every region passes all its pairs. Only finished runs contribute evidence. The latest finished run for each payload replaces its previous result.
