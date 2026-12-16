@@ -49,6 +49,25 @@ func TestChannelLessPinCannotDeliverAnImage(t *testing.T) {
 	}
 }
 
+func TestPinDuringPartialRolloutAtEnrollment(t *testing.T) {
+	// A manual rollout to 14 started before enrollment. Version still reports 13.
+	cluster := newExampleCluster("example", exampleChannel, "13")
+	cluster.Status.CompletedRelease = nil
+	pin := exampleRelease("13")
+	cluster.Labels[api.PinVersionLabel] = pin.Version
+	releases := map[string]api.ChannelRelease{pin.Version: pin}
+
+	cluster.Spec.HostedCluster.Release.Image = exampleRelease("14").Image
+	candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch)
+	if candidate == nil || candidate.target != pin || candidate.pin != pin.Version {
+		t.Fatalf("expected a rollback to %s, got %+v", pin.Version, candidate)
+	}
+	cluster.Spec.HostedCluster.Release.Image = pin.Image
+	if candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch); candidate != nil {
+		t.Fatalf("pin already matches the desired image, got %+v", candidate)
+	}
+}
+
 func TestReservationCapacityDocument(t *testing.T) {
 	for _, encoded := range []string{"", "{}", "null", "{"} {
 		t.Run("annotation="+encoded, func(t *testing.T) {

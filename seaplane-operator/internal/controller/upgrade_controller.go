@@ -253,6 +253,20 @@ func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.Channe
 	return targets[cluster.Spec.Channel]
 }
 
+func pinSatisfied(cluster *api.Cluster, pin api.ChannelRelease) bool {
+	if cluster.Status.Version != "" {
+		if cluster.Status.Version != pin.Version {
+			return false
+		}
+		if completed := cluster.Status.CompletedRelease; completed != nil {
+			return completed.Image == pin.Image
+		}
+	}
+	// During a partial rollout, Version can still name the pinned release
+	// while the desired image is moving away from it.
+	return cluster.Spec.HostedCluster.Release.Image == pin.Image
+}
+
 func nextUpgrade(cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, *api.UpgradeQueue) {
 	if placement := cluster.Status.PlacementRef; cluster.Spec.Channel == "" || placement == nil || placement.ManagementCluster == "" {
 		return nil, nil
@@ -262,8 +276,7 @@ func nextUpgrade(cluster *api.Cluster, targets map[string]*api.ChannelRelease, r
 	priority := 0
 	if pin != "" {
 		release := releases[pin]
-		if release.Image == "" || (cluster.Status.Version == "" && release.Image == cluster.Spec.HostedCluster.Release.Image) ||
-			(cluster.Status.Version == release.Version && (cluster.Status.CompletedRelease == nil || cluster.Status.CompletedRelease.Image == release.Image)) {
+		if release.Image == "" || pinSatisfied(cluster, release) {
 			return nil, nil
 		}
 		target = &release
