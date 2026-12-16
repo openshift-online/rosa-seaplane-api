@@ -27,7 +27,7 @@ var _ = Describe("Cluster silence lifecycle", func() {
 
 		By("creating a Cluster CR")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("setting cluster phase to Provisioning")
 		Expect(updateClusterPhase(clusterName, testNS, seaplanev1alpha1.ClusterPhaseProvisioning)).To(Succeed())
@@ -57,7 +57,7 @@ var _ = Describe("Cluster silence lifecycle", func() {
 
 		By("creating a provisioning cluster with an installing silence")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 		Expect(updateClusterPhase(clusterName, testNS, seaplanev1alpha1.ClusterPhaseProvisioning)).To(Succeed())
 
 		Eventually(func(g Gomega) {

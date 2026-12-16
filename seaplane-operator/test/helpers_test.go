@@ -245,7 +245,7 @@ func newTestCluster(name string) *seaplanev1alpha1.Cluster {
 // createTestClusterWithReservation simulates the customer-first DNS workflow:
 // create and await a reservation, copy its published internal HostedCluster
 // name into the Cluster, then bind the reservation to the new Cluster UID.
-func createTestClusterWithReservation(cluster *seaplanev1alpha1.Cluster) error {
+func createTestClusterWithReservation(ctx context.Context, cluster *seaplanev1alpha1.Cluster) error {
 	accountID := cluster.Spec.AccountID
 	if accountID == "" {
 		return fmt.Errorf("test Cluster %s has no account ID", cluster.Name)
@@ -266,14 +266,14 @@ func createTestClusterWithReservation(cluster *seaplanev1alpha1.Cluster) error {
 	if err := k8sClient.Create(ctx, reservation); err != nil {
 		return err
 	}
-	Eventually(func(g Gomega) {
+	Eventually(ctx, func(g Gomega) {
 		var latest seaplanev1alpha1.DNSReservation
 		g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(reservation), &latest)).To(Succeed())
 		g.Expect(latest.Status.Phase).To(Equal(seaplanev1alpha1.DNSReservationPhaseReady))
 		g.Expect(latest.Status.BaseDomain).NotTo(BeEmpty())
 		g.Expect(latest.Status.InternalHostedClusterName).NotTo(BeEmpty())
 		*reservation = latest
-	}).Should(Succeed())
+	}).WithTimeout(30 * time.Second).Should(Succeed())
 
 	cluster.Spec.DNSReservationID = string(reservation.UID)
 	cluster.Spec.HostedClusterName = reservation.Status.InternalHostedClusterName

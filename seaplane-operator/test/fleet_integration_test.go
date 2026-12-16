@@ -41,7 +41,7 @@ var _ = Describe("Fleet simulation", func() {
 		cluster := newTestCluster("simulated-hcp")
 		cluster.Spec.Channel = "stable-4.20"
 		cluster.Spec.HostedCluster.Release.Image = images[initialFleetVersion]
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(specCtx, cluster)).To(Succeed())
 
 		sim := newHostedFleetSimulator(dynamoDBCli, mc, versions)
 		mock := sim.AddCluster(string(cluster.UID), fleetBehavior(fixture))
@@ -265,7 +265,7 @@ func readSimulatedHostedCluster(ctx context.Context, managementCluster, readID s
 	return &hosted
 }
 
-func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPhase]int {
+func replayMixedFleet(ctx context.Context, count int, run string) []map[string]hostedPhase {
 	start := time.Now()
 	lastStep := "setup"
 	var sim *hostedFleetSimulator
@@ -319,7 +319,8 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 	// First pass adds the Cluster finalizers; the baseline step renders desires.
 	reconcileSimulatedFleet(ctx, reconciler, keys, "initial finalizers")
 	acknowledged := make(map[string]string)
-	var outcomes []map[hostedPhase]int
+	var totals []map[hostedPhase]int
+	var outcomes []map[string]hostedPhase
 	for index, step := range fixture.Steps {
 		lastStep = step.Name
 		By(fmt.Sprintf("replaying %s for %d clusters", step.Name, count))
@@ -345,10 +346,12 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 		}
 		Expect(sim.Advance(ctx, advanceBy)).To(Succeed(), "advance clock at %s", step.Name)
 		reconcileSimulatedFleet(ctx, reconciler, keys, step.Name+" status")
-		outcomes = append(outcomes, fleetOutcomes(ctx, storage, sim, count, step.Name))
+		phases, counts := fleetOutcomes(ctx, storage, sim, count, step.Name)
+		outcomes = append(outcomes, phases)
+		totals = append(totals, counts)
 	}
 	group := count / 5
-	Expect(outcomes).To(Equal([]map[hostedPhase]int{
+	Expect(totals).To(Equal([]map[hostedPhase]int{
 		{hostedCompleted: count},
 		{hostedProgressing: count},
 		{hostedCompleted: 2 * group, hostedProgressing: 2 * group, hostedFailed: group},
@@ -442,11 +445,12 @@ func reconcileSimulatedFleet(ctx context.Context, reconciler *controller.Cluster
 	}
 }
 
-func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulator, count int, step string) map[hostedPhase]int {
+func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulator, count int, step string) (map[string]hostedPhase, map[hostedPhase]int) {
 	var fleet seaplanev1alpha1.ClusterList
 	Expect(c.List(ctx, &fleet)).To(Succeed())
 	Expect(fleet.Items).To(HaveLen(count))
 	counts := make(map[hostedPhase]int)
+	phases := make(map[string]hostedPhase, count)
 	for _, cluster := range fleet.Items {
 		mock := sim.Clusters[string(cluster.UID)]
 		Expect(mock.Hosted).NotTo(BeNil(), "%s: no HostedCluster attempt for %s", step, cluster.Name)
@@ -461,9 +465,10 @@ func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulat
 		}
 		wantDegraded := meta.IsStatusConditionTrue(mock.Hosted.Status.Conditions, "Degraded")
 		Expect(meta.IsStatusConditionTrue(cluster.Status.Conditions, "Degraded")).To(Equal(wantDegraded), "%s: health of %s", step, cluster.Name)
-		counts[hostedPhase(status.Reason)]++
+		phases[cluster.Name] = hostedPhase(status.Reason)
+		counts[phases[cluster.Name]]++
 	}
-	return counts
+	return phases, counts
 }
 
 func assertFixtureInputs(ctx context.Context, replay *fleetFixtureReplay, step string, c client.Client, pinTarget client.ObjectKey) {
