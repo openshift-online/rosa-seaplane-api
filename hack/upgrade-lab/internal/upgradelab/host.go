@@ -2,6 +2,7 @@ package upgradelab
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 )
 
+const csrfHeader = "X-Lab-CSRF-Token"
+
 // labHost serves the same address across runs. Reset prepares isolated
 // storage before replacing the active run, so a failed start preserves it.
 type labHost struct {
@@ -20,6 +23,7 @@ type labHost struct {
 	address   string
 	engine    string
 	logger    *slog.Logger
+	csrfToken string
 	requests  sync.RWMutex
 	active    atomic.Pointer[labRun]
 	resetting atomic.Bool
@@ -125,7 +129,9 @@ func (run *labRun) close() {
 		case <-time.After(5 * time.Second):
 		}
 	}
-	_ = run.lab.monitor.scraper.Close()
+	if err := run.lab.monitor.scraper.Close(); err != nil {
+		run.services.logger.Warn("Close lab metrics server", "error", err)
+	}
 	run.services.close()
 }
 
@@ -146,6 +152,14 @@ func (h *labHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
+	// The host and token survive a reset. Check all writes before dispatching reset.
+	if r.Method == http.MethodGet && r.URL.Path == "/lab/state" {
+		w.Header().Set(csrfHeader, h.csrfToken)
+	}
+	if r.Method == http.MethodPost && (h.csrfToken == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(h.csrfToken)) != 1) {
+		http.Error(w, "invalid lab token, refresh the page", http.StatusForbidden)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/lab/reset" {
 		h.reset(w, r)
 		return

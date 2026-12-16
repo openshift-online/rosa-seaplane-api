@@ -117,7 +117,10 @@ func (l *lab) tick(ctx context.Context, advance bool) {
 	defer cancel()
 	l.runError = ""
 	if l.nextPublish.IsZero() || !l.sim.Clock.Now().Before(l.nextPublish) {
-		l.publishChannels(ctx)
+		if err := l.publishChannels(ctx); err != nil {
+			// Keep the simulator running so the user can restore an offline source.
+			l.sourceError = err.Error()
+		}
 	}
 	if !advance {
 		l.updateView(ctx)
@@ -131,13 +134,11 @@ func (l *lab) tick(ctx context.Context, advance bool) {
 	l.updateView(ctx)
 }
 
-func (l *lab) publishChannels(ctx context.Context) {
+func (l *lab) publishChannels(ctx context.Context) error {
 	l.sourceError = ""
-	if err := l.publisher.Reconcile(ctx); err != nil {
-		l.sourceError = err.Error()
-	}
 	l.nextPublish = l.sim.Clock.Now().Add(5 * time.Second)
 	l.ready = true
+	return l.publisher.Reconcile(ctx)
 }
 
 func (l *lab) driveControllers(ctx context.Context) error {

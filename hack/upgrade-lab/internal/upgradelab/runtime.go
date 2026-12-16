@@ -2,6 +2,7 @@ package upgradelab
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,12 +55,20 @@ func (m labManager) GetControllerOptions() config.Controller {
 
 // Run starts the loopback-only lab and isolated local storage.
 func Run(ctx context.Context, listener net.Listener, engine string, logger *slog.Logger) error {
-	defer listener.Close()
+	// Serve takes ownership of the listener once startup succeeds.
+	serving := false
+	defer func() {
+		if !serving {
+			if err := listener.Close(); err != nil {
+				logger.Warn("Close lab listener", "error", err)
+			}
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	host := &labHost{
 		ctx: ctx, address: listener.Addr().String(), engine: engine, logger: logger,
-		failures: make(chan runFailure, 2),
+		failures: make(chan runFailure, 2), csrfToken: rand.Text(),
 	}
 	logger.Info("Starting lab Postgres and DynamoDB Local")
 	run, err := host.prepare(ctx)
@@ -79,13 +88,17 @@ func Run(ctx context.Context, listener net.Listener, engine string, logger *slog
 		Handler: host, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 80 * time.Second,
 	}
 	serverResult := make(chan error, 1)
+	serving = true
 	go func() { serverResult <- server.Serve(listener) }()
 	defer func() {
 		cancel()
 		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
 		if err := server.Shutdown(shutdown); err != nil {
-			_ = server.Close()
+			logger.Warn("Shut down lab server", "error", err)
+			if err := server.Close(); err != nil {
+				logger.Warn("Force close lab server", "error", err)
+			}
 		}
 		host.close()
 	}()

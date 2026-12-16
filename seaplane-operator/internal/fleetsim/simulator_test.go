@@ -40,7 +40,11 @@ func stubDynamo(t *testing.T, handler func(string, dynamoRequest) (int, any)) *d
 	return dynamodb.New(dynamodb.Options{
 		Region: "us-east-1", Credentials: aws.AnonymousCredentials{}, Retryer: aws.NopRetryer{},
 		HTTPClient: dynamoHTTPFunc(func(r *http.Request) (*http.Response, error) {
-			defer func() { _ = r.Body.Close() }()
+			defer func() {
+				if err := r.Body.Close(); err != nil {
+					t.Errorf("close simulated DynamoDB request: %v", err)
+				}
+			}()
 			var input dynamoRequest
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Fatal(err)

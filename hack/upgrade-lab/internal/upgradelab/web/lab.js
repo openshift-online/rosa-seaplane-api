@@ -18,12 +18,16 @@ let toastTimer;
 let detailSignature = "";
 let stateRequest = 0;
 let renderedRequest = 0;
+let csrfToken = "";
+let provisioning = false;
 let provisionDefault;
 let resetting = false;
 let monitoringRequest = 0;
 let alertSignature = "";
 let metricSignature = "";
 let rolloutSignature = "";
+let policySignature = "";
+let policyDirty = false;
 let metrics = [];
 
 function el(tag, value = "", className = "") {
@@ -79,7 +83,7 @@ function notify(message, failed = false) {
 async function request(path, data) {
   const options = data === undefined ? {} : {
     method: "POST",
-    headers: {"Content-Type": "application/json"},
+    headers: {"Content-Type": "application/json", "X-Lab-CSRF-Token": csrfToken},
     body: JSON.stringify(data),
   };
   const response = await fetch(path, options);
@@ -89,6 +93,7 @@ async function request(path, data) {
     try { message = JSON.parse(body).error || body; } catch { /* plain HTTP error */ }
     throw new Error(message.trim() || response.statusText);
   }
+  if (path === "/lab/state") csrfToken = response.headers.get("X-Lab-CSRF-Token") || "";
   return response.json();
 }
 
@@ -128,11 +133,17 @@ async function refreshState() {
     provisionDefault = undefined;
     alertSignature = metricSignature = "";
     rolloutSignature = "";
+    policySignature = "";
+    policyDirty = false;
     if ($("details").open) $("details").close();
     if ($("timing").open) $("timing").close();
   }
   state = {...next, channels: next.channels || [], clusters: next.clusters || [], policies: next.policies || {}};
   renderState();
+}
+
+function updateProvisionButton() {
+  $("provision").querySelector("button").disabled = provisioning || !state.ready || state.replaying > 0;
 }
 
 function renderState() {
@@ -161,7 +172,7 @@ function renderState() {
     provisionDefault = state.settings.defaultProvisionCount;
     count.value = provisionDefault;
   }
-  $("provision").querySelector("button").disabled = !state.ready || state.replaying > 0;
+  updateProvisionButton();
   timingForm.querySelector("button").disabled = !state.ready;
   $("policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
   $("rollout-policy").querySelector("button").disabled = !state.ready || state.replaying > 0;
@@ -173,7 +184,7 @@ function renderState() {
   if (currentTab === "fleet") drawFleet();
   if (currentTab === "gitops") {
     loadRolloutPolicy();
-    drawPublication();
+    loadPolicy();
   }
   if ($("details").open) drawDetails();
 }
@@ -422,13 +433,18 @@ function loadPolicy() {
   const channel = $("policy-channel").value;
   const policy = state.policies[channel];
   if (!policy) return;
+  drawPublication();
+  const signature = JSON.stringify([channel, policy]);
+  if (signature === policySignature) return;
+  if (policyDirty) notify("The channel policy changed. The form now shows the latest settings.");
+  policyDirty = false;
+  policySignature = signature;
   const form = $("policy").elements;
   form.allowed.checked = policy.allowed;
   form.closed.checked = policy.installsClosed;
   form.minVersion.value = policy.minVersion;
   form.featureGates.value = policy.featureGates?.join(", ") || "";
   form.acks.value = policy.acknowledgements?.join(", ") || "";
-  drawPublication();
 }
 
 function drawPublication() {
@@ -581,7 +597,11 @@ $("cluster-filter").addEventListener("input", drawFleet);
 $("release-channel").addEventListener("change", loadReleases);
 $("release-filter").addEventListener("input", drawReleases);
 $("release-targets").addEventListener("change", () => suggestReleaseVersion($("release-channel").value));
-$("policy-channel").addEventListener("change", loadPolicy);
+$("policy-channel").addEventListener("change", () => {
+  policyDirty = false;
+  loadPolicy();
+});
+$("policy").addEventListener("input", () => { policyDirty = true; });
 $("metric-filter").addEventListener("input", drawMetrics);
 $("clock-toggle").addEventListener("click", () => clockChange(state.paused ? "run" : "pause"));
 $("clock-step").addEventListener("click", () => clockChange("step"));
@@ -627,10 +647,18 @@ $("scenario-file").addEventListener("change", async event => {
   event.target.value = "";
 });
 
-$("provision").addEventListener("submit", event => {
+$("provision").addEventListener("submit", async event => {
   event.preventDefault();
+  if (provisioning || !state.ready || state.replaying > 0) return;
   const form = event.target.elements;
-  perform({kind: "provision", channel: form.channel.value, count: Number(form.count.value)}, event.submitter);
+  provisioning = true;
+  updateProvisionButton();
+  try {
+    await perform({kind: "provision", channel: form.channel.value, count: Number(form.count.value)});
+  } finally {
+    provisioning = false;
+    updateProvisionButton();
+  }
 });
 $("source-mode").addEventListener("submit", event => {
   event.preventDefault();
@@ -656,6 +684,7 @@ $("new-release").addEventListener("submit", async event => {
 $("policy").addEventListener("submit", event => {
   event.preventDefault();
   const form = event.target.elements;
+  policyDirty = false;
   perform({kind: "gitops", channel: $("policy-channel").value, policy: {
     allowed: form.allowed.checked, installsClosed: form.closed.checked,
     minVersion: form.minVersion.value.trim(), featureGates: csv(form.featureGates.value), acknowledgements: csv(form.acks.value),
@@ -699,11 +728,7 @@ $("delete-cluster").addEventListener("click", async () => {
 
 async function poll() {
   try {
-    const wasReady = state.ready;
     await refreshState();
-    if (state.ready && !wasReady) {
-      if (currentTab === "gitops") loadPolicy();
-    }
     if (currentTab === "cincinnati" && state.ready) await loadReleases();
     if (currentTab === "observability") await loadMonitoring();
   } catch {

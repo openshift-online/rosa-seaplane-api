@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -98,12 +99,11 @@ func newSources() (*sources, map[string]string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer file.Close()
 	var seed struct {
 		CapturedAt time.Time        `json:"capturedAt"`
 		Graphs     map[string]graph `json:"graphs"`
 	}
-	if err := json.NewDecoder(file).Decode(&seed); err != nil {
+	if err := errors.Join(json.NewDecoder(file).Decode(&seed), file.Close()); err != nil {
 		return nil, nil, err
 	}
 	s := &sources{
@@ -158,27 +158,35 @@ func (s *sources) seedReleaseListingHistory(ctx context.Context, db client.Clien
 func evidenceKey(node graphNode) string { return node.Version + "@" + node.Image }
 
 func belongsTo(name string, node graphNode) bool {
+	return channelVersion(name, node) != nil
+}
+
+func channelVersion(name string, node graphNode) *version.Version {
 	_, major, minor, _ := api.ChannelMinor(name)
 	v, err := version.ParseSemantic(node.Version)
 	if err != nil || v.Major() != uint(major) || v.Minor() != uint(minor) {
-		return false
+		return nil
 	}
 	metadata := node.Metadata[membershipKey]
-	return metadata == "" || slices.ContainsFunc(strings.Split(metadata, ","), func(value string) bool {
+	if metadata == "" || slices.ContainsFunc(strings.Split(metadata, ","), func(value string) bool {
 		return strings.TrimSpace(value) == name
-	})
+	}) {
+		return v
+	}
+	return nil
 }
 
 func (s *sources) releases(name string) []graphNode {
 	var nodes []graphNode
+	versions := make(map[string]*version.Version)
 	for _, node := range s.graphs[name].Nodes {
-		if belongsTo(name, node) {
+		if v := channelVersion(name, node); v != nil {
+			versions[node.Version] = v
 			nodes = append(nodes, node)
 		}
 	}
 	slices.SortFunc(nodes, func(a, b graphNode) int {
-		av, _ := version.ParseSemantic(a.Version)
-		bv, _ := version.ParseSemantic(b.Version)
+		av, bv := versions[a.Version], versions[b.Version]
 		if av.LessThan(bv) {
 			return 1
 		}
@@ -219,7 +227,11 @@ func (s *sources) publish() error {
 			next.outages[name] = true
 		case "unlisted":
 		default:
-			raw, err := json.Marshal(s.editedGraph(name))
+			edited, err := s.editedGraph(name)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(edited)
 			if err != nil {
 				return err
 			}
@@ -230,7 +242,7 @@ func (s *sources) publish() error {
 	return nil
 }
 
-func (s *sources) editedGraph(name string) graph {
+func (s *sources) editedGraph(name string) (graph, error) {
 	result := s.graphs[name]
 	var exclusions []map[string]string
 	_, major, minor, _ := api.ChannelMinor(name)
@@ -241,13 +253,16 @@ func (s *sources) editedGraph(name string) graph {
 		}
 	}
 	if len(exclusions) > 0 {
-		group, _ := json.Marshal(map[string]any{
+		group, err := json.Marshal(map[string]any{
 			"edges": exclusions,
 			"risks": []any{map[string]any{"name": "UpgradeLabExclusion", "matchingRules": []any{map[string]string{"type": "Always"}}}},
 		})
+		if err != nil {
+			return graph{}, fmt.Errorf("encode exclusions for %s: %w", name, err)
+		}
 		result.Conditional = append(slices.Clone(result.Conditional), group)
 	}
-	return result
+	return result, nil
 }
 
 func (s *sources) catalog(base string, now time.Time) (*controller.ReleaseCatalog, error) {
@@ -289,6 +304,5 @@ func (s *sources) serveGraph(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(raw)
+	writeJSON(w, http.StatusOK, raw)
 }

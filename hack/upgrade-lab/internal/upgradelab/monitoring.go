@@ -75,9 +75,8 @@ func startMonitoring(ctx context.Context, services *localServices, metrics http.
 	}()
 	m := &labMonitor{client: &http.Client{Timeout: 3 * time.Second}, scraper: server}
 	if err := m.startPrometheus(startup, services, listener.Addr().String()); err != nil {
-		_ = server.Close()
-		_ = listener.Close()
-		return nil, errors.Join(err, context.Cause(startup))
+		// Serve owns the listener, even if shutdown races with startup.
+		return nil, errors.Join(err, context.Cause(startup), server.Close())
 	}
 	return m, nil
 }
@@ -94,10 +93,12 @@ func (m *labMonitor) startPrometheus(ctx context.Context, services *localService
 			return err
 		}
 		endpoint = listener.Addr().String()
-		_ = listener.Close()
+		if err := listener.Close(); err != nil {
+			return fmt.Errorf("release Prometheus port: %w", err)
+		}
 		args := append([]string{"--network=host"}, prometheusArgs(scrapeAddress, endpoint)...)
 		if err := services.startContainer(ctx, name, args...); err != nil {
-			return err
+			return fmt.Errorf("start Prometheus with host networking on %s: %w", services.engine, err)
 		}
 	} else {
 		_, port, err := net.SplitHostPort(scrapeAddress)
@@ -119,7 +120,7 @@ func (m *labMonitor) startPrometheus(ctx context.Context, services *localService
 	if err := waitReady(readyCtx, func(ctx context.Context) error {
 		return m.get(ctx, "/api/v1/alerts", nil)
 	}); err != nil {
-		return fmt.Errorf("wait for Prometheus rules: %w", err)
+		return prometheusStartupError(services.engine, "rules", err)
 	}
 	if err := waitReady(readyCtx, func(ctx context.Context) error {
 		result, err := m.query(ctx, `up{job="upgrade-lab"} == 1`)
@@ -128,9 +129,16 @@ func (m *labMonitor) startPrometheus(ctx context.Context, services *localService
 		}
 		return err
 	}); err != nil {
-		return fmt.Errorf("wait for Prometheus scrape: %w", err)
+		return prometheusStartupError(services.engine, "scrape", err)
 	}
 	return nil
+}
+
+func prometheusStartupError(engine, step string, err error) error {
+	if runtime.GOOS == "linux" {
+		return fmt.Errorf("wait for Prometheus %s (check that %s supports host networking and can reach host loopback): %w", step, engine, err)
+	}
+	return fmt.Errorf("wait for Prometheus %s: %w", step, err)
 }
 
 func prometheusArgs(scrapeAddress, listenAddress string) []string {
@@ -151,7 +159,7 @@ exec /bin/prometheus --config.file=/tmp/upgrade-lab.yml --storage.tsdb.path=/pro
 	return []string{"--entrypoint", "/bin/sh", prometheusImage, "-ec", start, "upgrade-lab", config, upgradeAlertRules, listenAddress}
 }
 
-func (m *labMonitor) get(ctx context.Context, path string, result any) error {
+func (m *labMonitor) get(ctx context.Context, path string, result any) (retErr error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url+path, nil)
 	if err != nil {
 		return err
@@ -160,7 +168,7 @@ func (m *labMonitor) get(ctx context.Context, path string, result any) error {
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { retErr = errors.Join(retErr, response.Body.Close()) }()
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("query returned HTTP %d", response.StatusCode)
 	}
@@ -217,7 +225,11 @@ func (m *labMonitor) updateAlerts(now time.Time, alerts []monitoredAlert, err er
 	active := make(map[string]monitoredAlert, len(alerts))
 	for _, alert := range alerts {
 		// Prometheus identifies an alert instance by its label set.
-		key, _ := json.Marshal(alert.Labels)
+		key, err := json.Marshal(alert.Labels)
+		if err != nil {
+			m.alertError = fmt.Sprintf("encode alert labels: %v", err)
+			return
+		}
 		active[string(key)] = alert
 	}
 	for key, previous := range m.active {

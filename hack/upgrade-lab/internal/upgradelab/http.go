@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"slices"
@@ -47,9 +48,21 @@ func (l *lab) serveMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func respond(w http.ResponseWriter, code int, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		slog.Error("Encode lab response", "error", err)
+		http.Error(w, "could not encode lab response", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, code, raw)
+}
+
+func writeJSON(w http.ResponseWriter, code int, raw []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(data)
+	if _, err := w.Write(raw); err != nil {
+		slog.Warn("Write lab response", "status", code, "error", err)
+	}
 }
 
 func reject(w http.ResponseWriter, code int, err error) {
@@ -175,9 +188,8 @@ func (l *lab) exportScenario(w http.ResponseWriter, _ *http.Request) {
 		reject(w, http.StatusUnprocessableEntity, fmt.Errorf("scenario exceeds the replay upload size limit"))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="upgrade-lab-scenario.json"`)
-	_, _ = w.Write(encoded)
+	writeJSON(w, http.StatusOK, encoded)
 }
 
 func (l *lab) importScenario(w http.ResponseWriter, r *http.Request) {

@@ -110,8 +110,11 @@ func (l *lab) advanceDate(ctx context.Context, days int) (string, error) {
 		return "", fmt.Errorf("the catalog date is outside the supported range")
 	}
 	// Let the catalog observe a just-published release before aging it.
-	if !l.sim.Clock.Now().Before(l.nextPublish) {
-		l.publishChannels(ctx)
+	if l.sourceError != "" || !l.sim.Clock.Now().Before(l.nextPublish) {
+		if err := l.publishChannels(ctx); err != nil {
+			l.sourceError = err.Error()
+			return "", fmt.Errorf("cannot advance the catalog date: %w", err)
+		}
 	}
 	l.calendarDays += days
 	l.nextPublish = l.sim.Clock.Now()

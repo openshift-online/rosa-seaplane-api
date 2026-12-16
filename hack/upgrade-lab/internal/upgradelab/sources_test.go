@@ -14,6 +14,18 @@ import (
 
 const seedChannel = "stable-4.20"
 
+func TestReleasesSortValidChannelVersions(t *testing.T) {
+	s := sources{graphs: map[string]graph{seedChannel: {Nodes: []graphNode{
+		{Version: "4.20.9"}, {Version: "invalid"}, {Version: "4.21.1"},
+		{Version: "4.20.10", Image: "b"}, {Version: "4.20.10", Image: "a"},
+		{Version: "4.20.11", Metadata: map[string]string{membershipKey: "fast-4.20"}},
+	}}}}
+	got := s.releases(seedChannel)
+	if len(got) != 3 || got[0].Image != "a" || got[1].Image != "b" || got[2].Version != "4.20.9" {
+		t.Fatalf("unexpected releases: %+v", got)
+	}
+}
+
 func TestSeedAndEvidence(t *testing.T) {
 	s, _, err := newSources()
 	if err != nil {

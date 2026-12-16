@@ -14,6 +14,39 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+func TestAdvanceDateRequiresSuccessfulPublication(t *testing.T) {
+	l := newHTTPTestLab(t)
+	handler := l.routes()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	start := l.catalogNow()
+	catalog, err := l.source.catalog(server.URL, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.publisher = controller.ChannelReconciler{Client: l.client, Catalog: catalog, Clock: l.catalogNow}
+	setMode := func(mode string) {
+		t.Helper()
+		if _, err := l.perform(t.Context(), action{Kind: "channel-source", Channel: seedChannel, Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setMode("offline")
+	const body = `{"kind":"advance-date","days":2}`
+	// A second submission before the next scheduled publish must also fail.
+	for range 2 {
+		labRequest(t, handler, http.MethodPost, "/lab/action", body, http.StatusUnprocessableEntity)
+		if !l.catalogNow().Equal(start) || len(l.actions) != 0 || l.sourceError == "" {
+			t.Fatal("failed publication should keep the date and replay history unchanged")
+		}
+	}
+	setMode("online")
+	labRequest(t, handler, http.MethodPost, "/lab/action", body, http.StatusOK)
+	if !l.catalogNow().Equal(start.AddDate(0, 0, 2)) || len(l.actions) != 1 || l.sourceError != "" {
+		t.Fatal("expected exactly one advance after recovery")
+	}
+}
+
 func TestAdvanceDateAgesNewlyListedRelease(t *testing.T) {
 	s, versions, err := newSources()
 	if err != nil {
@@ -210,10 +243,11 @@ func TestTimingSettingsWithoutProvisionCountPreserveDefault(t *testing.T) {
 }
 
 func TestResetRequiresConfirmation(t *testing.T) {
-	host := &labHost{address: "127.0.0.1:8086"}
+	host := &labHost{address: "127.0.0.1:8086", csrfToken: "test-token"}
 	run := &labRun{}
 	host.active.Store(run)
 	request := httptest.NewRequest(http.MethodPost, host.base()+"/lab/reset", strings.NewReader(`{"confirmed":false}`))
+	request.Header.Set(csrfHeader, host.csrfToken)
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, request)

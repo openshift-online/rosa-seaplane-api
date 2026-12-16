@@ -132,6 +132,12 @@ the real regional reconcilers. The simulator reports HostedCluster status
 through DynamoDB. Stop the binary with Ctrl+C to remove its containers.
 Choose a different port with `make upgrade-lab UPGRADE_LAB_PORT=8087`.
 
+On Linux, Prometheus uses host networking to scrape metrics on the host's
+loopback address. Enable host networking in your container engine if needed.
+If you script lab requests, read the `X-Lab-CSRF-Token` header from
+`GET /lab/state` and send it on each JSON POST. The token survives a run reset
+and changes when you restart the lab process.
+
 1. In **Fleet**, provision 20 clusters on `stable-4.20` and wait for them to install.
 2. Select a cluster and arm a failure on its next upgrade.
 3. In **Cincinnati & CI**, open **Add a release** and click **Add & publish**.

@@ -28,7 +28,8 @@ func newHTTPTestLab(t *testing.T) *lab {
 	}
 	return &lab{
 		source: source, sim: fleetsim.New(nil, "", versions, source.capturedAt), started: source.capturedAt,
-		settings: defaultSettings(), ready: true, client: fake.NewClientBuilder().WithScheme(scheme).Build(),
+		settings: defaultSettings(), ready: true,
+		client:    fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&api.Channel{}).Build(),
 		timelines: make(map[string][]timelineEvent), previous: make(map[string]string),
 	}
 }
@@ -52,6 +53,48 @@ func parseResponse[T any](t *testing.T, response *httptest.ResponseRecorder) T {
 		t.Fatalf("decode response %s: %v", response.Body, err)
 	}
 	return body
+}
+
+func TestLabHostProtectsAllWrites(t *testing.T) {
+	host := &labHost{address: "127.0.0.1:8086", csrfToken: "test-token"}
+	host.active.Store(&labRun{handler: newHTTPTestLab(t).routes()})
+	state := labRequest(t, host, http.MethodGet, host.base()+"/lab/state", "", http.StatusOK)
+	token := state.Header().Get(csrfHeader)
+	if token != host.csrfToken || state.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("state must provide a non-cacheable token")
+	}
+	for _, path := range []string{"/lab/action", "/lab/clock", "/lab/scenario", "/lab/reset"} {
+		t.Run(path, func(t *testing.T) {
+			for _, test := range []struct {
+				token, origin string
+				want          int
+			}{
+				{"", host.base(), http.StatusForbidden},
+				{"wrong", "", http.StatusForbidden},
+				{token, "https://example.invalid", http.StatusForbidden},
+				// With the correct token the handler can reject the invalid JSON.
+				{token, host.base(), http.StatusBadRequest},
+			} {
+				r := httptest.NewRequest(http.MethodPost, host.base()+path, strings.NewReader("{"))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Origin", test.origin)
+				r.Header.Set(csrfHeader, test.token)
+				w := httptest.NewRecorder()
+				host.ServeHTTP(w, r)
+				if w.Code != test.want {
+					t.Errorf("got HTTP %d, want %d", w.Code, test.want)
+				}
+			}
+		})
+	}
+}
+
+func TestLabResponseEncodingFailure(t *testing.T) {
+	w := httptest.NewRecorder()
+	respond(w, http.StatusOK, make(chan int))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("committed HTTP %d before encoding succeeded", w.Code)
+	}
 }
 
 func TestLabScenarioExportAndReplay(t *testing.T) {
