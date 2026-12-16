@@ -60,6 +60,12 @@ If two enabled channels list different images for a pinned version, the active u
 
 ## Accepted risks
 
+### A node pool can appear after the worker version check
+
+Before reserving a minor upgrade, the scheduler checks the versions of the cluster's current node pools. A pool created after that check can have an unknown or incompatible version when the control plane starts moving. The same gap exists if an interrupted delivery resumes from a stored reservation. Creating a pool and reserving an upgrade are independent writes.
+
+Avoid adding pools during a minor move. If the operations overlap, check the new pool's actual worker version against the target minor before proceeding with another leg. Preventing the race requires coordinating pool creation with upgrade admission.
+
 ### An automatic upgrade can start after upgrades are disabled
 
 The scheduler reserves a slot and records `TargetedForUpgrade` in separate writes. If a customer sets `spec.disableUpgrades` after the scheduler selects a cluster, the scheduler can still reserve a slot. The status write can then fail because the cluster changed. On the next pass, the scheduler can use the saved reservation to start that upgrade even though automatic upgrades are disabled.
@@ -93,7 +99,9 @@ If a HostedCluster is recreated under the same Seaplane Cluster, the operator ca
 - The two HostedClusters have different UIDs but the same creation timestamp down to the second. The operator cannot tell which UID is newer.
 - During rollout, the Cluster has no `status.hostedClusterObservation` yet. The replacement's generation can be lower than the generation recorded in the previous `Available` condition.
 
-Compare the live HostedCluster UID, creation time and generation with `status.hostedClusterObservation` and the Cluster's `Available` condition. If they disagree, verify the live control-plane release and health with the management cluster owner before relying on the reported soak or approving a rollback. A delayed report from the previous UID can look like a replacement, so accepting any UID change would also admit stale health.
+The operator marks the retained completion unhealthy when it cannot identify which control plane is current. This stops the scheduler from counting that evidence toward success or soak. A delayed report from an older generation of the same known UID leaves current health intact.
+
+Compare the live HostedCluster UID, creation time and generation with `status.hostedClusterObservation` and the Cluster's `Available` condition. If they disagree, verify the live control-plane release and health with the management cluster owner before relying on the reported soak or approving a rollback.
 
 ### A transient read failure can interrupt a healthy soak
 
@@ -145,7 +153,7 @@ Run the Default Z table, lifecycle timelines, and randomized invariants without 
 go test -race -count=1 -v ./internal/controller -run '^TestUpgradeDesign'
 ```
 
-The tests read `cluster-upgrades-examples.md` from the sibling design worktree when it is available. Set `SEAPLANE_UPGRADE_EXAMPLES` to an absolute path for another checkout. Standalone runs use the table [snapshot](../internal/controller/testdata/cluster-upgrades-examples.md). Update that snapshot when the design tables change.
+Tests use the checked-in [table snapshot](../internal/controller/testdata/cluster-upgrades-examples.md) by default. To run against a working design and compare its tables with the snapshot, set `SEAPLANE_UPGRADE_EXAMPLES` to the absolute path of `cluster-upgrades-examples.md`. Update the snapshot when the design tables change.
 
 Each numbered Default Z row is a subtest. Each timeline checks every checkpoint against the live reconciler's persisted conditions, desired image, reservations, and metrics. The suite also checks the rules on seeded scenarios.
 
