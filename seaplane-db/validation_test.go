@@ -152,15 +152,19 @@ func TestStorageValidation_EmbeddedCRDs(t *testing.T) {
 
 	pool, err := pgxpool.New(ctx, db.ConnStr)
 	require.NoError(t, err)
-	defer pool.Close()
+	// Register pool.Close first so LIFO t.Cleanup runs DELETE before closing the pool.
+	t.Cleanup(pool.Close)
 
 	cleanup := func() {
 		c, cErr := pool.Acquire(ctx)
 		if cErr != nil {
+			t.Errorf("acquire connection for test DB cleanup: %v", cErr)
 			return
 		}
 		defer c.Release()
-		_, _ = c.Exec(ctx, `DELETE FROM kubernetes_resources WHERE namespace IN ('account-123', 'clusters')`)
+		if _, execErr := c.Exec(ctx, `DELETE FROM kubernetes_resources WHERE namespace IN ('account-123', 'clusters')`); execErr != nil {
+			t.Errorf("delete test DB rows during cleanup: %v", execErr)
+		}
 	}
 	cleanup()
 	t.Cleanup(cleanup)
