@@ -1840,6 +1840,9 @@ spec:
                   description: Replicas is the latest observed number of nodes in the pool.
                   format: int32
                   type: integer
+                version:
+                  description: Version is the observed OpenShift version of the worker pool.
+                  type: string
               type: object
           required:
             - spec

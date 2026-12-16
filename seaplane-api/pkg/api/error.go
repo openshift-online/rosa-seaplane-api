@@ -95,6 +95,9 @@ func WriteError(w http.ResponseWriter, def APIError) error {
 // Slices of objects with "field"/"detail" keys are mapped to StatusCause entries;
 // anything else is embedded as a single cause with the JSON representation.
 func errorsToStatusDetails(errs any) *metav1.StatusDetails {
+	if causes, ok := errs.([]metav1.StatusCause); ok && len(causes) > 0 {
+		return &metav1.StatusDetails{Causes: causes}
+	}
 	b, err := json.Marshal(errs)
 	if err != nil {
 		return nil

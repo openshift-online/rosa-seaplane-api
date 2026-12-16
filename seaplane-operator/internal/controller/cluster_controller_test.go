@@ -840,6 +840,7 @@ var _ = Describe("Cluster Controller", func() {
 
 			Expect(updated.Status.Phase).To(Equal(seaplanev1alpha1.ClusterPhaseReady))
 			Expect(updated.Status.Version).To(Equal("4.17.0"))
+			Expect(updated.Status.CompletedRelease).To(BeNil())
 			Expect(updated.Status.ControlPlaneEndpoint.Host).To(Equal("api.my-cluster.example.com"))
 			Expect(updated.Status.ControlPlaneEndpoint.Port).To(Equal(int32(6443)))
 

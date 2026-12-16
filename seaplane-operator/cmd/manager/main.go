@@ -44,7 +44,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
@@ -70,6 +72,7 @@ func main() {
 	var watcherRelistInterval time.Duration
 	var watcherMaxLookback time.Duration
 	var hcpSlotCount int
+	var upgrades regionalUpgrades
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -85,6 +88,11 @@ func main() {
 		"Maximum lookback window for the GSI fast poller (0 defaults to --dynamo-relist-interval).")
 	flag.IntVar(&hcpSlotCount, "hcp-slot-count", 0,
 		"HCP slots on every management cluster, and so the most Clusters one holds (required, 1 to 99).")
+	flag.DurationVar(&upgrades.minReady, "upgrade-min-ready-duration", 15*time.Minute, "Continuous healthy time to hold an upgrade slot after completion.")
+	flag.DurationVar(&upgrades.successfulTimeout, "upgrade-successful-timeout", time.Hour, "Elapsed time to report an upgrade stuck before its first healthy result.")
+	flag.DurationVar(&upgrades.unhealthyWarnAfter, "unhealthy-upgrade-warn-after", controller.DefaultUnhealthyUpgradeWarnAfter, "How long unhealthy clusters can be blocked from an automatic upgrade before warning.")
+
+	flag.StringVar(&upgrades.catalogPath, "upgrade-release-catalog", "", "Path to the regional upgrade catalog YAML.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -176,6 +184,7 @@ func main() {
 		setupLog.Error(err, "Failed to create pgruntime manager")
 		os.Exit(1)
 	}
+	upgrades.registerOrExit(mgr, ordinal)
 
 	dynamoDBClient := dynamodb.NewFromConfig(awsCfg)
 	dynamoClient := dynamo.NewClient(dynamoDBClient)
@@ -332,6 +341,69 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+type regionalUpgrades struct {
+	catalogPath                                     string
+	minReady, successfulTimeout, unhealthyWarnAfter time.Duration
+}
+
+func (opts regionalUpgrades) registerOrExit(mgr manager.Manager, ordinal int) {
+	// Only the first replica schedules upgrades for the region.
+	if ordinal != 0 {
+		return
+	}
+	if err := opts.register(mgr); err != nil {
+		setupLog.Error(err, "configure regional upgrade controllers")
+		os.Exit(1)
+	}
+}
+
+func (opts regionalUpgrades) register(mgr manager.Manager) error {
+	if opts.catalogPath == "" {
+		return nil
+	}
+	if err := opts.validateDurations(); err != nil {
+		return err
+	}
+	limit := envInt("MAX_CONCURRENT_UPGRADES", 1)
+	if limit < 1 {
+		return fmt.Errorf("MAX_CONCURRENT_UPGRADES must be positive, got %d", limit)
+	}
+	raw, err := os.ReadFile(opts.catalogPath)
+	if err != nil {
+		return fmt.Errorf("read release catalog: %w", err)
+	}
+	var config controller.ReleaseCatalogConfig
+	if err := yaml.UnmarshalStrict(raw, &config); err != nil {
+		return fmt.Errorf("decode release catalog: %w", err)
+	}
+	catalog, err := controller.NewReleaseCatalog(config, nil)
+	if err != nil {
+		return fmt.Errorf("configure release catalog: %w", err)
+	}
+	if err := mgr.Add(&controller.ChannelReconciler{Client: mgr.GetClient(), Catalog: catalog}); err != nil {
+		return fmt.Errorf("register channel controller: %w", err)
+	}
+	// EP1 registers normal upgrades. EOL migration and customer notices are outside EP1.
+	if err := mgr.Add(&controller.UpgradeReconciler{
+		Client: mgr.GetClient(), MaxConcurrent: limit,
+		Interval: time.Minute, MinReady: opts.minReady, SuccessfulTimeout: opts.successfulTimeout,
+		UnhealthyWarnAfter: opts.unhealthyWarnAfter, Metrics: controller.NewUpgradeMetrics(crmetrics.Registry),
+	}); err != nil {
+		return fmt.Errorf("register upgrade controller: %w", err)
+	}
+	return nil
+}
+
+func (opts regionalUpgrades) validateDurations() error {
+	if opts.minReady < 0 {
+		return fmt.Errorf("--upgrade-min-ready-duration must be non-negative, got %s", opts.minReady)
+	}
+	if opts.successfulTimeout < 0 {
+		return fmt.Errorf("--upgrade-successful-timeout must be non-negative, got %s", opts.successfulTimeout)
+	}
+	return nil
 }
 
 // startMetricsServer serves the controller-runtime registry. pgruntime's

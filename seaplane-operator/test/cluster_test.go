@@ -34,7 +34,7 @@ var _ = Describe("Cluster lifecycle", func() {
 	It("should write correct ApplyDesires to DynamoDB when a Cluster is created", func() {
 		By("creating a Cluster CR")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 		managementNS := "cluster-" + string(cluster.UID)
 		hostedClusterName := cluster.Spec.HostedClusterName
 		Expect(hostedClusterName).NotTo(BeEmpty())
@@ -132,7 +132,7 @@ var _ = Describe("Cluster lifecycle", func() {
 		By("creating a Cluster CR with OidcConfigID set")
 		cluster := newTestClusterWithOidcConfig(clusterName)
 		cluster.Spec.OidcConfigID = string(oidcConfig.UID)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("waiting for Placement to be created and Bound")
 		Eventually(func(g Gomega) {
@@ -182,7 +182,7 @@ var _ = Describe("Cluster lifecycle", func() {
 	It("should propagate HostedCluster status from ReadDesire to Cluster CR", func() {
 		By("creating a Cluster CR")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("waiting for ReadDesire to appear in DynamoDB")
 		readTable := mc + "-specs-readdesires"
@@ -248,7 +248,7 @@ var _ = Describe("Cluster lifecycle", func() {
 	It("should cascade delete NodePools, write delete desires, and remove Placement when Cluster is deleted", func() {
 		By("creating a Cluster CR")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("waiting for PlacementRef to be set")
 		Eventually(func(g Gomega) {
@@ -326,7 +326,7 @@ var _ = Describe("Cluster lifecycle", func() {
 		By("creating an expired Cluster CR")
 		cluster := newExpiredTestCluster("e2e-expired-01")
 		cluster.Name = clusterName
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("verifying expiration sets a deletion timestamp")
 		Eventually(func(g Gomega) {
@@ -339,7 +339,7 @@ var _ = Describe("Cluster lifecycle", func() {
 	It("should write NodePool ApplyDesire when NodePool CR is created", func() {
 		By("creating a Cluster CR with PlacementRef")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		Eventually(func(g Gomega) {
 			var c seaplanev1alpha1.Cluster
@@ -370,7 +370,7 @@ var _ = Describe("Cluster lifecycle", func() {
 	It("should write NodePool delete ApplyDesire when only the NodePool is deleted", func() {
 		By("creating a Cluster CR")
 		cluster := newTestCluster(clusterName)
-		Expect(createTestClusterWithReservation(cluster)).To(Succeed())
+		Expect(createTestClusterWithReservation(ctx, cluster)).To(Succeed())
 
 		By("waiting for PlacementRef")
 		Eventually(func(g Gomega) {

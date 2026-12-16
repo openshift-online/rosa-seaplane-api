@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -82,6 +83,8 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	infoHandler := apphandlers.NewInfoHandler(logger)
 	clusterHandler := apphandlers.NewClusterHandler(dbClient, cfg.Regional.OIDCIssuerBaseURL, cfg.Regional.DefaultClusterExpiration, authorization, logger,
 		apphandlers.WithServiceImageContentSources(platformImageContentSources(cfg)),
+		apphandlers.WithUpgradeTestControls(os.Getenv("CLUSTER_UPGRADE_TEST_CONTROLS") == "true"),
+		apphandlers.WithRequireUpgradeChannel(os.Getenv("REQUIRE_UPGRADE_CHANNEL") == "true"),
 		apphandlers.WithProtectedRepositoryPrefixes(cfg.Regional.ProtectedRepositoryPrefixes))
 	nodePoolHandler := apphandlers.NewNodePoolHandler(dbClient, authorization, logger)
 	renderedHostedClusterHandler := apphandlers.NewRenderedHostedClusterHandler(dbClient, authorization, logger)
@@ -192,6 +195,12 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 
 	resourceRouter := apiRouter.NewRoute().Subrouter()
 	resourceRouter.Use(middleware.RequireIdentity(logger, isEnrolled))
+	resourceRouter.HandleFunc("/api/v0/channels", clusterHandler.ListChannels).Methods(http.MethodGet)
+	if callers := os.Getenv("UPGRADE_INVENTORY_CALLERS"); callers != "" {
+		resourceRouter.HandleFunc("/api/v0/upgrade_inventory", apphandlers.NewUpgradeInventoryHandler(
+			dbClient, cfg.Regional.AWSRegion, cfg.Regional.AccountID, callers, logger,
+		)).Methods(http.MethodGet)
+	}
 
 	// Cluster routes
 	clusterRouter := resourceRouter.PathPrefix("/api/v0/clusters").Subrouter()

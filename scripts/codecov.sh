@@ -12,6 +12,10 @@ trap 'rm -f codecov codecov.SHA256SUM coverage-*.out coverage-*.html' EXIT
 
 ./ci/unit-tests.sh --coverage
 
+# The lab imports operator internals under the operator's module prefix.
+# Map its coverage back to the files under hack/ before uploading.
+sed -i 's|/seaplane-operator/hack/upgrade-lab/|/hack/upgrade-lab/|' coverage-upgrade-lab.out
+
 GIT_COMMIT="${PULL_PULL_SHA:-${PULL_BASE_SHA:-$(git rev-parse HEAD)}}"
 GIT_BRANCH="${PULL_HEAD_REF:-${PULL_BASE_REF:-$(git rev-parse --abbrev-ref HEAD)}}"
 
@@ -42,6 +46,7 @@ fi
 for coverage in \
     "seaplane-api:coverage-seaplane-api.out" \
     "seaplane-operator:coverage-seaplane-operator.out" \
+    "upgrade-lab:coverage-upgrade-lab.out" \
     "api-codegen:coverage-api-codegen.out" \
     "clientset:coverage-clientset.out"; do
     flag="${coverage%%:*}"

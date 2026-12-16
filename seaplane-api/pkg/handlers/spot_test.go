@@ -41,7 +41,7 @@ func newSpotUnitTestHandler(t *testing.T, objects ...client.Object) *ClusterHand
 		t.Fatalf("registering Seaplane API types: %v", err)
 	}
 
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(testInstallChannel()).WithObjects(objects...).Build()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return NewClusterHandler(seaplanedb.NewClientFrom(fakeClient, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 }
@@ -193,6 +193,7 @@ func TestSpotUnit_CreateClaimsTerminationQueue(t *testing.T) {
 	body, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{"name": "spot-cluster"},
 		"spec": map[string]any{
+			"channel": testDefaultChannel,
 			"hostedCluster": map[string]any{
 				"release":    map[string]any{"image": ""},
 				"networking": map[string]any{},
@@ -253,6 +254,7 @@ func TestSpotUnit_CreateMapsQueueClaimConflictToValidation(t *testing.T) {
 	body, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{"name": "spot-cluster"},
 		"spec": map[string]any{
+			"channel": testDefaultChannel,
 			"hostedCluster": map[string]any{
 				"release":    map[string]any{"image": ""},
 				"networking": map[string]any{},
