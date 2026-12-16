@@ -266,14 +266,16 @@ func createTestClusterWithReservation(ctx context.Context, cluster *seaplanev1al
 	if err := k8sClient.Create(ctx, reservation); err != nil {
 		return err
 	}
-	Eventually(ctx, func(g Gomega) {
+	readyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	Eventually(readyCtx, func(g Gomega) {
 		var latest seaplanev1alpha1.DNSReservation
-		g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(reservation), &latest)).To(Succeed())
+		g.Expect(k8sClient.Get(readyCtx, client.ObjectKeyFromObject(reservation), &latest)).To(Succeed())
 		g.Expect(latest.Status.Phase).To(Equal(seaplanev1alpha1.DNSReservationPhaseReady))
 		g.Expect(latest.Status.BaseDomain).NotTo(BeEmpty())
 		g.Expect(latest.Status.InternalHostedClusterName).NotTo(BeEmpty())
 		*reservation = latest
-	}).WithTimeout(30 * time.Second).Should(Succeed())
+	}).Should(Succeed())
 
 	cluster.Spec.DNSReservationID = string(reservation.UID)
 	cluster.Spec.HostedClusterName = reservation.Status.InternalHostedClusterName

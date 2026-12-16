@@ -53,8 +53,14 @@ var _ = Describe("Fleet simulation", func() {
 			}).WithContext(specCtx).Should(Succeed())
 		}
 		awaitObservedRelease := func(version string) {
-			// Let the real DynamoDB status poller enqueue the Cluster controller.
+			// An apply notification can also trigger a reconcile. Require the
+			// read poller to route this exact completion as well.
+			want, err := json.Marshal(mock.Hosted)
+			Expect(err).NotTo(HaveOccurred())
 			Eventually(func(g Gomega) {
+				payload, routed := routedReads.Load(mock.ReadID)
+				g.Expect(routed).To(BeTrue(), "read poller did not route %s", mock.ReadID)
+				g.Expect(payload).To(MatchJSON(want))
 				var observed seaplanev1alpha1.Cluster
 				g.Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &observed)).To(Succeed())
 				g.Expect(observed.Status.Version).To(Equal(version))

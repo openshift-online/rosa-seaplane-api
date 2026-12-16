@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +71,7 @@ var (
 	amBaseURL        string
 	silenceClient    *silence.AlertmanagerClient
 	eventRouter      *controller.EventRouter
+	routedReads      sync.Map // ReadDesire document ID to last routed payload
 
 	clusterReconciler controller.ClusterReconciler
 )
@@ -322,7 +324,13 @@ var _ = BeforeSuite(func() {
 		dynamoDBCli,
 		mgr.GetClient(),
 		[]string{dynamo.TableSuffixStatusApplyDesires, dynamo.TableSuffixStatusReadDesires},
-		func(documentID string, _ hd.Item) { eventRouter.Dispatch(documentID) },
+		func(documentID string, item hd.Item) {
+			if eventRouter.Dispatch(documentID) {
+				if payload := fleetsim.AttributeString(item, "status_kubeContent"); payload != "" {
+					routedReads.Store(documentID, payload)
+				}
+			}
+		},
 		logger.WithName("watcher"),
 		hd.Options{
 			PollInterval:      3 * time.Second,
