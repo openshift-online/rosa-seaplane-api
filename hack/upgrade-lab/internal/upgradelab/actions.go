@@ -63,43 +63,58 @@ type scenario struct {
 const scenarioVersion = 2
 
 func (l *lab) perform(ctx context.Context, a action) (string, error) {
-	switch a.Kind {
-	case "release", "channel-source", "add-release":
-		return l.updateSources(a)
-	case "gitops":
-		return l.applyPolicy(a)
-	case "advance-date":
-		return l.advanceDate(ctx, a.Days)
-	case "settings":
-		if a.Settings == nil {
-			return "", fmt.Errorf("settings are required")
-		}
-		next := *a.Settings
-		if next.DefaultProvisionCount == 0 {
-			// Earlier scenario exports did not include a provision count.
-			next.DefaultProvisionCount = l.settings.DefaultProvisionCount
-		}
-		if err := next.validate(); err != nil {
-			return "", err
-		}
-		// Lowering the cap lets current slot holders finish.
-		l.settings = next
-		l.applySchedulerSettings()
-		return "Timing and limits applied", nil
-	case "provision":
-		return l.provision(ctx, a.Channel, a.Count)
-	case "cluster":
-		return l.patchCluster(ctx, a)
-	case "delete":
-		if err := l.platform(ctx, http.MethodDelete, clusterPath(a.Name), nil, nil); err != nil {
-			return "", err
-		}
-		return "Deletion requested for " + a.Name, nil
-	case "arm", "recover":
-		return l.changeFailure(ctx, a)
-	default:
+	handle := a.handler()
+	if handle == nil {
 		return "", fmt.Errorf("unknown action %q", a.Kind)
 	}
+	return handle(ctx, l)
+}
+
+// Scenario import can check that each action has a handler without executing it.
+func (a action) handler() func(context.Context, *lab) (string, error) {
+	switch a.Kind {
+	case "release", "channel-source", "add-release":
+		return func(_ context.Context, l *lab) (string, error) { return l.updateSources(a) }
+	case "gitops":
+		return func(_ context.Context, l *lab) (string, error) { return l.applyPolicy(a) }
+	case "advance-date":
+		return func(ctx context.Context, l *lab) (string, error) { return l.advanceDate(ctx, a.Days) }
+	case "settings":
+		return func(_ context.Context, l *lab) (string, error) { return l.applySettings(a) }
+	case "provision":
+		return func(ctx context.Context, l *lab) (string, error) { return l.provision(ctx, a.Channel, a.Count) }
+	case "cluster":
+		return func(ctx context.Context, l *lab) (string, error) { return l.patchCluster(ctx, a) }
+	case "delete":
+		return func(ctx context.Context, l *lab) (string, error) {
+			if err := l.platform(ctx, http.MethodDelete, clusterPath(a.Name), nil, nil); err != nil {
+				return "", err
+			}
+			return "Deletion requested for " + a.Name, nil
+		}
+	case "arm", "recover":
+		return func(ctx context.Context, l *lab) (string, error) { return l.changeFailure(ctx, a) }
+	default:
+		return nil
+	}
+}
+
+func (l *lab) applySettings(a action) (string, error) {
+	if a.Settings == nil {
+		return "", fmt.Errorf("settings are required")
+	}
+	next := *a.Settings
+	if next.DefaultProvisionCount == 0 {
+		// Earlier scenario exports did not include a provision count.
+		next.DefaultProvisionCount = l.settings.DefaultProvisionCount
+	}
+	if err := next.validate(); err != nil {
+		return "", err
+	}
+	// Lowering the cap lets current slot holders finish.
+	l.settings = next
+	l.applySchedulerSettings()
+	return "Timing and limits applied", nil
 }
 
 func (l *lab) advanceDate(ctx context.Context, days int) (string, error) {

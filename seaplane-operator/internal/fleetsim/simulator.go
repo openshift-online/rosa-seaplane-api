@@ -53,6 +53,9 @@ const (
 // ErrFailureNotReady means a fault is armed or scheduled but has not fired.
 var ErrFailureNotReady = errors.New("the next upgrade failure has not fired yet")
 
+// ErrPartialObservation means the scan succeeded but individual attempts failed.
+var ErrPartialObservation = errors.New("some HostedCluster desires could not be applied")
+
 type HostedCluster struct {
 	Behavior  Behavior
 	ReadID    string
@@ -148,22 +151,30 @@ func (s *Simulator) ObserveDesires(ctx context.Context) error {
 			hostedDesires[uid] = AttributeString(item, "spec_kubeContent")
 		}
 	}
+	var failures []error
 	for _, uid := range s.clusterOrder {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		payload, seen := hostedDesires[uid]
 		if !seen {
 			continue
 		}
 		var hosted hypershiftv1beta1.HostedCluster
 		if err := json.Unmarshal([]byte(payload), &hosted); err != nil {
-			return fmt.Errorf("decode HostedCluster desire for %s: %w", uid, err)
+			failures = append(failures, fmt.Errorf("decode HostedCluster desire for %s: %w", uid, err))
+			continue
 		}
 		cluster, readID := s.Clusters[uid], readIDs[uid]
 		if cluster.Hosted != nil && cluster.Hosted.Spec.Release.Image == hosted.Spec.Release.Image && cluster.ReadID == readID {
 			continue
 		}
 		if err := s.startAttempt(ctx, cluster, &hosted, readID); err != nil {
-			return fmt.Errorf("start HostedCluster attempt for %s: %w", uid, err)
+			failures = append(failures, fmt.Errorf("start HostedCluster attempt for %s: %w", uid, err))
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%w: %w", ErrPartialObservation, errors.Join(failures...))
 	}
 	return nil
 }
@@ -217,10 +228,17 @@ func (s *Simulator) startAttempt(ctx context.Context, cluster *HostedCluster, ho
 }
 
 func (s *Simulator) Advance(ctx context.Context, by time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.Clock.Step(by)
+	var failures []error
 	for _, uid := range s.clusterOrder {
 		cluster := s.Clusters[uid]
 		for len(cluster.pending) > 0 {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
 			event := cluster.pending[0]
 			when := cluster.started.Add(event.After)
 			if when.After(s.Clock.Now()) {
@@ -229,7 +247,8 @@ func (s *Simulator) Advance(ctx context.Context, by time.Duration) error {
 			status := cluster.Hosted.DeepCopy()
 			applyHostedPhase(status, event.Phase, metav1.NewTime(when))
 			if err := s.WriteStatus(ctx, cluster.ReadID, status); err != nil {
-				return fmt.Errorf("send %s HostedCluster status for %s: %w", event.Phase, uid, err)
+				failures = append(failures, fmt.Errorf("send %s HostedCluster status for %s: %w", event.Phase, uid, err))
+				break // Retry this event before any later event for this cluster.
 			}
 			cluster.Hosted = status
 			cluster.pending = cluster.pending[1:]
@@ -239,7 +258,7 @@ func (s *Simulator) Advance(ctx context.Context, by time.Duration) error {
 			}
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func applyHostedPhase(hosted *hypershiftv1beta1.HostedCluster, phase Phase, when metav1.Time) {

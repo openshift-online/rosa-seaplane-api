@@ -19,6 +19,7 @@ type startupManager struct {
 	manager.Manager
 	runnable manager.Runnable
 	err      error
+	stop     chan error
 }
 
 func (m *startupManager) Add(runnable manager.Runnable) error {
@@ -33,8 +34,12 @@ func (m *startupManager) Start(ctx context.Context) error {
 	if err := m.runnable.Start(ctx); err != nil {
 		return err
 	}
-	<-ctx.Done()
-	return nil
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-m.stop:
+		return err
+	}
 }
 
 func TestLabRunWaitsForManagerStartup(t *testing.T) {
@@ -49,6 +54,26 @@ func TestLabRunWaitsForManagerStartup(t *testing.T) {
 		if !errors.Is(err, managerError) {
 			t.Fatalf("run.start returned %v, want %v", err, managerError)
 		}
+	}
+}
+
+func TestFailedLabRunCannotReplaceActiveRun(t *testing.T) {
+	host := &labHost{}
+	current := &labRun{ctx: t.Context(), activate: make(chan struct{})}
+	if !host.publish(current) {
+		t.Fatal("could not publish a healthy lab")
+	}
+	stop := make(chan error)
+	next := &labRun{manager: &startupManager{stop: stop}}
+	failures := make(chan runFailure, 1)
+	if err := next.start(t.Context(), t.Context(), failures); err != nil {
+		t.Fatal(err)
+	}
+	// The manager got past startup but failed before reset could publish it.
+	stop <- errors.New("manager failed after becoming ready")
+	<-next.done
+	if host.publish(next) || host.active.Load() != current || len(failures) != 0 {
+		t.Fatal("failed run replaced the current lab")
 	}
 }
 

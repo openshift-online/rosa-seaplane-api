@@ -82,8 +82,10 @@ func Run(ctx context.Context, listener net.Listener, engine string, logger *slog
 		run.close()
 		return fmt.Errorf("start upgrade lab: %w", err)
 	}
-	host.active.Store(run)
-	close(run.activate)
+	if !host.publish(run) {
+		run.close()
+		return fmt.Errorf("start upgrade lab: %w", run.ctx.Err())
+	}
 	server := &http.Server{
 		Handler: host, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 80 * time.Second,
 	}

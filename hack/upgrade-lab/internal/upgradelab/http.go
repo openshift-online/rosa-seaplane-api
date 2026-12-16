@@ -212,6 +212,8 @@ func (l *lab) importScenario(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusBadRequest, err)
 		return
 	}
+	l.replayError = ""
+	l.replayWait = 0
 	l.started = l.sim.Clock.Now()
 	l.replayAt = l.started.Add(-time.Duration(saved.Actions[0].AfterMS) * time.Millisecond)
 	l.replay = saved.Actions
@@ -229,6 +231,11 @@ func validateScenarioActions(actions []recordedAction) error {
 		return cmp.Compare(a.AfterMS, b.AfterMS)
 	}) {
 		return fmt.Errorf("scenario actions must be ordered within seven days")
+	}
+	for i, entry := range actions {
+		if entry.Action.handler() == nil {
+			return fmt.Errorf("step %d: unknown action %q", i+1, entry.Action.Kind)
+		}
 	}
 	return nil
 }

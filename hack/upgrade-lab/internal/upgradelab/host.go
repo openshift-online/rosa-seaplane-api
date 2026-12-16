@@ -31,15 +31,16 @@ type labHost struct {
 }
 
 type labRun struct {
-	services *localServices
-	lab      *lab
-	handler  http.Handler
-	manager  manager.Manager
-	stream   *statusstream.Manager
-	ctx      context.Context
-	cancel   context.CancelFunc
-	done     chan struct{}
-	activate chan struct{}
+	lifecycle sync.Mutex // serializes publication with manager failure
+	services  *localServices
+	lab       *lab
+	handler   http.Handler
+	manager   manager.Manager
+	stream    *statusstream.Manager
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	activate  chan struct{}
 }
 
 type runFailure struct {
@@ -91,14 +92,20 @@ func (run *labRun) start(parent, startup context.Context, failures chan<- runFai
 				if err == nil {
 					err = fmt.Errorf("lab manager stopped unexpectedly")
 				}
-				managerFailure <- err
+				run.lifecycle.Lock()
 				cancel()
+				run.lifecycle.Unlock()
+				managerFailure <- err
+				select {
+				case <-run.activate:
+				default:
+					return // A failed startup has no active run to notify.
+				}
 				select {
 				case failures <- runFailure{run: run, err: err}:
 				case <-parent.Done():
 				}
 			}
-			cancel()
 		})
 		// The catalog reads the host's fixture routes. Start its loop only
 		// once this run is serving those routes.
@@ -119,6 +126,19 @@ func (run *labRun) start(parent, startup context.Context, failures chan<- runFai
 	case <-startup.Done():
 		return startup.Err()
 	}
+}
+
+// publish makes checking manager health and activating the run one operation.
+// The host holds requests during a reset, before retiring the previous run.
+func (h *labHost) publish(run *labRun) bool {
+	run.lifecycle.Lock()
+	defer run.lifecycle.Unlock()
+	if run.ctx.Err() != nil {
+		return false
+	}
+	h.active.Store(run)
+	close(run.activate)
+	return true
 }
 
 func (run *labRun) close() {
@@ -145,6 +165,7 @@ func (h *labHost) close() {
 }
 
 func (h *labHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 	// All edits are confined to this loopback origin.
 	if r.Host != h.address || (r.Method == http.MethodPost && r.Header.Get("Origin") != "" && r.Header.Get("Origin") != h.base()) {
 		http.Error(w, "use the lab's loopback address", http.StatusForbidden)
@@ -216,14 +237,12 @@ func (h *labHost) reset(w http.ResponseWriter, r *http.Request) {
 
 	h.requests.Lock()
 	old := h.active.Load()
-	if ctx.Err() != nil || next.ctx.Err() != nil || old == nil {
+	if ctx.Err() != nil || old == nil || !h.publish(next) {
 		h.requests.Unlock()
 		next.close()
 		reject(w, http.StatusServiceUnavailable, fmt.Errorf("reset was interrupted"))
 		return
 	}
-	h.active.Store(next)
-	close(next.activate)
 	old.cancel()
 	h.requests.Unlock()
 

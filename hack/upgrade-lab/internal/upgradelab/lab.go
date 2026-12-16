@@ -146,19 +146,23 @@ func (l *lab) driveControllers(ctx context.Context) error {
 	if err := fleetsim.AcknowledgeApplyDesires(ctx, l.dynamo, managementCluster, l.acknowledged); err != nil {
 		return err
 	}
-	if err := l.sim.ObserveDesires(ctx); err != nil {
-		return err
+	observeErr := l.sim.ObserveDesires(ctx)
+	if observeErr != nil && !errors.Is(observeErr, fleetsim.ErrPartialObservation) {
+		return observeErr
 	}
 	// Retry an undelivered status at the same simulated time. Give the
 	// poller a tick to observe the recovery before scheduling again.
 	if l.retryAdvance {
 		err := l.sim.Advance(ctx, 0)
 		l.retryAdvance = err != nil
-		return err
+		return errors.Join(observeErr, err)
 	}
 	if err := l.sim.Advance(ctx, tickSize); err != nil {
 		l.retryAdvance = true
-		return err
+		return errors.Join(observeErr, err)
+	}
+	if observeErr != nil {
+		return observeErr
 	}
 	return l.scheduler.Reconcile(ctx)
 }

@@ -59,6 +59,16 @@ func TestLabHostProtectsAllWrites(t *testing.T) {
 	host := &labHost{address: "127.0.0.1:8086", csrfToken: "test-token"}
 	host.active.Store(&labRun{handler: newHTTPTestLab(t).routes()})
 	state := labRequest(t, host, http.MethodGet, host.base()+"/lab/state", "", http.StatusOK)
+	for _, response := range []*httptest.ResponseRecorder{
+		state,
+		labRequest(t, host, http.MethodGet, host.base()+"/", "", http.StatusOK),
+		labRequest(t, host, http.MethodGet, "http://wrong.invalid/", "", http.StatusForbidden),
+	} {
+		policy := response.Header().Get("Content-Security-Policy")
+		if !strings.Contains(policy, "default-src 'self'") || !strings.Contains(policy, "frame-ancestors 'none'") {
+			t.Fatalf("missing lab content restrictions: %q", policy)
+		}
+	}
 	token := state.Header().Get(csrfHeader)
 	if token != host.csrfToken || state.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("state must provide a non-cacheable token")
@@ -132,6 +142,43 @@ func TestLabScenarioExportAndReplay(t *testing.T) {
 		t.Fatal("replay did not preserve the interval or apply the source outage")
 	}
 	labRequest(t, handler, http.MethodPost, "/lab/scenario", exported.Body.String(), http.StatusConflict)
+}
+
+func TestScenarioValidationAndRetry(t *testing.T) {
+	l := newHTTPTestLab(t)
+	handler := l.routes()
+	upload := func(status int, actions ...action) {
+		t.Helper()
+		saved := scenario{Version: scenarioVersion, Seed: l.source.capturedAt.Format(time.RFC3339)}
+		for _, action := range actions {
+			saved.Actions = append(saved.Actions, recordedAction{Action: action})
+		}
+		body, err := json.Marshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		labRequest(t, handler, http.MethodPost, "/lab/scenario", string(body), status)
+	}
+	upload(http.StatusAccepted, action{Kind: "settings"})
+	l.applyReplay(t.Context())
+	previous := l.replayError
+	if previous == "" {
+		t.Fatal("expected invalid settings to stop replay")
+	}
+	valid := action{Kind: "channel-source", Channel: seedChannel, Mode: "offline"}
+	upload(http.StatusBadRequest, valid, action{Kind: "bogus"})
+	if len(l.replay) != 0 || len(l.actions) != 0 || l.replayError != previous {
+		t.Fatal("invalid upload changed the replay state")
+	}
+	l.replayWait = time.Minute
+	upload(http.StatusAccepted, valid)
+	if l.replayError != "" || l.replayWait != 0 {
+		t.Fatal("previous replay failure survived a valid replacement")
+	}
+	l.applyReplay(t.Context())
+	if len(l.actions) != 1 || l.source.mode[seedChannel] != "offline" {
+		t.Fatal("corrected scenario did not run")
+	}
 }
 
 func TestLabRejectsInvalidRequests(t *testing.T) {

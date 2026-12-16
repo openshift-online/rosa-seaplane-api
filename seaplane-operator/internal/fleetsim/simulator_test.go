@@ -262,6 +262,51 @@ func TestAcknowledgeApplyDesiresContinuesAfterFailedWrite(t *testing.T) {
 	}
 }
 
+func TestSimulatorIsolatesClusterFailures(t *testing.T) {
+	for _, failure := range []string{"unknown image", "invalid JSON", "initial write", "completion write"} {
+		t.Run(failure, func(t *testing.T) {
+			broken := true
+			writes := map[string]int{}
+			db := stubDynamo(t, func(operation string, input dynamoRequest) (int, any) {
+				if operation == "Scan" {
+					first := desireFixture("a", "a", "good")
+					if broken && failure == "unknown image" {
+						first = desireFixture("a", "a", "missing")
+					}
+					if broken && failure == "invalid JSON" {
+						first["spec_kubeContent"] = stringAttribute("{")
+					}
+					return http.StatusOK, dynamoItem{"Items": []dynamoItem{first, desireFixture("b", "b", "good")}}
+				}
+				id := input.Item["documentID"].(map[string]any)["S"].(string)
+				if id == "a" && broken && (failure == "initial write" || failure == "completion write" && writes[id] == 1) {
+					return http.StatusServiceUnavailable, dynamoItem{"message": "unavailable"}
+				}
+				writes[id]++
+				return http.StatusOK, dynamoItem{}
+			})
+			sim := New(db, "test", map[string]string{"good": "4.20.1"}, time.Now())
+			a := sim.AddCluster("a", Behavior{InstallAfter: time.Second})
+			b := sim.AddCluster("b", Behavior{InstallAfter: time.Second})
+			err := sim.ObserveDesires(t.Context())
+			if failure == "completion write" {
+				mustSucceed(t, err)
+				if err := sim.Advance(t.Context(), time.Second); err == nil || len(a.pending) != 1 || len(b.pending) != 0 {
+					t.Fatalf("completion failure affected other events: %v", err)
+				}
+			} else if !errors.Is(err, ErrPartialObservation) || a.Hosted != nil || b.Hosted == nil {
+				t.Fatalf("failed attempt affected other clusters: %v", err)
+			}
+			broken = false
+			mustSucceed(t, sim.ObserveDesires(t.Context()))
+			mustSucceed(t, sim.Advance(t.Context(), time.Second))
+			if writes["a"] != 2 || writes["b"] != 2 {
+				t.Fatalf("expected one start and completion per cluster, got %v", writes)
+			}
+		})
+	}
+}
+
 func TestSimulatorRetriesFailedStatusWrite(t *testing.T) {
 	const img = "registry.invalid/4.20.1"
 	calls := 0
