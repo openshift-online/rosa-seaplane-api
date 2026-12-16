@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -275,12 +276,35 @@ var _ = Describe("OIDC Config Lifecycle: Reusability", Ordered, Label("oidcconfi
 // stsAccountID returns the AWS account ID for the given profile (empty string for the default
 // profile) by shelling out to `aws sts get-caller-identity`, mirroring e2e-lifecycle's pattern.
 func stsAccountID(profile string) string {
-	cmd := exec.Command("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
+	return stsIdentityValue(profile, "Account", "AWS account ID")
+}
+
+// stsCallerARN returns the caller ARN for the given AWS profile. The API
+// middleware requires this identity when the E2E base URL points directly at
+// the server instead of API Gateway, where these headers are normally added.
+func stsCallerARN(profile string) string {
+	return stsIdentityValue(profile, "Arn", "caller ARN")
+}
+
+func stsIdentityValue(profile, query, description string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", query, "--output", "text")
+	// Put aws and any credential_process child in the same process group so a
+	// timed-out lookup does not leave the credential process running.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if profile != "" {
 		cmd.Env = append(os.Environ(), "AWS_PROFILE="+profile)
 	}
 	output, err := cmd.CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "failed to get AWS account ID via STS (profile=%q)", profile)
+	Expect(err).NotTo(HaveOccurred(), "failed to get %s via STS (profile=%q)", description, profile)
 	return strings.TrimSpace(string(output))
 }
 
@@ -448,8 +472,5 @@ func e2eAccountID() string {
 	if accountID != "" {
 		return accountID
 	}
-	cmd := exec.Command("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
-	output, err := cmd.CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "Failed to get AWS account ID via STS")
-	return strings.TrimSpace(string(output))
+	return stsIdentityValue("", "Account", "AWS account ID")
 }
