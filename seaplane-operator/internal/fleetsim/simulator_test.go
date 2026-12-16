@@ -176,6 +176,15 @@ func assertPhase(t *testing.T, written []hypershift.HostedCluster, phase Phase, 
 	if got == nil || got.Reason != string(phase) || got.ObservedGeneration != generation || !got.LastTransitionTime.Time.Equal(at) {
 		t.Fatalf("available condition = %+v, want %s generation %d at %s", got, phase, generation, at)
 	}
+	if phase == Completed && got.Status != metav1.ConditionTrue {
+		t.Fatalf("completed release is not available: %+v", got)
+	}
+	if phase == Failed {
+		degraded := meta.FindStatusCondition(hosted.Status.Conditions, "Degraded")
+		if degraded == nil || degraded.Status != metav1.ConditionTrue || degraded.Reason != string(Failed) {
+			t.Fatalf("upgrade failure did not degrade the cluster: %+v", degraded)
+		}
+	}
 }
 
 func desireFixture(id, uid, image string) dynamoItem {
