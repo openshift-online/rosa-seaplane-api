@@ -1,5 +1,7 @@
 # One cluster, one Z upgrade
 
+For an incident involving a bad release, follow the [SRE containment and rollback procedure](upgrade-incident-sop.md).
+
 Run the happy path from `seaplane-operator` with Podman running.
 
 ```bash
@@ -70,6 +72,8 @@ When investigating a rapid pin change, compare `status.completedRelease.appliedC
 
 ### A scheduler can deliver a superseded target
 
+This race requires concurrent schedulers. The [operator manager](../cmd/manager/main.go) currently starts the regional scheduler only on replica zero.
+
 The regional reservation and the Cluster image are separate writes. One scheduler can check its reservation for `4.20.14` just before another scheduler replaces it with a pin to `4.20.15`. Updating the reservation leaves the Cluster resource version unchanged, so the first scheduler can still write `4.20.14`. The control plane can begin that intermediate upgrade before the next reconciliation delivers the pin.
 
 Compare the reservation, `status.upgrade.target` and `spec.hostedCluster.release.image` when investigating an unexpected intermediate release. Preventing this race requires a way for reservation replacement to invalidate an outstanding image write.
@@ -78,7 +82,7 @@ Compare the reservation, `status.upgrade.target` and `spec.hostedCluster.release
 
 Even when the timestamps differ and kube-applier confirms the new HostedCluster generation, the underlying HostedControlPlane can still be applying `4.20.14`. A pin back to `4.20.13` can surface the previous healthy completion for `4.20.13` before the control plane reconciles the change. The scheduler may start the soak and free the slot early.
 
-Check the HostedControlPlane's desired image, observed generation and release history against its own spec. Kube-applier confirms the HostedCluster write. Control-plane convergence can happen later.
+Returning to a previous patch during an upgrade requires the same [rollback approval and verification](upgrade-incident-sop.md#3-obtain-approval-before-changing-a-target) as returning after completion. Kube-applier confirms the HostedCluster write. Control-plane convergence can happen later.
 
 ### A transient read failure can interrupt a healthy soak
 
