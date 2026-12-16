@@ -385,9 +385,12 @@ func checkTimelineMetrics(t *testing.T, key string, metrics map[string]float64, 
 			}
 			continue
 		}
+		prefix := "seaplane_channel_upgrades_" + name + "/"
 		expected := make(map[string]string)
-		for _, release := range exampleVersions() {
-			expected[release.Version] = "0"
+		for metric := range metrics {
+			if version, ok := strings.CutPrefix(metric, prefix); ok {
+				expected[version] = "0"
+			}
 		}
 		for _, pair := range strings.Fields(cell) {
 			if !timelineMetricCell.MatchString(pair) {
@@ -404,7 +407,7 @@ func checkTimelineMetrics(t *testing.T, key string, metrics map[string]float64, 
 			}
 		}
 		for version, want := range expected {
-			got := fmt.Sprint(metrics["seaplane_channel_upgrades_"+name+"/"+version])
+			got := fmt.Sprint(metrics[prefix+version])
 			if got != want {
 				t.Errorf("%s %s %s = %s, want %s", key, name, version, got, want)
 			}

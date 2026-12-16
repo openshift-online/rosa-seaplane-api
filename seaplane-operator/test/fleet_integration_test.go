@@ -81,6 +81,10 @@ var _ = Describe("Fleet simulation", func() {
 		installed := readSimulatedHostedCluster(specCtx, mc, mock.ReadID)
 
 		key := seaplanev1alpha1.ChannelKey(cluster.Spec.Channel)
+		DeferCleanup(func(ctx SpecContext) error {
+			channel := &seaplanev1alpha1.Channel{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+			return client.IgnoreNotFound(k8sClient.Delete(ctx, channel))
+		})
 		channelController := &controller.ChannelReconciler{Client: k8sClient, Channels: []seaplanev1alpha1.Channel{{
 			ObjectMeta: metav1.ObjectMeta{Name: key.Name},
 			Status: seaplanev1alpha1.ChannelStatus{Default: &seaplanev1alpha1.ChannelRelease{
@@ -125,7 +129,6 @@ var _ = Describe("Fleet simulation", func() {
 		Expect(restarted.Reconcile(specCtx)).To(Succeed())
 		Expect(k8sClient.Get(specCtx, client.ObjectKeyFromObject(cluster), &upgraded)).To(Succeed())
 		Expect(upgraded.Status.Upgrade.SoakedAt).NotTo(BeNil())
-		Expect(k8sClient.Delete(specCtx, &published)).To(Succeed())
 	}, SpecTimeout(time.Minute))
 
 	It("replays a 100-cluster mixed scenario twice", func(specCtx SpecContext) {
@@ -464,6 +467,7 @@ func fleetOutcomes(ctx context.Context, c client.Client, sim *hostedFleetSimulat
 		Expect(status).NotTo(BeNil(), "%s: missing HostedCluster feedback for %s", step, cluster.Name)
 		wantStatus := meta.FindStatusCondition(mock.Hosted.Status.Conditions, "Available")
 		Expect(wantStatus).NotTo(BeNil(), "%s: missing simulated health for %s", step, cluster.Name)
+		Expect(status.Status).To(Equal(wantStatus.Status), "%s: availability of %s", step, cluster.Name)
 		Expect(status.Reason).To(Equal(wantStatus.Reason), "%s: reason of %s", step, cluster.Name)
 		observed := mock.Hosted.Status.ControlPlaneVersion.History[0]
 		if observed.State == configv1.CompletedUpdate {

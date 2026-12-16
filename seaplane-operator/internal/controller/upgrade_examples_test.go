@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"reflect"
@@ -186,6 +187,14 @@ var exampleAge = regexp.MustCompile(`([0-9]+) days? old`)
 var exampleReleaseItem = regexp.MustCompile(`[0-9]+(?: _\([^)]*\)_)?`)
 var examplePreviousDefault = regexp.MustCompile(`^_\(Cincinnati unreachable; the default was ([0-9]+)\)_$`)
 
+func exampleListedSince(t *testing.T, days int) metav1.Time {
+	t.Helper()
+	if days < 0 || days > int(math.MaxInt64/(24*time.Hour)) {
+		t.Fatalf("invalid release age in days: %d", days)
+	}
+	return metav1.NewTime(exampleEpoch.Add(-time.Duration(days) * 24 * time.Hour))
+}
+
 func defaultExampleInputs(t *testing.T, releases string, channel, fast *api.Channel) ([]string, []map[string]string, []map[string]string, map[string]PromotionEvidence, bool) {
 	t.Helper()
 	streams := []string{channel.Name}
@@ -229,10 +238,10 @@ func defaultExampleInputs(t *testing.T, releases string, channel, fast *api.Chan
 				age = exampleInt(t, matches[0][1])
 				if len(matches) == 2 {
 					streams = append(streams, fast.Name)
-					fast.Status.ListedSince[release.Version] = metav1.NewTime(exampleEpoch.Add(-time.Duration(exampleInt(t, matches[1][1])) * 24 * time.Hour))
+					fast.Status.ListedSince[release.Version] = exampleListedSince(t, exampleInt(t, matches[1][1]))
 				}
 			}
-			channel.Status.ListedSince[release.Version] = metav1.NewTime(exampleEpoch.Add(-time.Duration(age) * 24 * time.Hour))
+			channel.Status.ListedSince[release.Version] = exampleListedSince(t, age)
 			if annotation != "no CI result)_" {
 				evidence[release.Version] = PromotionEvidence{Image: release.Image, Passed: annotation != "CI failed)_"}
 			}
@@ -382,16 +391,14 @@ func checkDefaultExampleMetrics(t *testing.T, metrics map[string]float64, channe
 	if channel.Status.FloorUnavailable != wantFloor {
 		t.Errorf("%s: FloorUnavailable = %t, want %t", rules, channel.Status.FloorUnavailable, wantFloor)
 	}
-	if blocked {
-		wantLabel := "critical"
-		if severity == "warn" {
-			wantLabel = "warning"
-		}
-		if metrics["seaplane_channel_default_unavailable/"+wantLabel] != 1 {
-			t.Errorf("%s: expected one %s signal, got %v", rules, wantLabel, metrics)
-		}
-	} else if metrics["seaplane_channel_default_unavailable/critical"] != 0 || metrics["seaplane_channel_default_unavailable/warning"] != 0 {
-		t.Error("channel with a default emitted a missing-default signal")
+	var warning, critical float64
+	if blocked && severity == "warn" {
+		warning = 1
+	} else if blocked {
+		critical = 1
+	}
+	if metrics["seaplane_channel_default_unavailable/warning"] != warning || metrics["seaplane_channel_default_unavailable/critical"] != critical {
+		t.Errorf("%s: expected warning=%g critical=%g, got %v", rules, warning, critical, metrics)
 	}
 	if (metrics["seaplane_channel_release_source_unreadable/"] == 1) != (outage) {
 		t.Errorf("%s: unexpected source warning state", rules)
@@ -540,38 +547,38 @@ func TestUpgradeDesignChannelSourceRecovery(t *testing.T) {
 		{name: "newer failure blocks the exact payload", elapsed: 27 * time.Hour, runs: []upgrades.Run{failed, unrelated, original}},
 		{name: "a new pass restores the default", elapsed: 28 * time.Hour, runs: []upgrades.Run{recovered, original, unrelated, failed}, wantDefault: true},
 	} {
-		t.Run(step.name, func(t *testing.T) {
-			now = exampleEpoch.Add(step.elapsed)
-			unavailable, runs = step.unavailable, step.runs
-			if err := publisher.Reconcile(t.Context()); (err != nil) != unavailable {
-				t.Fatalf("source outage = %t, reconcile error = %v", unavailable, err)
+		// Each observation depends on the state published by the preceding steps.
+		t.Log(step.name)
+		now = exampleEpoch.Add(step.elapsed)
+		unavailable, runs = step.unavailable, step.runs
+		if err := publisher.Reconcile(t.Context()); (err != nil) != unavailable {
+			t.Fatalf("source outage = %t, reconcile error = %v", unavailable, err)
+		}
+		var channel api.Channel
+		if err := db.Get(t.Context(), api.ChannelKey(exampleChannel), &channel); err != nil {
+			t.Fatal(err)
+		}
+		if channel.HasUsableDefault() != step.wantDefault || (channel.Status.Default != nil) != step.wantDefault {
+			t.Errorf("published status = %+v, want selectable = %t", channel.Status, step.wantDefault)
+		}
+		if step.wantDefault {
+			if channel.Status.Default == nil || *channel.Status.Default != release {
+				t.Errorf("published default = %+v, want %+v", channel.Status.Default, release)
 			}
-			var channel api.Channel
-			if err := db.Get(t.Context(), api.ChannelKey(exampleChannel), &channel); err != nil {
-				t.Fatal(err)
-			}
-			if channel.HasUsableDefault() != step.wantDefault || (channel.Status.Default != nil) != step.wantDefault {
-				t.Errorf("published status = %+v, want selectable = %t", channel.Status, step.wantDefault)
-			}
-			if step.wantDefault {
-				if channel.Status.Default == nil || *channel.Status.Default != release {
-					t.Errorf("published default = %+v, want %+v", channel.Status.Default, release)
-				}
-				assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionTrue, "DefaultAvailable")
-			} else {
-				assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionFalse, "NoDefault")
-			}
-			if err := scheduler.Reconcile(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			metrics := upgradeExampleMetrics(t, reg)
-			if (metrics["seaplane_channel_release_source_unreadable/"] == 1) != unavailable {
-				t.Errorf("unexpected source warning, got %v", metrics)
-			}
-			if (metrics["seaplane_channel_default_unavailable/warning"] == 1) != (!unavailable && !step.wantDefault) ||
-				metrics["seaplane_channel_default_unavailable/critical"] != 0 {
-				t.Errorf("unexpected no-default alerts, got %v", metrics)
-			}
-		})
+			assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionTrue, "DefaultAvailable")
+		} else {
+			assertChannelCondition(t, channel, api.ChannelSelectable, metav1.ConditionFalse, "NoDefault")
+		}
+		if err := scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		metrics := upgradeExampleMetrics(t, reg)
+		if (metrics["seaplane_channel_release_source_unreadable/"] == 1) != unavailable {
+			t.Errorf("unexpected source warning, got %v", metrics)
+		}
+		if (metrics["seaplane_channel_default_unavailable/warning"] == 1) != (!unavailable && !step.wantDefault) ||
+			metrics["seaplane_channel_default_unavailable/critical"] != 0 {
+			t.Errorf("unexpected no-default alerts, got %v", metrics)
+		}
 	}
 }

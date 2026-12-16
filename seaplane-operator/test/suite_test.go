@@ -101,8 +101,8 @@ var _ = BeforeSuite(func() {
 	By("starting Postgres container")
 	pgPort = freePort()
 	postgresPassword = rand.Text()
-	cmd := exec.Command(
-		containerTool, "run", "-d", "--rm",
+	out, err := runContainerCommand(containerTool, containerStartTimeout,
+		"run", "-d", "--rm",
 		"--name", pgContainerName,
 		"-e", "POSTGRESQL_DATABASE=pgruntime_test",
 		"-e", "POSTGRESQL_USER=test",
@@ -110,7 +110,6 @@ var _ = BeforeSuite(func() {
 		"-p", fmt.Sprintf("127.0.0.1:%s:5432", pgPort),
 		postgresImage,
 	)
-	out, err := cmd.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "start postgres: %s", string(out))
 
 	postgresDSN = fmt.Sprintf("postgres://%s@127.0.0.1:%s/pgruntime_test?sslmode=disable", url.UserPassword("test", postgresPassword), pgPort)
@@ -131,13 +130,12 @@ var _ = BeforeSuite(func() {
 
 	By("starting DynamoDB Local container")
 	ddbPort = freePort()
-	cmd = exec.Command(
-		containerTool, "run", "-d", "--rm",
+	out, err = runContainerCommand(containerTool, containerStartTimeout,
+		"run", "-d", "--rm",
 		"--name", ddbContainerName,
 		"-p", fmt.Sprintf("127.0.0.1:%s:8000", ddbPort),
 		dynamoLocalImage,
 	)
-	out, err = cmd.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "start DynamoDB Local: %s", string(out))
 
 	dynamoDBCli = dynamodb.NewFromConfig(aws.Config{
