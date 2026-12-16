@@ -57,6 +57,9 @@ func checkSoakAlertConflict(t *testing.T, action string) {
 	if len(claims) != 1 || c.Status.Upgrade.SoakedAt != nil || metrics[alert] != 1 {
 		t.Fatalf("failed soak write: slots=%d, soaked=%v, alert=%v", len(claims), c.Status.Upgrade.SoakedAt, metrics[alert])
 	}
+	if action == "pin:15" && (claims["example"].Target != exampleRelease("15") || c.Spec.HostedCluster.Release.Image != exampleRelease("14").Image) {
+		t.Fatal("the pin must hold its slot without delivering the new image until status is saved")
+	}
 	s.r.Client = s.db
 	claims, metrics = s.reconcile(t)
 	if action != "soak" {
@@ -67,6 +70,25 @@ func checkSoakAlertConflict(t *testing.T, action string) {
 	}
 	if len(claims) != 0 || c.Status.Upgrade.SoakedAt == nil || metrics[alert] != 0 {
 		t.Fatalf("successful retry: slots=%d, soaked=%v, alert=%v", len(claims), c.Status.Upgrade.SoakedAt, metrics[alert])
+	}
+}
+
+func TestStuckAlertSurvivesUnreadableHistory(t *testing.T) {
+	c := newExampleCluster("example", exampleChannel, "13")
+	s := upgradeTimeline{db: exampleClient(t, c, newExampleChannel(exampleChannel, "14", exampleVersions())), now: exampleEpoch}
+	s.restart()
+	s.reconcile(t)
+	broken := &api.Index{ObjectMeta: metav1.ObjectMeta{Namespace: upgradeStartsNamespace, Name: "retired"}}
+	if err := s.db.Create(t.Context(), broken); err != nil {
+		t.Fatal(err)
+	}
+	s.now = s.now.Add(s.r.SuccessfulTimeout)
+	if err := s.r.Reconcile(t.Context()); err == nil {
+		t.Fatal("expected a start history error")
+	}
+	metrics := upgradeExampleMetrics(t, s.reg)
+	if metrics["seaplane_channel_upgrades_stuck/4.20.14"] != 1 || metrics["seaplane_channel_upgrades_started/4.20.14"] != 1 {
+		t.Fatal("expected a fresh stuck alert and the previous start count")
 	}
 }
 
@@ -437,6 +459,7 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextSlot(t *testing.T) {
 	}
 	intermediate := channel("stable-4.21", first)
 	destination := channel("eus-4.22", final)
+	destination.Status.Conditions = []metav1.Condition{{Type: api.ChannelAllowed, Status: metav1.ConditionFalse}}
 	cluster := func(name string) *api.Cluster {
 		result := &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "account", UID: types.UID(name)}}
 		result.Spec.Channel = destination.Name
@@ -470,6 +493,13 @@ func TestEUSUpgradeSurvivesRestartAndGetsNextSlot(t *testing.T) {
 		if err := db.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil || c.Spec.HostedCluster.Release.Image != want || c.Spec.Channel != destination.Name {
 			t.Fatalf("%s image = %s, final channel = %s, error = %v, want %s", c.Name, c.Spec.HostedCluster.Release.Image, c.Spec.Channel, err, want)
 		}
+	}
+	run(start())
+	check(firstCluster, initial.Image)
+	check(queued, initial.Image)
+	destination.Status.Conditions = nil
+	if err := db.Status().Update(ctx, destination); err != nil {
+		t.Fatal(err)
 	}
 	run(start())
 	check(firstCluster, first.Image)

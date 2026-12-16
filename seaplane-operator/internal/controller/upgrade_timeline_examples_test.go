@@ -33,6 +33,7 @@ var timelineActions = map[string]string{
 	"T12@30s": "healthy:14", "T12@40s": "unhealthy", "T12@60s": "pin:13", "T12@90s": "healthy:13", "T12@200s": "unpin",
 	"T13@60s": "pin:13",
 	"T14@20s": "unpin", "T14@30s": "healthy:15",
+	"T15@30s": "healthy:13",
 	"T16@60s": "delete", "T16@120s": "finish deletion", "T16@150s": "restart",
 	"T17@20s": "disable", "T17@30s": "healthy:14", "T17@100s": "default:15", "T17@120s": "pin:15",
 	"T18@30s": "healthy:14", "T18@40s": "pin:13", "T18@45s": "pin:14",

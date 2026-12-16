@@ -158,7 +158,8 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 			}
 			s.restart()
 			s.r.MaxConcurrent = capacity
-			if err := s.r.Metrics.setFleet(fleet.Items, []api.Channel{*channel}, nil, nil, history.Items, s.now, s.r.SuccessfulTimeout); err != nil {
+			s.r.Metrics.setFleet(fleet.Items, []api.Channel{*channel}, nil, nil, s.now, s.r.SuccessfulTimeout)
+			if err := s.r.Metrics.setStartCounts(history.Items); err != nil {
 				t.Fatal(err)
 			}
 			if restarted := exampleStallSeries(t, s.reg); !reflect.DeepEqual(stalls, restarted) {

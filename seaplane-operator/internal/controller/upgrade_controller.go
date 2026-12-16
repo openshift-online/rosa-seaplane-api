@@ -68,18 +68,17 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context) error {
 	limit := max(r.MaxConcurrent, 1)
 	reconcileErr := r.schedule(ctx, fleet.Items, targets, releases, reserved, limit, now)
 	if r.Metrics != nil {
-		var history api.IndexList
-		if err := r.Client.List(ctx, &history, client.InNamespace(upgradeStartsNamespace)); err != nil {
-			return errors.Join(reconcileErr, err)
-		}
 		warnAfter := r.UnhealthyWarnAfter
 		if warnAfter <= 0 {
 			warnAfter = DefaultUnhealthyUpgradeWarnAfter
 		}
 		r.Metrics.setUpgradeQueue(fleet.Items, now, warnAfter)
-		if err := r.Metrics.setFleet(fleet.Items, channels.Items, targets, releases, history.Items, now, r.SuccessfulTimeout); err != nil {
+		r.Metrics.setFleet(fleet.Items, channels.Items, targets, releases, now, r.SuccessfulTimeout)
+		var history api.IndexList
+		if err := r.Client.List(ctx, &history, client.InNamespace(upgradeStartsNamespace)); err != nil {
 			return errors.Join(reconcileErr, err)
 		}
+		return errors.Join(reconcileErr, r.Metrics.setStartCounts(history.Items))
 	}
 	return reconcileErr
 }
@@ -113,8 +112,8 @@ func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, t
 		}
 		candidate, wait := nextUpgrade(cluster, targets, releases, now)
 		if err := r.updateQueue(ctx, cluster, wait); err != nil {
-			// A failed queue write must not let an automatic upgrade jump a pin.
-			if candidate != nil && candidate.pin != "" {
+			// A failed queue write must not let an ordinary upgrade jump a pin or EUS continuation.
+			if candidate != nil && candidate.priority > 0 {
 				blocked[cluster.Status.PlacementRef.ManagementCluster] = true
 			}
 			if !apierrors.IsConflict(err) {
@@ -254,6 +253,9 @@ func newUpgradeIntent(cluster *api.Cluster, target api.ChannelRelease, pin strin
 }
 
 func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.ChannelRelease) *api.ChannelRelease {
+	if targets[cluster.Spec.Channel] == nil {
+		return nil
+	}
 	_, intermediate, err := upgrades.ChannelHop(cluster.Status.Version, cluster.Spec.Channel)
 	if err != nil {
 		return nil

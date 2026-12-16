@@ -59,24 +59,29 @@ func (m *UpgradeMetrics) setUpgradeQueue(fleet []api.Cluster, now time.Time, war
 	}
 }
 
-func (m *UpgradeMetrics) setFleet(clusters []api.Cluster, channels []api.Channel, defaults map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, history []api.Index, now time.Time, timeout time.Duration) error {
-	var starts [][]upgradeStart
+// Keep the previous counts until the entire history is readable.
+func (m *UpgradeMetrics) setStartCounts(history []api.Index) error {
+	counts := make(map[upgradeStart]int)
 	for _, row := range history {
 		entries, err := decodeUpgradeStarts(row)
 		if err != nil {
 			return err
 		}
-		starts = append(starts, entries)
-	}
-	for _, vector := range []*prometheus.GaugeVec{m.started, m.stuck, m.soakStuck, m.versions, m.defaults, m.unresolved, m.pinned, m.pinActive, m.excluded, m.floor, m.floorBelow, m.floorUnavailable, m.eolScheduled, m.defaultUnavailable, m.sourceUnreadable, m.pinUnknown, m.eolBlocked, m.lag, m.selectable} {
-		vector.Reset()
-	}
-	for _, entries := range starts {
 		for _, start := range entries {
-			m.started.WithLabelValues(start.Channel, start.Version).Inc()
+			counts[start]++
 		}
 	}
+	m.started.Reset()
+	for start, count := range counts {
+		m.started.WithLabelValues(start.Channel, start.Version).Set(float64(count))
+	}
+	return nil
+}
 
+func (m *UpgradeMetrics) setFleet(clusters []api.Cluster, channels []api.Channel, defaults map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time, timeout time.Duration) {
+	for _, vector := range []*prometheus.GaugeVec{m.stuck, m.soakStuck, m.versions, m.defaults, m.unresolved, m.pinned, m.pinActive, m.excluded, m.floor, m.floorBelow, m.floorUnavailable, m.eolScheduled, m.defaultUnavailable, m.sourceUnreadable, m.pinUnknown, m.eolBlocked, m.lag, m.selectable} {
+		vector.Reset()
+	}
 	inUse := fleetChannelsInUse(clusters)
 	floors := make(map[string]*version.Version)
 	disabled := make(map[string]bool)
@@ -100,7 +105,6 @@ func (m *UpgradeMetrics) setFleet(clusters []api.Cluster, channels []api.Channel
 			m.setAttemptMetrics(&cluster, now, timeout)
 		}
 	}
-	return nil
 }
 
 func fleetChannelsInUse(clusters []api.Cluster) map[string]bool {

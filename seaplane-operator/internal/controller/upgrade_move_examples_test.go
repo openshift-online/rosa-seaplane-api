@@ -228,9 +228,7 @@ func (s *eolExample) page(t *testing.T) bool {
 	t.Helper()
 	registry := prometheus.NewRegistry()
 	channels := []api.Channel{*s.dying, *s.next}
-	if err := NewUpgradeMetrics(registry).setFleet([]api.Cluster{*s.cluster}, channels, nil, nil, nil, s.now, 0); err != nil {
-		t.Fatal(err)
-	}
+	NewUpgradeMetrics(registry).setFleet([]api.Cluster{*s.cluster}, channels, nil, nil, s.now, 0)
 	gathered, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
