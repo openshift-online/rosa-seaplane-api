@@ -96,25 +96,27 @@ func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, t
 	var reconcileErr error
 	for i := range fleet {
 		cluster := &fleet[i]
+		if !cluster.DeletionTimestamp.IsZero() {
+			continue
+		}
 		uid := string(cluster.UID)
 		if intent, held := reserved[uid]; held {
 			delete(reserved, uid)
-			continued, err := r.advanceReservation(ctx, cluster, intent, releases, now)
+			queueNextLeg, err := r.advanceReservation(ctx, cluster, intent, releases, now)
 			if err != nil {
 				reconcileErr = errors.Join(reconcileErr, err)
 			}
-			if !continued {
+			if !queueNextLeg {
 				continue
 			}
 		}
-		if cluster.DeletionTimestamp.IsZero() {
-			candidate, err := r.queueCandidate(ctx, cluster, targets, releases, now)
-			reconcileErr = errors.Join(reconcileErr, err)
-			if candidate != nil {
-				candidates = append(candidates, *candidate)
-			}
+		candidate, err := r.queueCandidate(ctx, cluster, targets, releases, now)
+		reconcileErr = errors.Join(reconcileErr, err)
+		if candidate != nil {
+			candidates = append(candidates, *candidate)
 		}
 	}
+	// Only deleted or deleting clusters still have reservations in the map.
 	for uid, intent := range reserved {
 		reconcileErr = errors.Join(reconcileErr, r.retireReservation(ctx, uid, intent))
 	}
@@ -123,9 +125,6 @@ func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, t
 
 func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, releases map[string]api.ChannelRelease, now time.Time) (bool, error) {
 	uid := string(cluster.UID)
-	if !cluster.DeletionTimestamp.IsZero() {
-		return false, r.retireReservation(ctx, uid, intent)
-	}
 	// Legacy clusters can carry pin labels written outside the API. Retire
 	// undelivered claims, but finish observing any already delivered image.
 	if cluster.Spec.Channel == "" && cluster.Spec.HostedCluster.Release.Image != intent.Target.Image {
@@ -220,10 +219,7 @@ func (r *UpgradeReconciler) checkCandidateSkew(ctx context.Context, candidate up
 	if err != nil || hops == 0 {
 		return err
 	}
-	leg := cluster.Spec.Channel
-	if intermediate != "" {
-		leg = intermediate
-	}
+	leg := cmp.Or(intermediate, cluster.Spec.Channel)
 	var pools api.NodePoolList
 	if err := r.Client.List(ctx, &pools, client.InNamespace(cluster.Namespace), client.MatchingLabels{api.ClusterUIDLabel: string(cluster.UID)}); err != nil {
 		return fmt.Errorf("list node pools before targeting %s: %w", client.ObjectKeyFromObject(cluster), err)
@@ -247,10 +243,7 @@ func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.Channe
 	if err != nil {
 		return nil
 	}
-	if intermediate != "" {
-		return targets[intermediate]
-	}
-	return targets[cluster.Spec.Channel]
+	return targets[cmp.Or(intermediate, cluster.Spec.Channel)]
 }
 
 func pinSatisfied(cluster *api.Cluster, pin api.ChannelRelease) bool {
@@ -349,9 +342,6 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 	}
 	if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
 		return err
-	}
-	if !cluster.DeletionTimestamp.IsZero() {
-		return r.release(ctx, uid, intent)
 	}
 	upgrade := cluster.Status.Upgrade
 	if upgrade == nil || !sameUpgrade(*upgrade, intent) {
