@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
@@ -13,28 +14,21 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// IsExcludedGVK reports whether gvk is exempt from storage schema validation.
-// Saved rendered hypershift.openshift.io/v1beta1 HostedCluster and NodePool
-// records are excluded by design.
-func IsExcludedGVK(gvk schema.GroupVersionKind) bool {
-	if gvk.Group == "hypershift.openshift.io" && gvk.Version == "v1beta1" {
-		return gvk.Kind == "HostedCluster" || gvk.Kind == "NodePool"
-	}
-	// shortcut: temporary account allowlist stores empty core/v1 ConfigMaps in seaplane-db; remove once migrated to DynamoDB.
-	return gvk.Group == "" && gvk.Version == "v1" && gvk.Kind == "ConfigMap"
-}
-
-// Set holds an immutable startup-compiled map of CRD validators keyed by GVK.
+// Set holds an immutable startup-compiled map of CRD validators keyed by GVK
+// plus caller-supplied excluded GVKs.
 type Set struct {
 	validators map[schema.GroupVersionKind]*CompiledValidator
+	excluded   map[schema.GroupVersionKind]bool
 	logger     logr.Logger
 }
 
 // LoadFS compiles every CRD YAML file in fsys into an immutable validator Set.
-func LoadFS(ctx context.Context, fsys fs.FS, logger logr.Logger) (*Set, error) {
+func LoadFS(ctx context.Context, fsys fs.FS, excluded []schema.GroupVersionKind, logger logr.Logger) (*Set, error) {
 	if logger.GetSink() == nil {
 		logger = logr.Discard()
 	}
@@ -71,13 +65,47 @@ func LoadFS(ctx context.Context, fsys fs.FS, logger logr.Logger) (*Set, error) {
 			compiled[gvk] = cv
 		}
 	}
-	return &Set{validators: compiled, logger: logger}, nil
+
+	excludedMap := make(map[schema.GroupVersionKind]bool, len(excluded))
+	for _, gvk := range excluded {
+		excludedMap[gvk] = true
+	}
+
+	return &Set{validators: compiled, excluded: excludedMap, logger: logger}, nil
+}
+
+// VerifyScheme checks that every Seaplane client.Object type registered in
+// scheme (group seaplane.io or *.seaplane.io) either has a compiled CRD
+// validator or is explicitly listed in excluded GVKs.
+func (s *Set) VerifyScheme(scheme *runtime.Scheme) error {
+	if scheme == nil {
+		return nil
+	}
+	clientObjType := reflect.TypeOf((*client.Object)(nil)).Elem()
+	var missing []string
+	for gvk, goType := range scheme.AllKnownTypes() {
+		if gvk.Group != "seaplane.io" && !strings.HasSuffix(gvk.Group, ".seaplane.io") {
+			continue
+		}
+		if !reflect.PointerTo(goType).Implements(clientObjType) {
+			continue
+		}
+		if _, ok := s.validators[gvk]; ok || s.excluded[gvk] {
+			continue
+		}
+		missing = append(missing, formatGVK(gvk))
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("registered scheme GVKs have no validation CRD and are not excluded: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // Validate checks candidateJSON (and optional oldJSON on updates) for gvk.
 // Excluded GVKs pass immediately; unknown non-excluded GVKs fail closed.
 func (s *Set) Validate(ctx context.Context, gvk schema.GroupVersionKind, candidateJSON, oldJSON []byte) error {
-	if IsExcludedGVK(gvk) {
+	if s.excluded[gvk] {
 		return nil
 	}
 	cv, ok := s.validators[gvk]
@@ -86,6 +114,10 @@ func (s *Set) Validate(ctx context.Context, gvk schema.GroupVersionKind, candida
 	}
 	if err := cv.Validate(ctx, candidateJSON, oldJSON); err != nil {
 		s.logger.Info("storage validation rejected write", "gvk", cv.gvkStr, "reason", err.Error())
+		var valErr *ValidationError
+		if errors.As(err, &valErr) && len(valErr.rawErrors) > 0 {
+			s.logger.V(1).Info("storage validation raw errors", "gvk", cv.gvkStr, "errors", valErr.rawErrors)
+		}
 		return err
 	}
 	return nil
@@ -139,13 +171,13 @@ func AssembleObjectJSON(
 }
 
 // IsFinalizerOnlyRemoval reports whether an update on a deleting row only
-// removes one or more existing finalizers while leaving spec, deletionTimestamp,
-// and all other metadata unchanged.
+// removes one or more existing finalizers while leaving spec and all other
+// metadata unchanged. Updates never modify deletionTimestamp.
 func IsFinalizerOnlyRemoval(
-	oldDeletionTS, newDeletionTS *time.Time,
+	deletionTS *time.Time,
 	oldSpec, newSpec, oldMeta, newMeta json.RawMessage,
 ) bool {
-	if oldDeletionTS == nil || newDeletionTS == nil || !oldDeletionTS.Equal(*newDeletionTS) {
+	if deletionTS == nil {
 		return false
 	}
 	oldSpecVal, ok := decodeExactJSON(oldSpec)

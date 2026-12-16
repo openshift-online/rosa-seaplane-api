@@ -40,8 +40,9 @@ type FieldViolation struct {
 
 // ValidationError represents invalid object content (client/writer input error).
 type ValidationError struct {
-	GVK    string
-	Fields []FieldViolation
+	GVK       string
+	Fields    []FieldViolation
+	rawErrors []string
 }
 
 func (e *ValidationError) Error() string {
@@ -174,15 +175,18 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 	}
 
 	var violations []FieldViolation
+	var rawErrors []string
 	if res := v.schemaValidator.Validate(cur); !res.IsValid() {
 		for _, e := range res.Errors {
 			violations = append(violations, sanitizeOpenAPIError(e))
+			rawErrors = append(rawErrors, e.Error())
 		}
 	}
 
 	if listErrs := listtype.ValidateListSetsAndMaps(field.NewPath(""), v.structural, cur); len(listErrs) > 0 {
 		for _, fe := range listErrs {
 			violations = append(violations, sanitizeListError(fe))
+			rawErrors = append(rawErrors, fe.Error())
 		}
 	}
 
@@ -206,17 +210,20 @@ func (v *CompiledValidator) Validate(ctx context.Context, candidateJSON, oldJSON
 			return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, err)
 		}
 		if remaining < 0 {
-			return fmt.Errorf("storage validation infrastructure error for %s: %w", v.gvkStr, ErrBudgetExhausted)
+			violations = append(violations, FieldViolation{Field: "", Message: ErrBudgetExhausted.Error()})
+			rawErrors = append(rawErrors, ErrBudgetExhausted.Error())
 		}
 		for _, fe := range celErrs {
 			violations = append(violations, sanitizeFieldError(fe))
+			rawErrors = append(rawErrors, fe.Error())
 		}
 	}
 
 	if len(violations) > 0 {
 		return &ValidationError{
-			GVK:    v.gvkStr,
-			Fields: violations,
+			GVK:       v.gvkStr,
+			Fields:    violations,
+			rawErrors: rawErrors,
 		}
 	}
 	return nil

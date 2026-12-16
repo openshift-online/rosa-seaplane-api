@@ -54,6 +54,9 @@ type Options struct {
 	// ValidationCRDs enables in-process OpenAPI + CEL validation on every write
 	// using the CRD YAML files in this filesystem. Nil disables validation.
 	ValidationCRDs fs.FS
+	// ValidationExcludedGVKs lists GVKs intentionally exempt from CRD validation
+	// (e.g. rendered HyperShift objects, internal operator types, or temporary ConfigMaps).
+	ValidationExcludedGVKs []schema.GroupVersionKind
 }
 
 // NewManager creates a controller-runtime Manager backed by PostgreSQL.
@@ -407,7 +410,14 @@ func loadValidators(ctx context.Context, opts Options) (*validator.Set, error) {
 	if opts.ValidationCRDs == nil {
 		return nil, nil
 	}
-	return validator.LoadFS(ctx, opts.ValidationCRDs, opts.Logger.WithName("validator"))
+	set, err := validator.LoadFS(ctx, opts.ValidationCRDs, opts.ValidationExcludedGVKs, opts.Logger.WithName("validator"))
+	if err != nil {
+		return nil, err
+	}
+	if err := set.VerifyScheme(opts.Scheme); err != nil {
+		return nil, err
+	}
+	return set, nil
 }
 
 var _ manager.Manager = (*pgManager)(nil)

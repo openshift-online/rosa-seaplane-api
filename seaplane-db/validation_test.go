@@ -170,8 +170,10 @@ func TestStorageValidation_EmbeddedCRDs(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	nodePoolGVK := schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "NodePool"}
-	unknownGVK := schema.GroupVersionKind{Group: "seaplane.io", Version: "v1alpha1", Kind: "Placement"}
+	unknownGVK := schema.GroupVersionKind{Group: "other.example.io", Version: "v1alpha1", Kind: "Widget"}
+	preflightGVK := schema.GroupVersionKind{Group: "operator.seaplane.io", Version: "v1alpha1", Kind: "PreflightResource"}
 	renderedGVK := schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "HostedCluster"}
+	configMapGVK := schema.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"}
 
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -183,20 +185,36 @@ func TestStorageValidation_EmbeddedCRDs(t *testing.T) {
 		"seaplane.io_nodepools.yaml": &fstest.MapFile{Data: []byte(testNodePoolCRDYAML)},
 	}
 
-	apiClient, apiClose, err := seaplanedb.NewClient(seaplanedb.Options{
-		Scheme:         scheme,
+	// 0. Startup scheme check fails fast if a *.seaplane.io type has no CRD and is not excluded.
+	schemeWithPreflight := runtime.NewScheme()
+	schemeWithPreflight.AddKnownTypeWithName(nodePoolGVK, &testNodePool{})
+	schemeWithPreflight.AddKnownTypeWithName(preflightGVK, &testPlacement{})
+	_, _, err = seaplanedb.NewClient(seaplanedb.Options{
+		Scheme:         schemeWithPreflight,
 		DSN:            db.ConnStr,
-		Logger:         logr.Discard(),
 		ValidationCRDs: crdsFS,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "operator.seaplane.io/v1alpha1/PreflightResource")
+
+	excluded := []schema.GroupVersionKind{renderedGVK, configMapGVK}
+
+	apiClient, apiClose, err := seaplanedb.NewClient(seaplanedb.Options{
+		Scheme:                 scheme,
+		DSN:                    db.ConnStr,
+		Logger:                 logr.Discard(),
+		ValidationCRDs:         crdsFS,
+		ValidationExcludedGVKs: excluded,
 	})
 	require.NoError(t, err)
 	defer apiClose()
 
 	opMgr, err := seaplanedb.NewManager(seaplanedb.Options{
-		Scheme:         scheme,
-		DSN:            db.ConnStr,
-		Logger:         logr.Discard(),
-		ValidationCRDs: crdsFS,
+		Scheme:                 scheme,
+		DSN:                    db.ConnStr,
+		Logger:                 logr.Discard(),
+		ValidationCRDs:         crdsFS,
+		ValidationExcludedGVKs: excluded,
 	})
 	require.NoError(t, err)
 	opClient := opMgr.GetClient()
@@ -296,10 +314,17 @@ func TestStorageValidation_EmbeddedCRDs(t *testing.T) {
 		 WHERE gvk = 'seaplane.io/v1alpha1/NodePool' AND namespace = 'account-123' AND name = 'np-1'`)
 	require.NoError(t, err)
 
+	fetched = &testNodePool{}
+	fetched.SetGroupVersionKind(nodePoolGVK)
 	require.NoError(t, apiClient.Get(ctx, client.ObjectKey{Namespace: "account-123", Name: "np-1"}, fetched))
+	// Calling Delete with ResourceVersion and mutated spec must preserve the stored payload.
+	fetched.Spec.ClusterName = "tampered-during-delete"
 	require.NoError(t, apiClient.Delete(ctx, fetched))
 
+	fetched = &testNodePool{}
+	fetched.SetGroupVersionKind(nodePoolGVK)
 	require.NoError(t, opClient.Get(ctx, client.ObjectKey{Namespace: "account-123", Name: "np-1"}, fetched))
+	require.Equal(t, "demo", fetched.Spec.ClusterName, "Delete must stay mark-only and preserve stored spec")
 	mutatingCleanup := fetched.DeepCopyObject().(*testNodePool)
 	mutatingCleanup.SetFinalizers(nil)
 	mutatingCleanup.SetLabels(map[string]string{"sneaky": "change"})
@@ -317,7 +342,7 @@ func TestIsFinalizerOnlyRemoval_ExactInt64(t *testing.T) {
 	oldMeta := json.RawMessage(`{"finalizers":["a","b"],"labels":{"k":"v"}}`)
 	newMeta := json.RawMessage(`{"finalizers":["a"],"labels":{"k":"v"}}`)
 
-	require.True(t, validator.IsFinalizerOnlyRemoval(&now, &now, specA, specA, oldMeta, newMeta))
-	require.False(t, validator.IsFinalizerOnlyRemoval(&now, &now, specA, specB, oldMeta, newMeta),
+	require.True(t, validator.IsFinalizerOnlyRemoval(&now, specA, specA, oldMeta, newMeta))
+	require.False(t, validator.IsFinalizerOnlyRemoval(&now, specA, specB, oldMeta, newMeta),
 		"must detect int64 difference beyond float64 precision")
 }
