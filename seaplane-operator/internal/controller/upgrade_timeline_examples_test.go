@@ -381,27 +381,28 @@ func checkTimelineMetrics(t *testing.T, key string, metrics map[string]float64, 
 			}
 			continue
 		}
-		pairs := strings.Fields(cell)
-		for _, pair := range pairs {
+		expected := make(map[string]string)
+		for _, release := range exampleVersions() {
+			expected[release.Version] = "0"
+		}
+		for _, pair := range strings.Fields(cell) {
 			if !timelineMetricCell.MatchString(pair) {
 				t.Fatalf("%s unsupported %s expectation %q", key, name, cell)
 			}
-		}
-		for _, release := range exampleVersions() {
-			patch := strings.TrimPrefix(release.Version, "4.20.")
-			want := "0"
-			for _, pair := range pairs {
-				if to, value, found := strings.Cut(pair, ":"); !found {
-					if to != "1" || patch == soleTarget {
-						want = to
-					}
-				} else if to == patch {
-					want = value
+			if patch, value, explicit := strings.Cut(pair, ":"); explicit {
+				expected["4.20."+patch] = value
+			} else if pair == "1" {
+				expected["4.20."+soleTarget] = pair
+			} else {
+				for version := range expected {
+					expected[version] = "0"
 				}
 			}
-			got := fmt.Sprint(metrics["seaplane_channel_upgrades_"+name+"/"+release.Version])
+		}
+		for version, want := range expected {
+			got := fmt.Sprint(metrics["seaplane_channel_upgrades_"+name+"/"+version])
 			if got != want {
-				t.Errorf("%s %s %s = %s, want %s", key, name, release.Version, got, want)
+				t.Errorf("%s %s %s = %s, want %s", key, name, version, got, want)
 			}
 		}
 	}

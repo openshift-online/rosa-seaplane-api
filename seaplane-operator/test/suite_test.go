@@ -153,7 +153,7 @@ var _ = BeforeSuite(func() {
 	}, 30*time.Second, 500*time.Millisecond).Should(Succeed(), "DynamoDB Local did not become ready")
 
 	By("creating DynamoDB tables")
-	createTables(dynamoDBCli, mc)
+	createTables(ctx, dynamoDBCli, mc)
 	dynamoCli = dynamo.NewClient(dynamoDBCli)
 
 	// ── Alertmanager ──
@@ -396,6 +396,6 @@ func removeContainer(tool, name string) {
 	}
 }
 
-func createTables(db *dynamodb.Client, managementCluster string) {
+func createTables(ctx context.Context, db *dynamodb.Client, managementCluster string) {
 	Expect(fleetsim.CreateTables(ctx, db, managementCluster)).To(Succeed())
 }

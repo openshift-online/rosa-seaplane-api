@@ -287,7 +287,7 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 	// reconciler directly makes delivery deterministic and avoids poll delays.
 	storage := newFleetDB(ctx, run)
 	managementCluster := "test-mc-fleet-" + run
-	createTables(dynamoDBCli, managementCluster)
+	createTables(ctx, dynamoDBCli, managementCluster)
 	reconciler := &controller.ClusterReconciler{
 		Client: storage, Scheme: mgr.GetScheme(), Dynamo: dynamo.NewClient(dynamoDBCli),
 		DisablePreflight: true, // The isolated fleet has no preflight controller.
@@ -354,18 +354,23 @@ func replayMixedFleet(ctx context.Context, count int, run string) []map[hostedPh
 }
 
 func newFleetDB(ctx context.Context, run string) client.Client {
-	Expect(run).To(MatchRegexp("^[a-z][a-z0-9_]*$"))
-	schema := "fleet_sim_" + run
+	schema, ok := map[string]struct{ name, create string }{
+		"first":     {"fleet_sim_first", "CREATE SCHEMA fleet_sim_first"},
+		"second":    {"fleet_sim_second", "CREATE SCHEMA fleet_sim_second"},
+		"managed":   {"fleet_sim_managed", "CREATE SCHEMA fleet_sim_managed"},
+		"benchmark": {"fleet_sim_benchmark", "CREATE SCHEMA fleet_sim_benchmark"},
+	}[run]
+	Expect(ok).To(BeTrue(), "unknown fleet replay %q", run)
 	conn, err := pgx.Connect(ctx, postgresDSN)
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { Expect(conn.Close(context.Background())).To(Succeed()) }()
-	_, err = conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize())
+	_, err = conn.Exec(ctx, schema.create)
 	Expect(err).NotTo(HaveOccurred())
 
 	dsn, err := url.Parse(postgresDSN)
 	Expect(err).NotTo(HaveOccurred())
 	query := dsn.Query()
-	query.Set("search_path", schema)
+	query.Set("search_path", schema.name)
 	dsn.RawQuery = query.Encode()
 	storage, closeStorage, err := seaplanedb.NewClient(seaplanedb.Options{Scheme: mgr.GetScheme(), DSN: dsn.String()})
 	Expect(err).NotTo(HaveOccurred())
