@@ -32,6 +32,12 @@ func conflictOnClusterStatus(db client.Client, cluster *api.Cluster) client.Clie
 }
 
 func TestSoakAlertSurvivesStatusConflict(t *testing.T) {
+	for _, action := range []string{"soak", "pin:15"} {
+		t.Run(action, func(t *testing.T) { checkSoakAlertConflict(t, action) })
+	}
+}
+
+func checkSoakAlertConflict(t *testing.T, action string) {
 	c := newExampleCluster("example", exampleChannel, "13")
 	s := upgradeTimeline{cluster: c, db: exampleClient(t, c, newExampleChannel(exampleChannel, "14", exampleVersions())), now: exampleEpoch}
 	s.restart()
@@ -43,6 +49,9 @@ func TestSoakAlertSurvivesStatusConflict(t *testing.T) {
 	}
 	const alert = "seaplane_channel_upgrades_soak_stuck/4.20.14"
 	s.now = s.now.Add(s.r.MinReady)
+	if action != "soak" {
+		s.action(t, action)
+	}
 	s.r.Client = conflictOnClusterStatus(s.db, c)
 	claims, metrics := s.reconcile(t)
 	if len(claims) != 1 || c.Status.Upgrade.SoakedAt != nil || metrics[alert] != 1 {
@@ -50,8 +59,33 @@ func TestSoakAlertSurvivesStatusConflict(t *testing.T) {
 	}
 	s.r.Client = s.db
 	claims, metrics = s.reconcile(t)
+	if action != "soak" {
+		if claims["example"].PinVersion != "4.20.15" || c.Status.Upgrade.Target != exampleRelease("15") || metrics[alert] != 0 {
+			t.Fatalf("pin retry: upgrade=%+v, alert=%v", c.Status.Upgrade, metrics[alert])
+		}
+		return
+	}
 	if len(claims) != 0 || c.Status.Upgrade.SoakedAt == nil || metrics[alert] != 0 {
 		t.Fatalf("successful retry: slots=%d, soaked=%v, alert=%v", len(claims), c.Status.Upgrade.SoakedAt, metrics[alert])
+	}
+}
+
+func TestUnhealthyQueueAlertSurvivesStatusConflict(t *testing.T) {
+	c := newExampleCluster("example", exampleChannel, "13")
+	c.Status.CompletedRelease.Healthy = false
+	s := upgradeTimeline{cluster: c, db: exampleClient(t, c, newExampleChannel(exampleChannel, "14", exampleVersions())), now: exampleEpoch}
+	s.restart()
+	s.reconcile(t)
+	s.now = s.now.Add(DefaultUnhealthyUpgradeWarnAfter + time.Minute)
+	s.action(t, "disable")
+	s.r.Client = conflictOnClusterStatus(s.db, c)
+	const alert = "seaplane_cluster_upgrade_unhealthy/"
+	if _, metrics := s.reconcile(t); c.Status.UpgradeQueue == nil || metrics[alert] != 1 {
+		t.Fatal("lost the unhealthy alert before clearing the queue")
+	}
+	s.r.Client = s.db
+	if _, metrics := s.reconcile(t); c.Status.UpgradeQueue != nil || metrics[alert] != 0 {
+		t.Fatal("unhealthy alert remained after clearing the queue")
 	}
 }
 
@@ -112,19 +146,22 @@ func TestChannelLessPinCannotDeliverAnImage(t *testing.T) {
 func TestPinDuringPartialRolloutAtEnrollment(t *testing.T) {
 	// A manual rollout to 14 started before enrollment. Version still reports 13.
 	cluster := newExampleCluster("example", exampleChannel, "13")
-	cluster.Status.CompletedRelease = nil
 	pin := exampleRelease("13")
 	cluster.Labels[api.PinVersionLabel] = pin.Version
 	releases := map[string]api.ChannelRelease{pin.Version: pin}
 
-	cluster.Spec.HostedCluster.Release.Image = exampleRelease("14").Image
-	candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch)
-	if candidate == nil || candidate.target != pin || candidate.pin != pin.Version {
-		t.Fatalf("expected a rollback to %s, got %+v", pin.Version, candidate)
-	}
-	cluster.Spec.HostedCluster.Release.Image = pin.Image
-	if candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch); candidate != nil {
-		t.Fatalf("pin already matches the desired image, got %+v", candidate)
+	// The first feedback about the manual rollout may still be in transit.
+	for _, completed := range []*api.CompletedRelease{cluster.Status.CompletedRelease, nil} {
+		cluster.Status.CompletedRelease = completed
+		cluster.Spec.HostedCluster.Release.Image = exampleRelease("14").Image
+		candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch)
+		if candidate == nil || candidate.target != pin || candidate.pin != pin.Version {
+			t.Fatalf("completion=%v: expected a rollback to %s, got %+v", completed, pin.Version, candidate)
+		}
+		cluster.Spec.HostedCluster.Release.Image = pin.Image
+		if candidate, _ := nextUpgrade(cluster, nil, releases, exampleEpoch); candidate != nil {
+			t.Fatalf("pin already matches the desired image, got %+v", candidate)
+		}
 	}
 }
 

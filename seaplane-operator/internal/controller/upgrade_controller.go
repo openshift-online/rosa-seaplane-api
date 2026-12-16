@@ -168,8 +168,21 @@ func (r *UpgradeReconciler) updateQueue(ctx context.Context, cluster *api.Cluste
 	if reflect.DeepEqual(cluster.Status.UpgradeQueue, wait) {
 		return nil
 	}
-	cluster.Status.UpgradeQueue = wait
-	return r.Client.Status().Update(ctx, cluster)
+	next := cluster.Status.DeepCopy()
+	next.UpgradeQueue = wait
+	return r.saveUpgradeStatus(ctx, cluster, next)
+}
+
+// Metrics use the scheduler's fleet snapshot. Publish a change to that
+// snapshot only after the status write succeeds.
+func (r *UpgradeReconciler) saveUpgradeStatus(ctx context.Context, cluster *api.Cluster, status *api.ClusterStatus) error {
+	next := *cluster
+	next.Status = *status
+	if err := r.Client.Status().Update(ctx, &next); err != nil {
+		return err
+	}
+	*cluster = next
+	return nil
 }
 
 func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []upgradeCandidate, blocked map[string]bool, limit int, now time.Time) error {
@@ -249,17 +262,16 @@ func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.Channe
 }
 
 func pinSatisfied(cluster *api.Cluster, pin api.ChannelRelease) bool {
-	if cluster.Status.Version != "" {
-		if cluster.Status.Version != pin.Version {
-			return false
-		}
-		if completed := cluster.Status.CompletedRelease; completed != nil {
-			return completed.Image == pin.Image
-		}
+	// During a manual rollout even the last completion can still match
+	// the pin while the desired image is moving away from it.
+	if cluster.Spec.HostedCluster.Release.Image != pin.Image {
+		return false
 	}
-	// During a partial rollout, Version can still name the pinned release
-	// while the desired image is moving away from it.
-	return cluster.Spec.HostedCluster.Release.Image == pin.Image
+	if cluster.Status.Version == "" {
+		return true
+	}
+	completed := cluster.Status.CompletedRelease
+	return cluster.Status.Version == pin.Version && (completed == nil || completed.Image == pin.Image)
 }
 
 func nextUpgrade(cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, *api.UpgradeQueue) {
@@ -347,10 +359,11 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 	}
 	upgrade := cluster.Status.Upgrade
 	if upgrade == nil || !sameUpgrade(*upgrade, intent) {
-		cluster.Status.Upgrade = &intent
-		cluster.Status.UpgradeQueue = nil
-		setReleaseCondition(&cluster.Status, api.TargetedForUpgrade, "ReleaseTargeted", intent.Target.Version, intent.TargetedAt)
-		if err := r.Client.Status().Update(ctx, cluster); err != nil {
+		next := cluster.Status.DeepCopy()
+		next.Upgrade = &intent
+		next.UpgradeQueue = nil
+		setReleaseCondition(next, api.TargetedForUpgrade, "ReleaseTargeted", intent.Target.Version, intent.TargetedAt)
+		if err := r.saveUpgradeStatus(ctx, cluster, next); err != nil {
 			return err
 		}
 		upgrade = cluster.Status.Upgrade
@@ -366,11 +379,9 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 			return err
 		}
 	}
-	previous := *cluster.Status.Upgrade
-	if observeUpgrade(&cluster.Status, cluster.Generation, now, r.MinReady) {
-		if err := r.Client.Status().Update(ctx, cluster); err != nil {
-			// Metrics read this same fleet snapshot after scheduling.
-			*cluster.Status.Upgrade = previous
+	next := cluster.Status.DeepCopy()
+	if observeUpgrade(next, cluster.Generation, now, r.MinReady) {
+		if err := r.saveUpgradeStatus(ctx, cluster, next); err != nil {
 			return err
 		}
 	}
