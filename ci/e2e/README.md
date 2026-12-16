@@ -5,7 +5,10 @@ generic `rosa-seaplane-e2e-run` step (part of the `rosa-seaplane-ephemeral-e2e-v
 workflow in [openshift/release](https://github.com/openshift/release/tree/master/ci-operator/config/openshift-online/rosa-seaplane-api))
 discovers every `ci/e2e/<suite>/run` across the checked-out repos and runs the
 ones named in `E2E_SUITES`, in parallel. Suites are independent - no shared
-state, no ordering.
+state, no ordering - except that `E2E_SUITE_ENV` applies the same values to
+every suite in a run: don't set `CLUSTER_NAME` there when selecting more than
+one `rosa-cli-*` profile suite together, or they'll collide on one cluster
+name instead of each generating their own.
 
 Two jobs in this repo consume this directory:
 
@@ -35,29 +38,41 @@ without colliding: `TEST_PROFILE` must stay hardcoded per suite rather than
 read from the environment, since `E2E_SUITE_ENV` applies the same values to
 every suite selected in a run.
 
+The hardcoded `TEST_PROFILE`/`E2E_SEAPLANE_PHASES` only take effect when
+`ROSA_LABEL_FILTER` and `ROSA_SKIP` are both unset. If a caller sets either
+(via `E2E_SUITE_ENV`), `test-e2e-rosa-cli` takes rosa's legacy direct-ginkgo
+path instead of the phased, profile-driven one - the suite still runs, but
+not against the profile or phases this README documents.
+
 ## Suites
 
-| Suite                 | Make target                    | Cluster | Required env                                       | Area                                                                                                                                                                                                                                                            |
-| --------------------- | ------------------------------ | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **api**               | `test-e2e-api`                 | No      | `BASE_URL`                                         | Platform API over HTTP: OIDC config lifecycle, rate limiting, authorization, rendered resources.                                                                                                                                                                |
-| **monitoring**        | `test-e2e-platform-monitoring` | No      | `BASE_URL`, `RHOBS_API_URL`                        | Observability + alerting via RHOBS/Thanos.                                                                                                                                                                                                                      |
-| **rosa-cli**          | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | Builds the rosa CLI and runs rosa's own seaplane e2e (CLI surface), profile/label-driven. Legacy single-profile suite; unaffected by the `rosa-cli-*` profile suites below.                                                                                     |
-| **rosa-cli-basic**    | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | `rosa-seaplane-basic` profile, day1 phases only (`day1 day1-readiness day1-post day1-supplemental day1-negative`; ~50min). The day2/destroy half lives in `rosa-cli-basic-2`.                                                                                   |
-| **rosa-cli-basic-2**  | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | `rosa-seaplane-basic` profile, day2/destroy phases only (`day1 day1-readiness day2 destroy destroy-post`; ~57min) - provisions its own cluster independently of `rosa-cli-basic`.                                                                               |
-| **rosa-cli-fips**     | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | `rosa-seaplane-fips` profile, full phased lifecycle.                                                                                                                                                                                                            |
-| **rosa-cli-advanced** | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | `rosa-seaplane-advanced` profile, full phased lifecycle. May require `OCP_IMAGE`/`SEAPLANE_VERSION` depending on the profile's configured release version.                                                                                                      |
-| **rosa-cli-private**  | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`                 | `rosa-seaplane-private` profile, full phased lifecycle. May require `OCP_IMAGE`/`SEAPLANE_VERSION` depending on the profile's configured release version.                                                                                                       |
-| **lifecycle**         | `test-e2e-lifecycle`           | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE`, `ROSA_CLI_BIN` | Core acceptance suite: provisions its own HCP via the clientset (rosa CLI for VPC/IAM/OIDC); asserts DNS reservation, managed ingress DNS + DNS01 cert, KAS DNS/TLS, alert silencing, the `hcp:hostedcluster_available` metric, nodepool scaling, and teardown. |
+| Suite                 | Make target                    | Cluster | Required env                       | Area                                                                                                                                                                                                                                                                                                                               |
+| --------------------- | ------------------------------ | ------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **api**               | `test-e2e-api`                 | No      | `BASE_URL`                         | Platform API over HTTP: OIDC config lifecycle, rate limiting, authorization, rendered resources.                                                                                                                                                                                                                                   |
+| **monitoring**        | `test-e2e-platform-monitoring` | No      | `BASE_URL`, `RHOBS_API_URL`        | Observability + alerting via RHOBS/Thanos.                                                                                                                                                                                                                                                                                         |
+| **rosa-cli**          | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | Builds the rosa CLI and runs rosa's own seaplane e2e (CLI surface), profile/label-driven. Legacy single-profile suite; unaffected by the `rosa-cli-*` profile suites below.                                                                                                                                                        |
+| **rosa-cli-basic**    | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | `rosa-seaplane-basic` profile, day1 phases only (`day1 day1-readiness day1-post day1-supplemental day1-negative`; ~50min) - no `destroy` phase in this list, so its cluster is torn down by rosa's own exit-time safety net (see "AWS Account Cleanup"), not an explicit phase. The day2/destroy half lives in `rosa-cli-basic-2`. |
+| **rosa-cli-basic-2**  | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | `rosa-seaplane-basic` profile, day2/destroy phases by default (`day1 day1-readiness day2 destroy destroy-post`; ~57min) - provisions its own cluster independently of `rosa-cli-basic`. If `E2E_SKIP_CLEANUP` is set without a custom `ROSA_LABEL_FILTER`, `destroy`/`destroy-post` don't run and the cluster is retained instead. |
+| **rosa-cli-fips**     | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | `rosa-seaplane-fips` profile, full phased lifecycle.                                                                                                                                                                                                                                                                               |
+| **rosa-cli-advanced** | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | `rosa-seaplane-advanced` profile, full phased lifecycle. May require `OCP_IMAGE`/`SEAPLANE_VERSION` depending on the profile's configured release version.                                                                                                                                                                         |
+| **rosa-cli-private**  | `test-e2e-rosa-cli`            | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | `rosa-seaplane-private` profile, full phased lifecycle. May require `OCP_IMAGE`/`SEAPLANE_VERSION` depending on the profile's configured release version.                                                                                                                                                                          |
+| **lifecycle**         | `test-e2e-lifecycle`           | Yes     | `BASE_URL`, `CUSTOMER_AWS_PROFILE` | Core acceptance suite: provisions its own HCP via the clientset (rosa CLI for VPC/IAM/OIDC); asserts DNS reservation, managed ingress DNS + DNS01 cert, KAS DNS/TLS, alert silencing, the `hcp:hostedcluster_available` metric, nodepool scaling, and teardown.                                                                    |
 
 ## Cluster naming
 
-Suites that create a cluster generate a default `CLUSTER_NAME` of
-`<CLUSTER_PREFIX>fvt-<4 hex chars>` (e.g. `eph-4f37fc-fvt-a1b2`), capped at the
-18 characters the rosa sanity spec asserts. The `fvt-` segment distinguishes
-clusters created by these suites from other e2e jobs' `hf-`-named clusters
-when triaging leaked resources in AWS (see "AWS Account Cleanup" below) - the
-original `rosa-cli` suite still uses `hf-`, since it predates this
-convention and isn't part of the parallel profile-suite family.
+The five `rosa-cli-*` profile suites generate a default `CLUSTER_NAME` of
+`<CLUSTER_PREFIX>fvt-<4 hex chars>`, truncating `CLUSTER_PREFIX` to fit the 18
+characters the rosa sanity spec asserts (e.g. prefix `eph-4f37fc-` truncates
+to `eph-4f37fc`, giving `eph-4f37fcfvt-a1b2`). The `fvt-` segment
+distinguishes clusters created by these suites from other e2e jobs' `hf-`-named
+clusters when triaging leaked resources in AWS (see "AWS Account Cleanup"
+below) - the original `rosa-cli` suite still uses `hf-`, since it predates
+this convention and isn't part of the parallel profile-suite family.
+
+`lifecycle` uses a different, independent scheme entirely:
+`<CLUSTER_PREFIX>lifecycle-long-<8 hex chars>`, deliberately long to exercise
+the DNSReservation path (`test/e2e-lifecycle/lifecycle_test.go`). Override it
+with `HCP_CLUSTER_NAME` if needed.
 
 ## Notes
 
@@ -79,8 +94,12 @@ convention and isn't part of the parallel profile-suite family.
 
 ## AWS Account Cleanup
 
-Failed or interrupted suites can leak the HCP clusters and VPCs they create -
-teardown runs as part of each suite's own `destroy`-phase spec, which can fail
-independently of the suite's other results. See
+Failed or interrupted suites can leak the HCP clusters and VPCs they create.
+For the `rosa-cli-*` suites, cleanup isn't tied to whether `destroy` is one of
+the selected phases: rosa's `hack/e2e-seaplane-day1-day2.sh` sets an exit-time
+trap that destroys the cluster if no explicit `destroy` phase already did, so
+even `rosa-cli-basic` (which never selects `destroy`) gets torn down - this
+trap, and the explicit `destroy` phase itself, can still fail or leave
+resources behind. See
 [rosa-seaplane's `ci/janitor/README.md`](https://github.com/openshift-online/rosa-seaplane/blob/main/ci/janitor/README.md)
 for the aws-nuke-based safety net that cleans up anything left behind.
