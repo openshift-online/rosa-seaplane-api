@@ -60,19 +60,17 @@ not against the profile or phases this README documents.
 
 ## Cluster naming
 
-The five `rosa-cli-*` profile suites generate a default `CLUSTER_NAME` of
-`<CLUSTER_PREFIX>fvt-<4 hex chars>`, truncating `CLUSTER_PREFIX` to fit the 18
-characters the rosa sanity spec asserts (e.g. prefix `eph-4f37fc-` truncates
-to `eph-4f37fc`, giving `eph-4f37fcfvt-a1b2`). The `fvt-` segment
-distinguishes clusters created by these suites from other e2e jobs' `hf-`-named
-clusters when triaging leaked resources in AWS (see "AWS Account Cleanup"
-below) - the original `rosa-cli` suite still uses `hf-`, since it predates
-this convention and isn't part of the parallel profile-suite family.
+| Suite(s)                                                       | Default `CLUSTER_NAME` pattern                 | Override           |
+| -------------------------------------------------------------- | ---------------------------------------------- | ------------------ |
+| `rosa-cli-basic`, `-basic-2`, `-fips`, `-advanced`, `-private` | `<CLUSTER_PREFIX>fvt-<4 hex chars>`            | `CLUSTER_NAME`     |
+| `rosa-cli` (legacy)                                            | `<CLUSTER_PREFIX>hf-<4 hex chars>`             | `CLUSTER_NAME`     |
+| `lifecycle`                                                    | `<CLUSTER_PREFIX>lifecycle-long-<8 hex chars>` | `HCP_CLUSTER_NAME` |
 
-`lifecycle` uses a different, independent scheme entirely:
-`<CLUSTER_PREFIX>lifecycle-long-<8 hex chars>`, deliberately long to exercise
-the DNSReservation path (`test/e2e-lifecycle/lifecycle_test.go`). Override it
-with `HCP_CLUSTER_NAME` if needed.
+`fvt-` distinguishes the profile suites' clusters from other e2e jobs'
+`hf-`-named ones when triaging leaks (see "AWS Account Cleanup"). Both
+patterns truncate `CLUSTER_PREFIX` to fit the rosa sanity spec's 18-character
+limit (e.g. `eph-4f37fc-` → `eph-4f37fcfvt-a1b2`). `lifecycle`'s name is
+deliberately long to exercise the DNSReservation path.
 
 ## Notes
 
