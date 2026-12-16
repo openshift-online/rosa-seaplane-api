@@ -463,7 +463,10 @@ verify-no-k8s-rbac:
 	if [ $$fail -ne 0 ]; then exit 1; fi; \
 	echo "verify-no-k8s-rbac: OK (no k8s RBAC / deploy scaffold present)"
 
-verify: verify-codegen verify-conversion verify-clientset verify-openapi verify-pathbind-draft verify-mod verify-no-k8s-rbac
+verify-manifests: manifests
+	git diff --exit-code $(CRD_BASES_DIR)
+
+verify: verify-codegen verify-conversion verify-manifests verify-clientset verify-openapi verify-pathbind-draft verify-mod verify-no-k8s-rbac
 
 CONVERSION_OUTPUT_DIR   ?= seaplane-api/pkg/conversion/v1alpha1
 CONVERSION_OUTPUT_PKG   ?= github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/conversion
