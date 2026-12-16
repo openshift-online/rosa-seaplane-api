@@ -94,6 +94,7 @@ type upgradeCandidate struct {
 func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, reserved map[string]api.ClusterUpgrade, limit int, now time.Time) error {
 	var candidates []upgradeCandidate
 	var reconcileErr error
+	blocked := make(map[string]bool)
 	for i := range fleet {
 		cluster := &fleet[i]
 		if !cluster.DeletionTimestamp.IsZero() {
@@ -110,8 +111,17 @@ func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, t
 				continue
 			}
 		}
-		candidate, err := r.queueCandidate(ctx, cluster, targets, releases, now)
-		reconcileErr = errors.Join(reconcileErr, err)
+		candidate, wait := nextUpgrade(cluster, targets, releases, now)
+		if err := r.updateQueue(ctx, cluster, wait); err != nil {
+			// A failed queue write must not let an automatic upgrade jump a pin.
+			if candidate != nil && candidate.pin != "" {
+				blocked[cluster.Status.PlacementRef.ManagementCluster] = true
+			}
+			if !apierrors.IsConflict(err) {
+				reconcileErr = errors.Join(reconcileErr, err)
+			}
+			continue
+		}
 		if candidate != nil {
 			candidates = append(candidates, *candidate)
 		}
@@ -120,7 +130,7 @@ func (r *UpgradeReconciler) schedule(ctx context.Context, fleet []api.Cluster, t
 	for uid, intent := range reserved {
 		reconcileErr = errors.Join(reconcileErr, r.retireReservation(ctx, uid, intent))
 	}
-	return errors.Join(reconcileErr, r.admitCandidates(ctx, candidates, limit, now))
+	return errors.Join(reconcileErr, r.admitCandidates(ctx, candidates, blocked, limit, now))
 }
 
 func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api.Cluster, intent api.ClusterUpgrade, releases map[string]api.ChannelRelease, now time.Time) (bool, error) {
@@ -154,22 +164,15 @@ func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api
 	return completedEUSIntermediate(cluster), nil
 }
 
-func (r *UpgradeReconciler) queueCandidate(ctx context.Context, cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, error) {
-	candidate, wait := nextUpgrade(cluster, targets, releases, now)
+func (r *UpgradeReconciler) updateQueue(ctx context.Context, cluster *api.Cluster, wait *api.UpgradeQueue) error {
 	if reflect.DeepEqual(cluster.Status.UpgradeQueue, wait) {
-		return candidate, nil
+		return nil
 	}
 	cluster.Status.UpgradeQueue = wait
-	if err := r.Client.Status().Update(ctx, cluster); err != nil {
-		if apierrors.IsConflict(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return candidate, nil
+	return r.Client.Status().Update(ctx, cluster)
 }
 
-func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []upgradeCandidate, limit int, now time.Time) error {
+func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []upgradeCandidate, blocked map[string]bool, limit int, now time.Time) error {
 	slices.SortFunc(candidates, func(a, b upgradeCandidate) int {
 		if order := cmp.Compare(b.priority, a.priority); order != 0 {
 			return order
@@ -180,10 +183,9 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 		return cmp.Compare(string(a.cluster.UID), string(b.cluster.UID))
 	})
 	var reconcileErr error
-	full := make(map[string]bool)
 	for _, candidate := range candidates {
 		mc := candidate.cluster.Status.PlacementRef.ManagementCluster
-		if full[mc] {
+		if blocked[mc] {
 			continue
 		}
 		if err := r.checkCandidateSkew(ctx, candidate); err != nil {
@@ -200,7 +202,7 @@ func (r *UpgradeReconciler) admitCandidates(ctx context.Context, candidates []up
 			return errors.Join(reconcileErr, err)
 		}
 		if !admitted {
-			full[mc] = true
+			blocked[mc] = true
 			continue
 		}
 		if err := r.processReservation(ctx, candidate.cluster, actual, now); err != nil && !apierrors.IsConflict(err) {
@@ -364,8 +366,11 @@ func (r *UpgradeReconciler) processReservation(ctx context.Context, cluster *api
 			return err
 		}
 	}
+	previous := *cluster.Status.Upgrade
 	if observeUpgrade(&cluster.Status, cluster.Generation, now, r.MinReady) {
 		if err := r.Client.Status().Update(ctx, cluster); err != nil {
+			// Metrics read this same fleet snapshot after scheduling.
+			*cluster.Status.Upgrade = previous
 			return err
 		}
 	}

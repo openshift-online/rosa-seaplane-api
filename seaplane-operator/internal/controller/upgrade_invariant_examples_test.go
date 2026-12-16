@@ -117,6 +117,12 @@ func runUpgradeInvariantFleet(t *testing.T, rng *rand.Rand) {
 		for _, cluster := range fleet.Items {
 			before[string(cluster.UID)] = cluster
 		}
+		// Rotate the conflicting cluster and check the same invariants after retry.
+		if tick%3 == 0 {
+			s.r.Client = conflictOnClusterStatus(s.db, &fleet.Items[tick%len(fleet.Items)])
+			s.reconcile(t)
+			s.r.Client = s.db
+		}
 		claims, _ = s.reconcile(t)
 		used := make(map[string]int)
 		for uid, claim := range claims {

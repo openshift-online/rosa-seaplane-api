@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +16,65 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
+
+// Simulate the Cluster controller winning a concurrent status write.
+func conflictOnClusterStatus(db client.Client, cluster *api.Cluster) client.Client {
+	return interceptor.NewClient(db.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if sub == "status" && obj.GetUID() == cluster.UID {
+				return apierrors.NewConflict(api.GroupVersion.WithResource("clusters").GroupResource(), cluster.Name, errors.New("concurrent update"))
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	})
+}
+
+func TestSoakAlertSurvivesStatusConflict(t *testing.T) {
+	c := newExampleCluster("example", exampleChannel, "13")
+	s := upgradeTimeline{cluster: c, db: exampleClient(t, c, newExampleChannel(exampleChannel, "14", exampleVersions())), now: exampleEpoch}
+	s.restart()
+	s.reconcile(t)
+	for _, action := range []string{"healthy:14", "unhealthy", "recover"} {
+		s.now = s.now.Add(time.Second)
+		s.action(t, action)
+		s.reconcile(t)
+	}
+	const alert = "seaplane_channel_upgrades_soak_stuck/4.20.14"
+	s.now = s.now.Add(s.r.MinReady)
+	s.r.Client = conflictOnClusterStatus(s.db, c)
+	claims, metrics := s.reconcile(t)
+	if len(claims) != 1 || c.Status.Upgrade.SoakedAt != nil || metrics[alert] != 1 {
+		t.Fatalf("failed soak write: slots=%d, soaked=%v, alert=%v", len(claims), c.Status.Upgrade.SoakedAt, metrics[alert])
+	}
+	s.r.Client = s.db
+	claims, metrics = s.reconcile(t)
+	if len(claims) != 0 || c.Status.Upgrade.SoakedAt == nil || metrics[alert] != 0 {
+		t.Fatalf("successful retry: slots=%d, soaked=%v, alert=%v", len(claims), c.Status.Upgrade.SoakedAt, metrics[alert])
+	}
+}
+
+func TestPinPrioritySurvivesQueueConflict(t *testing.T) {
+	pinned := newExampleCluster("pinned", exampleChannel, "13")
+	pinned.Labels[api.PinVersionLabel] = exampleRelease("15").Version
+	automatic := newExampleCluster("automatic", exampleChannel, "13")
+	other := newExampleCluster("other", exampleChannel, "13")
+	other.Status.PlacementRef.ManagementCluster = "mc02"
+	db := exampleClient(t, pinned, automatic, other, newExampleChannel(exampleChannel, "14", exampleVersions()))
+	s := upgradeTimeline{cluster: pinned, db: db, now: exampleEpoch}
+	s.restart()
+	s.r.Client = conflictOnClusterStatus(db, pinned)
+	claims, _ := s.reconcile(t)
+	if len(claims) != 1 || claims["other"].ManagementCluster != "mc02" {
+		t.Fatalf("only mc02 should admit an automatic upgrade during the conflict, got %v", claims)
+	}
+	s.r.Client = db
+	claims, _ = s.reconcile(t)
+	if len(claims) != 2 || claims["pinned"].PinVersion != "4.20.15" {
+		t.Fatalf("pin lost priority on retry: %v", claims)
+	}
+}
 
 func TestChannelLessPinCannotDeliverAnImage(t *testing.T) {
 	for _, mode := range []string{"new", "reserved", "delivered"} {
