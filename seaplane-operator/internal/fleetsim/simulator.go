@@ -351,13 +351,13 @@ func AcknowledgeApplyDesires(ctx context.Context, db *dynamodb.Client, managemen
 }
 
 func putDesireStatus(ctx context.Context, db *dynamodb.Client, table, docID, attribute string, value dynamodbtypes.AttributeValue) error {
-	// The transport poller uses a wall-clock lookback. The status payload can
-	// carry logical timestamps from a much faster scenario clock.
+	// The watcher deduplicates by document ID and update time. Preserve
+	// subsecond precision when several scenario events arrive in one poll.
 	_, err := db.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName: aws.String(table),
 		Item: map[string]dynamodbtypes.AttributeValue{
 			"documentID": &dynamodbtypes.AttributeValueMemberS{Value: docID},
-			"updateTime": &dynamodbtypes.AttributeValueMemberS{Value: time.Now().UTC().Format(time.RFC3339)},
+			"updateTime": &dynamodbtypes.AttributeValueMemberS{Value: time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")},
 			"shard":      &dynamodbtypes.AttributeValueMemberS{Value: hd.ComputeShardDefault(docID)},
 			attribute:    value,
 		},

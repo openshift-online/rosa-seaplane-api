@@ -195,6 +195,7 @@ func TestAcknowledgeApplyDesireRevisions(t *testing.T) {
 	now := "2026-12-12T00:00:00Z"
 	hash := "a"
 	puts := 0
+	var lastWrite time.Time
 	db := stubDynamo(t, func(operation string, input dynamoRequest) (int, any) {
 		switch operation {
 		case "Scan":
@@ -205,6 +206,11 @@ func TestAcknowledgeApplyDesireRevisions(t *testing.T) {
 				{"documentID": stringAttribute("apply-1"), "updateTime": stringAttribute(now), "specHash": stringAttribute(hash)},
 			}}
 		case "PutItem":
+			updated, err := time.Parse(time.RFC3339Nano, input.Item["updateTime"].(map[string]any)["S"].(string))
+			if err != nil || updated.Equal(lastWrite) {
+				t.Fatalf("watcher cannot distinguish consecutive writes: previous=%v, current=%v, err=%v", lastWrite, updated, err)
+			}
+			lastWrite = updated
 			status := input.Item["status"].(map[string]any)["M"].(map[string]any)
 			if input.TableName != "test-status-applydesires" || status["observedDesireUpdateTime"].(map[string]any)["S"] != now {
 				t.Fatalf("bad acknowledgement for %s: %v", input.TableName, input.Item)
