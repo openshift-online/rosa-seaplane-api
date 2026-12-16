@@ -97,6 +97,35 @@ func TestHostedClusterFeedbackTracksDocumentGeneration(t *testing.T) {
 	}
 }
 
+func TestHostedClusterIdentityAndSoak(t *testing.T) {
+	for _, scenario := range []string{"same second replacement", "legacy status", "delayed same UID"} {
+		t.Run(scenario, func(t *testing.T) {
+			cluster := newExampleCluster("example", exampleChannel, "13")
+			at := metav1.NewTime(exampleEpoch.Add(-time.Hour))
+			cluster.Status.Upgrade = &api.ClusterUpgrade{Target: exampleRelease("13"), TargetedAt: at, HealthySince: &at}
+			cluster.Status.CompletedRelease.ObservedGeneration = 9
+			if scenario != "legacy status" {
+				cluster.Status.HostedClusterObservation = &api.HostedClusterObservation{UID: "original", CreatedAt: at, Generation: 9}
+			}
+			hc := completedHostedCluster(1, exampleRelease("14"))
+			hc.UID, hc.CreationTimestamp = "replacement", at
+			if scenario == "delayed same UID" {
+				hc.UID = "original"
+			}
+			db := exampleClient(t, cluster)
+			r := ClusterReconciler{Client: db, Dynamo: &fakeDynamo{readStatus: hostedFeedback(t, hc)}}
+			r.updateStatusFromDynamo(t.Context(), cluster, "", "replay", nil)
+			if err := db.Get(t.Context(), client.ObjectKeyFromObject(cluster), cluster); err != nil {
+				t.Fatal(err)
+			}
+			observeUpgrade(&cluster.Status, cluster.Generation, exampleEpoch, time.Minute)
+			if soaked := cluster.Status.Upgrade.SoakedAt != nil; soaked != (scenario == "delayed same UID") {
+				t.Fatalf("soaked=%t, retained release=%+v", soaked, cluster.Status.CompletedRelease)
+			}
+		})
+	}
+}
+
 func TestHostedClusterGenerationRestartsAfterRecreation(t *testing.T) {
 	before := metav1.NewTime(exampleEpoch)
 	after := metav1.NewTime(exampleEpoch.Add(time.Minute))

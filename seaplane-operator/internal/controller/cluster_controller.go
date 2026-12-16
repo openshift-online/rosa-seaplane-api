@@ -1320,29 +1320,9 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 			meta.SetStatusCondition(&latest.Status.Conditions, syncedCond)
 		}
 
-		if shouldObserveHostedCluster(&latest.Status, hc) {
-			latest.Status.HostedClusterObservation = &seaplanev1alpha1.HostedClusterObservation{
-				UID: string(hc.UID), CreatedAt: hc.CreationTimestamp, Generation: hc.Generation,
-			}
-			for _, cond := range hc.Status.Conditions {
-				if cond.Type == "Available" || cond.Type == "Degraded" {
-					meta.SetStatusCondition(&latest.Status.Conditions, cond)
-				}
-			}
-			if hc.Status.ControlPlaneEndpoint.Host != "" {
-				latest.Status.ControlPlaneEndpoint = hc.Status.ControlPlaneEndpoint
-			}
-			// Older HyperShift versions only report the guest version. Preserve
-			// it for display on legacy clusters, never as upgrade completion.
-			if latest.Spec.Channel == "" && len(hc.Status.ControlPlaneVersion.History) == 0 &&
-				hc.Status.Version != nil && len(hc.Status.Version.History) > 0 {
-				latest.Status.Version = hc.Status.Version.History[0].Version
-			}
-			observeClusterRelease(&latest.Status, hc)
-			if release := latest.Status.CompletedRelease; release != nil && appliedHostedGeneration != 0 &&
-				hc.Generation == appliedHostedGeneration && latest.Generation == cluster.Generation {
-				release.AppliedClusterGeneration = cluster.Generation
-			}
+		if hc != nil {
+			applied := appliedHostedGeneration != 0 && hc.Generation == appliedHostedGeneration && latest.Generation == cluster.Generation
+			mergeHostedClusterFeedback(&latest, hc, applied)
 		}
 
 		if meta.IsStatusConditionTrue(latest.Status.Conditions, "Available") &&
@@ -1355,6 +1335,43 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 		return r.Status().Update(ctx, &latest)
 	}); err != nil {
 		log.Error(err, "Failed to update cluster status from DynamoDB feedback")
+	}
+}
+
+func mergeHostedClusterFeedback(cluster *seaplanev1alpha1.Cluster, hc *hypershiftv1beta1.HostedCluster, applied bool) {
+	status := &cluster.Status
+	if !shouldObserveHostedCluster(status, hc) {
+		// A legacy observation has no UID. Two UIDs created in the same
+		// second cannot be ordered either. Retain the generation for
+		// rejecting delayed reports, but don't soak on uncertain health.
+		last := status.HostedClusterObservation
+		ambiguous := last == nil || (last.UID != string(hc.UID) && last.CreatedAt.Equal(&hc.CreationTimestamp))
+		if release := status.CompletedRelease; ambiguous && release != nil {
+			release.Healthy = false
+			release.HealthySince = nil
+		}
+		return
+	}
+	status.HostedClusterObservation = &seaplanev1alpha1.HostedClusterObservation{
+		UID: string(hc.UID), CreatedAt: hc.CreationTimestamp, Generation: hc.Generation,
+	}
+	for _, cond := range hc.Status.Conditions {
+		if cond.Type == "Available" || cond.Type == "Degraded" {
+			meta.SetStatusCondition(&status.Conditions, cond)
+		}
+	}
+	if hc.Status.ControlPlaneEndpoint.Host != "" {
+		status.ControlPlaneEndpoint = hc.Status.ControlPlaneEndpoint
+	}
+	// Older HyperShift versions only report the guest version. Preserve
+	// it for display on legacy clusters, never as upgrade completion.
+	if cluster.Spec.Channel == "" && len(hc.Status.ControlPlaneVersion.History) == 0 &&
+		hc.Status.Version != nil && len(hc.Status.Version.History) > 0 {
+		status.Version = hc.Status.Version.History[0].Version
+	}
+	observeClusterRelease(status, hc)
+	if release := status.CompletedRelease; applied && release != nil {
+		release.AppliedClusterGeneration = cluster.Generation
 	}
 }
 
