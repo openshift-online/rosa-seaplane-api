@@ -7,6 +7,7 @@ const millisecondsPerDay = 86_400_000;
 let state = {channels: [], clusters: [], policies: {}, settings: {}};
 let currentTab = "fleet";
 let selectedCluster = "";
+let clusterBaseline;
 let releases = [];
 let loadedReleaseChannel = "";
 let loadedSourceMode = "";
@@ -115,7 +116,12 @@ async function perform(data, control) {
   try {
     const result = await request("/lab/action", data);
     notify(result.message);
-    await refreshState();
+    try {
+      await refreshState();
+    } catch (error) {
+      // The next poll retries the read. The action has already been accepted.
+      notify("Saved. Refresh failed. " + error.message, true);
+    }
     return true;
   } catch (error) {
     notify(error.message, true);
@@ -147,7 +153,14 @@ async function refreshState() {
   renderedRequest = id;
   if (state.runId && state.runId !== next.runId) {
     provisionDefault = undefined;
+    monitoringRequest++;
+    metrics = [];
     alertSignature = metricSignature = "";
+    drawMetrics();
+    drawAlerts([]);
+    showMonitoringError("alert-error", "");
+    showMonitoringError("metric-error", "");
+    $("prometheus-link").hidden = true;
     rolloutSignature = "";
     policySignature = "";
     policyDirty = false;
@@ -487,7 +500,7 @@ async function loadMonitoring() {
     if (!snapshot.metricsError) metrics = snapshot.metrics || [];
     drawMetrics();
   } catch (error) {
-    if (id === monitoringRequest && currentTab === "observability") showMonitoringError("alert-error", error.message);
+    if (id === monitoringRequest && run === state.runId && currentTab === "observability") showMonitoringError("alert-error", error.message);
   }
 }
 
@@ -556,12 +569,8 @@ function openCluster(name) {
   selectedCluster = name;
   const row = state.clusters.find(item => item.name === name);
   if (!row) return;
-  const controls = $("cluster-controls").elements;
-  fillChannelOptions(controls.channel, row.channel);
-  controls.channel.value = row.channel;
-  controls.pin.value = row.pin;
-  controls.acks.value = "";
-  controls.disabled.checked = row.disabled;
+  clusterBaseline = undefined;
+  syncClusterControls(row);
   $("arm-failure").elements.failure.value = row.armed || "";
   detailSignature = "";
   $("timeline").replaceChildren();
@@ -569,15 +578,37 @@ function openCluster(name) {
   drawDetails();
 }
 
+function syncClusterControls(row) {
+  const form = $("cluster-controls").elements;
+  const previous = clusterBaseline;
+  const channelEdited = previous && (form.channel.value !== previous.channel || form.acks.value.trim());
+  const pinEdited = previous && form.pin.value.trim() !== previous.pin;
+  const disableEdited = previous && form.disabled.checked !== previous.disabled;
+  // Leave local edits alone unless another tab changed the very same field.
+  if (!previous || row.channel !== previous.channel) {
+    if (channelEdited && form.channel.value !== row.channel) notify("Channel changed elsewhere. Review the new channel before saving.", true);
+    fillChannelOptions(form.channel, row.channel);
+    form.channel.value = row.channel;
+    form.acks.value = "";
+  }
+  if (!previous || row.pin !== previous.pin) {
+    if (pinEdited && form.pin.value.trim() !== row.pin) notify("Pin changed elsewhere. Review the new pin before saving.", true);
+    form.pin.value = row.pin;
+  }
+  if (!disableEdited || row.disabled !== previous.disabled) form.disabled.checked = row.disabled;
+  clusterBaseline = {uid: row.uid, channel: row.channel, pin: row.pin, disabled: row.disabled};
+}
+
 async function drawDetails() {
   const row = state.clusters.find(item => item.name === selectedCluster);
-  if (!row) {
+  if (!row || row.uid !== clusterBaseline.uid) {
     $("details").close();
     return;
   }
   const signature = JSON.stringify(row);
   if (signature === detailSignature) return;
   detailSignature = signature;
+  syncClusterControls(row);
   $("detail-name").textContent = row.name;
   $("detail-status").replaceChildren(badge(row.status, clusterStatusVariant(row.status)));
   $("detail-running").textContent = row.version || "—";
@@ -721,16 +752,23 @@ timingForm.addEventListener("submit", async event => {
   const settings = Object.fromEntries([...new FormData(timingForm)].map(([key, value]) => [key, Number(value)]));
   if (await perform({kind: "settings", settings}, event.submitter)) $("timing").close();
 });
-$("cluster-controls").addEventListener("submit", event => {
+$("cluster-controls").addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target.elements;
-  const row = state.clusters.find(cluster => cluster.name === selectedCluster);
-  const data = {kind: "cluster", name: selectedCluster, pin: form.pin.value.trim(), disable: form.disabled.checked};
-  if (row && (row.channel !== form.channel.value || form.acks.value.trim())) {
+  const original = clusterBaseline;
+  const data = {kind: "cluster", name: selectedCluster};
+  if (form.pin.value.trim() !== original.pin) data.pin = form.pin.value.trim();
+  if (form.disabled.checked !== original.disabled) data.disable = form.disabled.checked;
+  if (form.channel.value !== original.channel || form.acks.value.trim()) {
     data.channel = form.channel.value;
     data.acknowledgements = csv(form.acks.value);
   }
-  perform(data, event.submitter);
+  if (data.pin === undefined && data.disable === undefined && !data.channel) {
+    notify("No changes to save.");
+    return;
+  }
+  const acks = form.acks.value;
+  if (await perform(data, event.submitter) && original.uid === clusterBaseline?.uid && form.acks.value === acks) form.acks.value = "";
 });
 $("arm-failure").addEventListener("submit", event => {
   event.preventDefault();

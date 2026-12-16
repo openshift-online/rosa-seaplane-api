@@ -201,17 +201,53 @@ func (m *labMonitor) trackAlerts(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		var response struct {
-			Alerts []monitoredAlert `json:"alerts"`
-		}
-		err := m.get(ctx, "/api/v1/alerts", &response)
-		m.updateAlerts(time.Now().UTC(), response.Alerts, err)
+		alerts, err := m.readAlerts(ctx)
+		m.updateAlerts(time.Now().UTC(), alerts, err)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+// A successful alerts response can be empty because a scrape timed out.
+// Read the alerts with their rule evaluations, and require healthy scrapes
+// spanning those evaluations before treating a disappearance as recovery.
+func (m *labMonitor) readAlerts(ctx context.Context) ([]monitoredAlert, error) {
+	var response struct {
+		Groups []struct {
+			Rules []struct {
+				Health         string           `json:"health"`
+				LastEvaluation time.Time        `json:"lastEvaluation"`
+				Alerts         []monitoredAlert `json:"alerts"`
+			} `json:"rules"`
+		} `json:"groups"`
+	}
+	if err := m.get(ctx, "/api/v1/rules?type=alert", &response); err != nil {
+		return nil, err
+	}
+	// Both intervals are one second. Allow for scheduling jitter and keep
+	// the last known state until a failed scrape has left the window.
+	const healthy = `min_over_time(up{job="upgrade-lab"}[4s]) == 1 and count_over_time(up{job="upgrade-lab"}[4s]) >= 3`
+	samples, err := m.query(ctx, healthy)
+	if err != nil {
+		return nil, err
+	}
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("waiting for successful lab scrapes, showing last known alerts")
+	}
+	var alerts []monitoredAlert
+	if len(response.Groups) != 1 || len(response.Groups[0].Rules) == 0 {
+		return nil, fmt.Errorf("waiting for lab alert rules")
+	}
+	for _, rule := range response.Groups[0].Rules {
+		if rule.Health != "ok" || time.Since(rule.LastEvaluation) > 2*time.Second {
+			return nil, fmt.Errorf("waiting for a healthy rule evaluation, showing last known alerts")
+		}
+		alerts = append(alerts, rule.Alerts...)
+	}
+	return alerts, nil
 }
 
 func (m *labMonitor) updateAlerts(now time.Time, alerts []monitoredAlert, err error) {

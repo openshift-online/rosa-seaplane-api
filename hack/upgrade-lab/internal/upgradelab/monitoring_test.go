@@ -2,6 +2,7 @@ package upgradelab
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,6 +40,48 @@ func TestLabMonitoringShowsMetricsAndLastKnownAlerts(t *testing.T) {
 			if len(view.Alerts) != 1 || view.Alerts[0].State != "firing" || len(view.Metrics) != tt.samples ||
 				(tt.problem == "" && view.MetricsError != "") || !strings.Contains(view.MetricsError, tt.problem) {
 				t.Fatalf("unexpected monitoring response: %+v", view)
+			}
+		})
+	}
+}
+
+func TestAlertRecoveryRequiresScrapesAndRuleEvaluation(t *testing.T) {
+	for _, tc := range []struct {
+		name, samples, health string
+		age                   time.Duration
+		recovered             bool
+	}{
+		{"failed scrape", "[]", "ok", 0, false},
+		{"stale evaluation", "[{}]", "ok", time.Minute, false},
+		{"failed evaluation", "[{}]", "err", 0, false},
+		{"healthy evaluation", "[{}]", "ok", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var err error
+				switch r.URL.Path {
+				case "/api/v1/rules":
+					_, err = fmt.Fprintf(w, `{"status":"success","data":{"groups":[{"rules":[{"health":%q,"lastEvaluation":%q,"alerts":[]}]}]}}`, tc.health, time.Now().Add(-tc.age).Format(time.RFC3339Nano))
+				case "/api/v1/query":
+					if !strings.Contains(r.URL.Query().Get("query"), `up{job="upgrade-lab"}`) {
+						t.Error("missing lab scrape check")
+					}
+					_, err = fmt.Fprintf(w, `{"status":"success","data":{"result":%s}}`, tc.samples)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			m := &labMonitor{client: server.Client(), url: server.URL}
+			m.updateAlerts(time.Now(), []monitoredAlert{{Labels: map[string]string{"alertname": "HCPUpgradeStuck"}, State: "firing"}}, nil)
+			alerts, err := m.readAlerts(t.Context())
+			m.updateAlerts(time.Now(), alerts, err)
+			view := m.snapshot()
+			if len(view.Alerts) != 1 || (view.Alerts[0].State == "resolved") != tc.recovered || (view.AlertError == "") != tc.recovered {
+				t.Fatalf("unexpected recovery: %+v", view)
 			}
 		})
 	}
