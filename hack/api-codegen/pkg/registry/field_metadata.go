@@ -930,6 +930,12 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
+		"status.hostedClusterObservation": {
+			FieldPath: "status.hostedClusterObservation",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
 		"status.upgrade": {
 			FieldPath: "status.upgrade",
 			Hidden:    true,

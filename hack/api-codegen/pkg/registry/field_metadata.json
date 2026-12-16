@@ -895,6 +895,12 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
+    "fieldPath": "status.hostedClusterObservation",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
     "fieldPath": "status.upgrade",
     "hidden": true,
     "ownerType": "Cluster",

@@ -163,6 +163,13 @@ type ClusterSpec struct {
 	ControlPlaneUpgradePolicy *ControlPlaneUpgradePolicySpec `json:"controlPlaneUpgradePolicy,omitempty"`
 }
 
+// HostedClusterObservation orders feedback even while an upgrade is in progress.
+type HostedClusterObservation struct {
+	UID        string      `json:"uid,omitempty"`
+	CreatedAt  metav1.Time `json:"createdAt,omitempty"`
+	Generation int64       `json:"generation"`
+}
+
 // CompletedRelease records the latest completed HostedCluster attempt and its health.
 type CompletedRelease struct {
 	ChannelRelease     `json:",inline"`
@@ -226,6 +233,11 @@ type ClusterStatus struct {
 	// EligibleChannels maps selectable upgrade channels to their current target version.
 	// +optional
 	EligibleChannels map[string]string `json:"eligibleChannels,omitempty"`
+
+	// HostedClusterObservation tracks the latest accepted HostedCluster document.
+	// +k8s:openapi-gen=false
+	// +optional
+	HostedClusterObservation *HostedClusterObservation `json:"hostedClusterObservation,omitempty"`
 
 	// CompletedRelease is the latest explicit HostedCluster completion.
 	// +k8s:openapi-gen=false

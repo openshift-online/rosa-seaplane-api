@@ -1321,6 +1321,9 @@ func (r *ClusterReconciler) updateStatusFromDynamo(ctx context.Context, cluster 
 		}
 
 		if shouldObserveHostedCluster(&latest.Status, hc) {
+			latest.Status.HostedClusterObservation = &seaplanev1alpha1.HostedClusterObservation{
+				UID: string(hc.UID), CreatedAt: hc.CreationTimestamp, Generation: hc.Generation,
+			}
 			for _, cond := range hc.Status.Conditions {
 				if cond.Type == "Available" || cond.Type == "Degraded" {
 					meta.SetStatusCondition(&latest.Status.Conditions, cond)
@@ -1361,8 +1364,23 @@ func shouldObserveHostedCluster(status *seaplanev1alpha1.ClusterStatus, hc *hype
 	if hc == nil {
 		return false
 	}
-	available := meta.FindStatusCondition(status.Conditions, "Available")
-	return available == nil || hc.Generation == 0 || available.ObservedGeneration <= hc.Generation
+	if last := status.HostedClusterObservation; last != nil {
+		if last.UID != "" && last.UID != string(hc.UID) {
+			// A recreated HostedCluster starts at generation one. A delayed
+			// document from its predecessor must not switch us back.
+			return hc.UID != "" && hc.CreationTimestamp.After(last.CreatedAt.Time)
+		}
+		return hc.Generation >= last.Generation
+	}
+	// Bootstrap from status written before we tracked partial rollouts.
+	var generation int64
+	if available := meta.FindStatusCondition(status.Conditions, "Available"); available != nil {
+		generation = available.ObservedGeneration
+	}
+	if release := status.CompletedRelease; release != nil {
+		generation = max(generation, release.ObservedGeneration)
+	}
+	return hc.Generation >= generation
 }
 
 func observeClusterRelease(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) {

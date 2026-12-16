@@ -8979,6 +8979,20 @@ spec:
                     - key
                     - scheduledAt
                   type: object
+                hostedClusterObservation:
+                  description: HostedClusterObservation tracks the latest accepted HostedCluster document.
+                  properties:
+                    createdAt:
+                      format: date-time
+                      type: string
+                    generation:
+                      format: int64
+                      type: integer
+                    uid:
+                      type: string
+                  required:
+                    - generation
+                  type: object
                 observedGeneration:
                   description: ObservedGeneration is the most recent generation observed by the controller.
                   format: int64
