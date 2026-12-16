@@ -60,6 +60,10 @@ If two enabled channels list different images for a pinned version, the active u
 
 ## Accepted risks
 
+### A history write failure can delay slot cleanup
+
+The scheduler saves each upgrade start before releasing a deleted cluster's slot. If the history row is unreadable or cannot be written, the scheduler reports the error and retries. The claim can block new upgrades on that management cluster until storage recovers or the row is repaired. Releasing it first could lose the only record of the start and undercount upgrades.
+
 ### A node pool can appear after the worker version check
 
 Before reserving a minor upgrade, the scheduler checks the versions of the cluster's current node pools. A pool created after that check can have an unknown or incompatible version when the control plane starts moving. The same gap exists if an interrupted delivery resumes from a stored reservation. Creating a pool and reserving an upgrade are independent writes.
@@ -100,6 +104,8 @@ If a HostedCluster is recreated under the same Seaplane Cluster, the operator ca
 - During rollout, the Cluster has no `status.hostedClusterObservation` yet. The replacement's generation can be lower than the generation recorded in the previous `Available` condition.
 
 The operator marks the retained completion unhealthy when it cannot identify which control plane is current. This stops the scheduler from counting that evidence toward success or soak. A delayed report from an older generation of the same known UID leaves current health intact.
+
+The operator still recognizes the last accepted UID. After a same-second replacement, another report from that UID at its recorded generation can restore the old health and let a soak finish. The ambiguity check alone cannot prove which control plane is live.
 
 Compare the live HostedCluster UID, creation time and generation with `status.hostedClusterObservation` and the Cluster's `Available` condition. If they disagree, verify the live control-plane release and health with the management cluster owner before relying on the reported soak or approving a rollback.
 
