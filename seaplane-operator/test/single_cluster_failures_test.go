@@ -166,7 +166,11 @@ var _ = Describe("Single-cluster non-happy paths", func() {
 
 		By("Pinning the prior payload and proving the old install cannot complete the new attempt")
 		s.pin(initialFleetVersion)
-		s.reconcile()
+		// A concurrent status write can defer delivery to the next scheduler pass.
+		Eventually(func() string {
+			s.reconcile()
+			return s.readCluster().Spec.HostedCluster.Release.Image
+		}, 10*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Equal(s.images[initialFleetVersion]))
 		s.awaitDesire(initialFleetVersion)
 		s.awaitStatus(initialFleetVersion, hostedProgressing, s.mock.Hosted.Generation)
 		s.replayOldCompletion(previousInstall)
