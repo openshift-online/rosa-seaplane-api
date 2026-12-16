@@ -49,14 +49,15 @@ export AWS_PROFILE="${CUSTOMER_AWS_PROFILE}"
 # CLUSTER_NAME incorporates CLUSTER_PREFIX and the suite name so concurrent
 # suites in a shared AWS account cannot stamp on each other's resources.
 # The rosa sanity spec asserts cluster names are at most 18 characters, so
-# the generated default stays short: prefix + "hf-" + 4 hex chars (<= 18
-# for prefixes up to 11 chars, e.g. "eph-a1b2c3-").
+# the generated default stays short: prefix + "fvt-" + 4 hex chars (<= 18
+# for prefixes up to 10 chars; the default ephemeral prefix (11 chars)
+# is truncated by one to fit).
 if [[ -z "${CLUSTER_NAME:-}" ]]; then
   # Truncate the prefix FIRST so the random suffix always survives: budget
-  # 18 chars total, "hf-xxxx" suffix is 7, so the prefix gets at most 11.
+  # 18 chars total, "fvt-xxxx" suffix is 8, so the prefix gets at most 10.
   _prefix="${CLUSTER_PREFIX:-}"
-  [[ ${#_prefix} -gt 11 ]] && _prefix="${_prefix:0:11}"
-  export CLUSTER_NAME="${_prefix}hf-$(printf '%04x' $((RANDOM % 65536)))"
+  [[ ${#_prefix} -gt 10 ]] && _prefix="${_prefix:0:10}"
+  export CLUSTER_NAME="${_prefix}fvt-$(printf '%04x' $((RANDOM % 65536)))"
 fi
 # Hardcoded, not overridable: this suite is specifically the private profile.
 export TEST_PROFILE="rosa-seaplane-private"
