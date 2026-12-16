@@ -95,11 +95,19 @@ with `HCP_CLUSTER_NAME` if needed.
 ## AWS Account Cleanup
 
 Failed or interrupted suites can leak the HCP clusters and VPCs they create.
-For the `rosa-cli-*` suites, cleanup isn't tied to whether `destroy` is one of
-the selected phases: rosa's `hack/e2e-seaplane-day1-day2.sh` sets an exit-time
-trap that destroys the cluster if no explicit `destroy` phase already did, so
-even `rosa-cli-basic` (which never selects `destroy`) gets torn down - this
-trap, and the explicit `destroy` phase itself, can still fail or leave
-resources behind. See
+
+On the phased path (`ROSA_LABEL_FILTER` and `ROSA_SKIP` both unset), cleanup
+for the `rosa-cli-*` suites isn't tied to whether `destroy` is one of the
+selected phases: rosa's `hack/e2e-seaplane-day1-day2.sh` sets an exit-time
+trap that destroys the cluster if no explicit `destroy` phase already did -
+so even `rosa-cli-basic` (which never selects `destroy`) gets torn down,
+_unless_ `E2E_SEAPLANE_KEEP_CLUSTER` is set (which `E2E_SKIP_CLEANUP` sets
+when no custom `ROSA_LABEL_FILTER` is given - see `rosa-cli-basic-2` above),
+in which case the trap deliberately skips destroying too. Setting either
+`ROSA_LABEL_FILTER` or `ROSA_SKIP` takes the direct-ginkgo path instead, which
+never runs that script - teardown there depends entirely on whichever ginkgo
+specs were selected. Either way, the trap, the explicit `destroy` phase, and
+the filtered path's own specs can all still fail or leave resources behind.
+See
 [rosa-seaplane's `ci/janitor/README.md`](https://github.com/openshift-online/rosa-seaplane/blob/main/ci/janitor/README.md)
 for the aws-nuke-based safety net that cleans up anything left behind.
