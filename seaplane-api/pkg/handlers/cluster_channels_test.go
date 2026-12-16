@@ -189,6 +189,35 @@ func TestClusterInstallPinRequiresBothControls(t *testing.T) {
 	}
 }
 
+func TestPinUpdateRequiresChannel(t *testing.T) {
+	release := v1.ChannelRelease{Version: "4.20.14", Image: "pin-image"}
+	channel := &v1.Channel{
+		ObjectMeta: metav1.ObjectMeta{Name: "stable-4.20", Namespace: v1.ChannelNamespace},
+		Status:     v1.ChannelStatus{Default: &release, Releases: []v1.ChannelRelease{release}},
+	}
+	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(channel).Build()
+	logger := slog.Default()
+	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger, WithUpgradeTestControls(true))
+	grants := validation.NewFeatureGateContext(featuregate.Default, map[string]bool{clusterUpgradeVersionPin: true})
+	ctx := testContext(testAccountID)
+	legacy := &v1.Cluster{Status: v1.ClusterStatus{Version: "4.20.13"}}
+	updated := legacy.DeepCopy()
+	updated.Spec.PinVersion = release.Version
+	if err := h.validateChannelUpdate(ctx, legacy, updated, grants); err == nil || updated.Labels[v1.PinVersionLabel] != "" {
+		t.Fatal("accepted a pin without channel enrollment")
+	}
+	updated.Spec.Channel = channel.Name
+	if err := h.validateChannelUpdate(ctx, legacy, updated, grants); err != nil || updated.Labels[v1.PinVersionLabel] != release.Version {
+		t.Fatalf("enrollment with pin failed: %+v", err)
+	}
+	setVersionPin(legacy, release.Version)
+	clearPin := legacy.DeepCopy()
+	clearPin.Spec.PinVersion = ""
+	if err := h.validateChannelUpdate(ctx, legacy, clearPin, grants); err != nil || clearPin.Labels[v1.PinVersionLabel] != "" {
+		t.Fatalf("clearing a legacy pin failed: %+v", err)
+	}
+}
+
 func TestEligibleChannelsChecksTheEUSIntermediate(t *testing.T) {
 	cluster := &v1.Cluster{Spec: v1.ClusterSpec{Channel: "stable-4.20"}, Status: v1.ClusterStatus{Version: "4.20.14"}}
 	channels := []v1.Channel{

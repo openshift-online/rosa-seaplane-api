@@ -207,6 +207,9 @@ func (h *ClusterHandler) validateChannelUpdate(ctx context.Context, old, updated
 		return channelInputError("spec.hostedCluster.release.image", "a raw release image can only be supplied at install", metav1.CauseTypeFieldValueInvalid)
 	}
 	if updated.Spec.PinVersion != old.Labels[v1.PinVersionLabel] {
+		if updated.Spec.PinVersion != "" && updated.Spec.Channel == "" {
+			return channelInputError("spec.channel", "select an upgrade channel", channelRequired)
+		}
 		pinned, apiErr := h.resolveVersionPin(ctx, updated.Spec.PinVersion, gates)
 		if apiErr != nil {
 			return apiErr

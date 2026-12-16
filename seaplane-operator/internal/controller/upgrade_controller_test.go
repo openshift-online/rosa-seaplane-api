@@ -16,6 +16,56 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+func TestChannelLessPinCannotDeliverAnImage(t *testing.T) {
+	for _, mode := range []string{"new", "reserved", "delivered"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cluster := newExampleCluster("example", "", "13")
+			cluster.Labels[api.PinVersionLabel] = "4.20.15"
+			if mode == "delivered" {
+				cluster.Spec.HostedCluster.Release.Image = exampleRelease("14").Image
+			}
+			original := cluster.Spec.HostedCluster.Release.Image
+			db := exampleClient(t, cluster, newExampleChannel(exampleChannel, "15", exampleVersions()))
+			r := UpgradeReconciler{Client: db}
+			if mode != "new" {
+				intent := newUpgradeIntent(cluster, exampleRelease("14"), "4.20.14", exampleEpoch)
+				if _, admitted, err := r.reserve(ctx, string(cluster.UID), intent, 1); err != nil || !admitted {
+					t.Fatalf("reserve: admitted=%t, err=%v", admitted, err)
+				}
+			}
+			if err := r.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+				t.Fatal(err)
+			}
+			claims, err := r.Reservations(ctx)
+			_, held := claims[string(cluster.UID)]
+			if err != nil || cluster.Spec.HostedCluster.Release.Image != original || held != (mode == "delivered") {
+				t.Fatalf("image=%q, claims=%v, err=%v", cluster.Spec.HostedCluster.Release.Image, claims, err)
+			}
+		})
+	}
+}
+
+func TestReservationCapacityDocument(t *testing.T) {
+	for _, encoded := range []string{"", "{}", "null", "{"} {
+		t.Run("annotation="+encoded, func(t *testing.T) {
+			index := &api.Index{ObjectMeta: metav1.ObjectMeta{Namespace: upgradeCapacityKey.Namespace, Name: upgradeCapacityKey.Name}}
+			if encoded != "" {
+				index.Annotations = map[string]string{upgradeReservationsAnnotation: encoded}
+			}
+			r := UpgradeReconciler{Client: exampleClient(t, index)}
+			_, admitted, err := r.reserve(t.Context(), "example", api.ClusterUpgrade{}, 1)
+			valid := encoded == "" || encoded == "{}"
+			if admitted != valid || (err == nil) != valid {
+				t.Fatalf("reserve: admitted=%t, err=%v", admitted, err)
+			}
+		})
+	}
+}
+
 func TestStaleReservationCannotReplaceDeliveredTarget(t *testing.T) {
 	ctx := t.Context()
 	cluster := newExampleCluster("example", exampleChannel, "12")

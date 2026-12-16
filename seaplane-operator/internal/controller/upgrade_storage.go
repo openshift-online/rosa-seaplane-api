@@ -125,6 +125,9 @@ func (r *UpgradeReconciler) readCapacity(ctx context.Context) (*api.Index, map[s
 		if err := json.Unmarshal([]byte(encoded), &claims); err != nil {
 			return nil, nil, fmt.Errorf("decode regional upgrade reservations: %w", err)
 		}
+		if claims == nil {
+			return nil, nil, fmt.Errorf("decode regional upgrade reservations: expected an object, got null")
+		}
 	}
 	return &index, claims, nil
 }

@@ -126,9 +126,14 @@ func (r *UpgradeReconciler) advanceReservation(ctx context.Context, cluster *api
 	if !cluster.DeletionTimestamp.IsZero() {
 		return false, r.retireReservation(ctx, uid, intent)
 	}
+	// Legacy clusters can carry pin labels written outside the API. Retire
+	// undelivered claims, but finish observing any already delivered image.
+	if cluster.Spec.Channel == "" && cluster.Spec.HostedCluster.Release.Image != intent.Target.Image {
+		return false, r.retireReservation(ctx, uid, intent)
+	}
 	pin := cluster.Labels[api.PinVersionLabel]
 	// Conflicting channel images leave the version in the catalog with an empty image.
-	if pinned := releases[pin]; pin != "" && pinned.Image != "" && pin != intent.PinVersion && pinned != intent.Target {
+	if pinned := releases[pin]; cluster.Spec.Channel != "" && pin != "" && pinned.Image != "" && pin != intent.PinVersion && pinned != intent.Target {
 		// Record the original admission even if delivery was interrupted.
 		if err := r.persistUpgradeStart(ctx, uid, intent); err != nil {
 			return false, err
@@ -249,7 +254,7 @@ func immediateChannelTarget(cluster *api.Cluster, targets map[string]*api.Channe
 }
 
 func nextUpgrade(cluster *api.Cluster, targets map[string]*api.ChannelRelease, releases map[string]api.ChannelRelease, now time.Time) (*upgradeCandidate, *api.UpgradeQueue) {
-	if placement := cluster.Status.PlacementRef; placement == nil || placement.ManagementCluster == "" {
+	if placement := cluster.Status.PlacementRef; cluster.Spec.Channel == "" || placement == nil || placement.ManagementCluster == "" {
 		return nil, nil
 	}
 	pin := cluster.Labels[api.PinVersionLabel]
