@@ -1,5 +1,19 @@
 # Changes
 
+## 0.1.33 Dec 17 2026
+
+- ROSAENG-67411 | feat(api): issue AWS IAM cluster tokens
+- Address CodeRabbit findings on etcd overrides, YAML safety, and verify
+- ROSA-1141: Order feedback by HostedCluster generation
+- ROSA-1141: Limit in-flight upgrades per management cluster
+- ROSA-1141: Address cluster upgrade review feedback
+- Simplify cluster upgrade scheduling and catalog configuration
+- Tighten coverage of cluster upgrade rules
+- Implement non-EOL cluster upgrade rules
+- Implement and test regional cluster upgrades
+- Move generated CRDs into api/crds with go:embed
+
+
 ## 0.1.32 Dec 14 2026
 
 - ROSAENG-65209 | feat: expose list role policy mapping
