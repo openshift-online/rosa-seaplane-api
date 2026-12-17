@@ -144,3 +144,31 @@ func TestRecordRejectsInvalidTerminalFinishTime(t *testing.T) {
 		t.Fatal("accepted a failed run that ended before it started")
 	}
 }
+
+func TestLatestEvidenceRejectsConflictingRunCopies(t *testing.T) {
+	target := v1.ChannelRelease{Version: "5.1.0-rc.1", Image: "target-image"}
+	pair := TestPair{Region: "east", To: target}
+	now := time.Now().UTC()
+	passed := Run{
+		ID: "candidate", Kind: CandidateRun, Target: target, StartedAt: now, FinishedAt: &now,
+		Pairs: []TestPair{pair}, Results: []TestResult{{TestPair: pair, Passed: true}},
+	}
+	failed := passed
+	failed.Results = []TestResult{{TestPair: pair, Passed: false}}
+	newer := passed
+	newer.ID = "later"
+	newer.StartedAt = now.Add(time.Minute)
+	newer.FinishedAt = &newer.StartedAt
+
+	for _, runs := range [][]Run{{passed, failed}, {failed, passed}, {passed, newer, failed}} {
+		if _, err := LatestEvidence(runs); err == nil {
+			t.Fatal("accepted conflicting terminal results for one run")
+		}
+	}
+	for _, runs := range [][]Run{{passed, passed}, {failed, newer}, {newer, failed}} {
+		evidence, err := LatestEvidence(runs)
+		if proof, ok := EvidenceFor(evidence, target); err != nil || !ok || !proof.Passed {
+			t.Fatalf("expected passing evidence, got %+v, %v", evidence, err)
+		}
+	}
+}

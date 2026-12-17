@@ -191,3 +191,153 @@ func TestSippyNightlySkipsRejectedPayloadAndRequiresEvidence(t *testing.T) {
 		t.Fatalf("after accepted evidence: %v, %v", channels, err)
 	}
 }
+
+func TestCatalogMinimumReleaseVersion(t *testing.T) {
+	const name = "candidate-5.1"
+	const minimum = "5.1.0-ec.2"
+	var graph atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(graph.Load()); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	config := ReleaseCatalogConfig{
+		CincinnatiURL: server.URL, DiscoveryChannels: []string{name},
+		Rules:                  []ReleaseChannelRule{{Match: `candidate-5\.1`}},
+		AllowMissingCIEvidence: true, MinimumReleaseVersion: "invalid",
+	}
+	if _, err := NewReleaseCatalog(config, server.Client()); err == nil {
+		t.Fatal("invalid support minimum accepted")
+	}
+	config.MinimumReleaseVersion = minimum
+	for _, tc := range []struct {
+		name, newer, want string
+		failed            bool
+	}{
+		{name: "below minimum only"},
+		{name: "minimum included", newer: minimum, want: minimum},
+		{name: "numeric prerelease ordering", newer: "5.1.0-ec.10", want: "5.1.0-ec.10"},
+		{name: "release candidate", newer: "5.1.0-rc.1", want: "5.1.0-rc.1"},
+		{name: "general availability", newer: "5.1.0", want: "5.1.0"},
+		{name: "failed minimum never falls back", newer: minimum, failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := []map[string]string{{"version": "5.1.0-ec.1", "payload": "old"}}
+			if tc.newer != "" {
+				nodes = append(nodes, map[string]string{"version": tc.newer, "payload": "supported"})
+			}
+			graph.Store(map[string]any{"nodes": nodes})
+			cfg := config
+			if tc.failed {
+				cfg.Evidence = map[string]PromotionEvidence{tc.newer: {Image: "supported", Passed: false}}
+			}
+			catalog, err := NewReleaseCatalog(cfg, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			channels, err := catalog.Channels(t.Context(), time.Now(), nil)
+			if err != nil || len(channels) != 1 {
+				t.Fatalf("channels: %+v, error: %v", channels, err)
+			}
+			if _, found := api.RegionalChannelReleases(channels)["5.1.0-ec.1"]; found {
+				t.Fatal("unsupported release still available for a pin")
+			}
+			got := channels[0].Status.Default
+			if (got == nil) != (tc.want == "") || (got != nil && got.Version != tc.want) {
+				t.Fatalf("default = %+v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCincinnatiRequiresNodeList(t *testing.T) {
+	const name = "candidate-5.1"
+	release := api.ChannelRelease{Version: "5.1.0-rc.1", Image: "example.test/release"}
+	cached := api.Channel{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{channelCatalogLabel: "true"}},
+		Status:     api.ChannelStatus{Default: &release, Releases: []api.ChannelRelease{release}},
+	}
+	for _, tc := range []struct {
+		body       string
+		unreadable bool
+	}{
+		{`null`, true},
+		{`{}`, true},
+		{`{"nodes":null}`, true},
+		{`{"nodes":[]}`, false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := w.Write([]byte(tc.body)); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			catalog, err := NewReleaseCatalog(ReleaseCatalogConfig{
+				CincinnatiURL: server.URL, DiscoveryChannels: []string{name},
+				Rules: []ReleaseChannelRule{{Match: `candidate-5\.1`}},
+			}, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			channels, err := catalog.Channels(t.Context(), time.Now(), []api.Channel{cached})
+			if (err != nil) != tc.unreadable || len(channels) != 1 {
+				t.Fatalf("channels: %+v, error: %v", channels, err)
+			}
+			got := channels[0].Status.Default
+			if tc.unreadable && (got == nil || *got != release) {
+				t.Fatalf("malformed graph lost cached default: %+v", got)
+			}
+			if !tc.unreadable && (got != nil || len(channels[0].Status.Releases) != 0) {
+				t.Fatalf("empty graph retained stale releases: %+v", channels[0].Status)
+			}
+		})
+	}
+}
+
+func TestCatalogMinimumOnSourceFailure(t *testing.T) {
+	const name = "candidate-5.1"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	catalog, err := NewReleaseCatalog(ReleaseCatalogConfig{
+		CincinnatiURL: server.URL, DiscoveryChannels: []string{name},
+		Rules: []ReleaseChannelRule{{Match: `candidate-5\.1`}}, MinimumReleaseVersion: "5.1.0-ec.2",
+	}, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version string
+		usable  bool
+	}{{"5.1.0-ec.1", false}, {"5.1.0-rc.1", true}} {
+		release := api.ChannelRelease{Version: tc.version, Image: "example.test/release"}
+		listedAt := metav1.NewTime(exampleEpoch)
+		old := &api.Channel{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.ChannelNamespace, Labels: map[string]string{channelCatalogLabel: "true"}},
+			Status: api.ChannelStatus{
+				Default: &release, Releases: []api.ChannelRelease{release},
+				ListedSince: map[string]metav1.Time{tc.version: listedAt},
+			},
+		}
+		db := exampleClient(t, old)
+		r := ChannelReconciler{Client: db, Catalog: catalog}
+		if err := r.Reconcile(t.Context()); err == nil {
+			t.Fatal("expected source failure")
+		}
+		var current api.Channel
+		if err := db.Get(t.Context(), api.ChannelKey(name), &current); err != nil {
+			t.Fatal(err)
+		}
+		_, pinnable := api.RegionalChannelReleases([]api.Channel{current})[tc.version]
+		since, listed := current.Status.ListedSince[tc.version]
+		if listed != tc.usable || (listed && !since.Equal(&listedAt)) {
+			t.Fatalf("cached %s: unexpected listing time %v", tc.version, since)
+		}
+		if current.HasUsableDefault() != tc.usable || pinnable != tc.usable {
+			t.Fatalf("cached %s: default=%+v, pinnable=%t", tc.version, current.Status.Default, pinnable)
+		}
+	}
+}

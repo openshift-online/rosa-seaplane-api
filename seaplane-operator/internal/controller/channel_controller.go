@@ -97,6 +97,10 @@ func (r *ChannelReconciler) publish(ctx context.Context, desired *api.Channel, n
 		status := *desired.Status.DeepCopy()
 		if meta.IsStatusConditionPresentAndEqual(status.Conditions, api.ChannelCatalogReady, metav1.ConditionFalse) {
 			status = *current.Status.DeepCopy()
+			// A retry can read a newer cached selection than discovery saw.
+			if r.Catalog != nil {
+				r.Catalog.enforceMinimum(&status)
+			}
 		}
 		status.Conditions = append([]metav1.Condition(nil), current.Status.Conditions...)
 		for _, condition := range desired.Status.Conditions {
