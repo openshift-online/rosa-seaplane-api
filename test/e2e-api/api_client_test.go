@@ -5,7 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	awstest "github.com/openshift-online/rosa-seaplane-api/test/helpers/aws"
 )
+
+type APIClient = awstest.APIClient
+type APIResponse = awstest.APIResponse
+
+var NewAPIClient = awstest.NewAPIClient
 
 func TestPatchMethodHeaders(t *testing.T) {
 	// Create a test server that captures the request

@@ -17,6 +17,9 @@ limitations under the License.
 package seaplane
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -94,5 +97,29 @@ func TestNewForConfig_ExplicitRegionTakesPrecedence(t *testing.T) {
 	cfg.AWSConfig = aws.Config{Credentials: staticCreds()} // explicit Region, no derivation
 	if _, err := NewForConfig(cfg); err != nil {
 		t.Errorf("expected success with explicit Region: %v", err)
+	}
+}
+
+func TestListChannels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v0/channels" || r.Header.Get("Authorization") == "" {
+			t.Errorf("unexpected channels request %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"items":[{"name":"stable-4.20","default":{"version":"4.20.14","image":"test-image"}}]}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	cfg := validConfig()
+	cfg.Host = server.URL
+	cfg.Region = "us-east-1"
+	client, err := NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := client.ListChannels(t.Context())
+	if err != nil || len(listing.Items) != 1 || listing.Items[0].Name != "stable-4.20" || listing.Items[0].Default == nil || listing.Items[0].Default.Version != "4.20.14" {
+		t.Fatalf("list channels = %+v, error = %v", listing, err)
 	}
 }

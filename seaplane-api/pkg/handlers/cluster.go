@@ -44,6 +44,8 @@ type ClusterHandler struct {
 	logger                   *slog.Logger
 	authorizer               authz.Resolver
 	gateResolver             *requestfeaturegate.Resolver
+	upgradeTestControls      bool
+	requireUpgradeChannel    bool
 	// serviceImageContentSources are platform-owned sources customer mirrors
 	// must not collide with; the set is used for O(1) collision checks.
 	serviceImageContentSources []hypershiftv1beta1.ImageContentSource
@@ -88,6 +90,14 @@ func WithProtectedRepositoryPrefixes(prefixes []string) ClusterHandlerOption {
 		}
 		h.protectedRepositoryPrefixes = append([]string(nil), prefixes...)
 	}
+}
+
+func WithUpgradeTestControls(enabled bool) ClusterHandlerOption {
+	return func(h *ClusterHandler) { h.upgradeTestControls = enabled }
+}
+
+func WithRequireUpgradeChannel(required bool) ClusterHandlerOption {
+	return func(h *ClusterHandler) { h.requireUpgradeChannel = required }
 }
 
 func WithServiceImageContentSources(sources []hypershiftv1beta1.ImageContentSource) ClusterHandlerOption {
@@ -241,6 +251,10 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 		req.Spec.OidcConfigID = string(oidcConfig.UID)
 	}
 	cr := seaplanedb.PublicToInternalCluster(req, accountID)
+	if apiErr := h.resolveInstallRelease(ctx, cr, featureGateContext, req.Spec.HostedCluster.Release.Image != ""); apiErr != nil {
+		writeAPIError(w, *apiErr, h.logger)
+		return
+	}
 	cr.Spec.HostedClusterName = req.Name
 	if dnsReservation != nil {
 		cr.Spec.HostedClusterName = dnsReservation.Status.InternalHostedClusterName
@@ -355,6 +369,7 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 	errs = append(errs, validation.ValidateCustomerAWSTags(req.Spec.Tags, "spec.tags")...)
 	errs = append(errs, validation.ValidateClusterAWSTagBudget(req.Spec.Tags)...)
 	errs = append(errs, validation.ValidateEtcdBackupKMSKeyARN(req.Spec)...)
+	errs = append(errs, validation.ValidateZeroEgressPropertyCreate(req.Spec.Properties, "spec.properties.zero_egress", len(h.serviceImageContentSources) > 0)...)
 	if len(errs) > 0 {
 		apiErr := ErrClusterValidation.WithErrors(errs)
 		return nil, &apiErr
@@ -391,6 +406,12 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 				},
 			})
 			return nil, &validationErr
+		}
+	}
+
+	if raw, present := req.Spec.Properties[validation.ZeroEgressPropertyKey]; present {
+		if canonical, ok := validation.CanonicalZeroEgressProperty(raw); ok {
+			req.Spec.Properties[validation.ZeroEgressPropertyKey] = canonical
 		}
 	}
 
@@ -503,6 +524,9 @@ func (h *ClusterHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	attempt.Finish(authz.OutcomeAllow, authz.StageNone)
 
+	if cr.Spec.Channel != "" && cr.Status.Version != "" {
+		cr.Status.EligibleChannels = h.eligibleChannels(ctx, cr)
+	}
 	if err := api.Write(w, http.StatusOK, seaplanedb.InternalToPublicCluster(cr)); err != nil {
 		h.logger.Error("failed to write response", "error", err)
 	}
@@ -647,19 +671,40 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 		writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
 		return nil, errResponded
 	}
+	// The label is also writable by SRE, so it is the live pin when merging.
+	cr.Spec.PinVersion = cr.Labels[seaplanev1alpha1.PinVersionLabel]
 	candidate := cr.DeepCopy()
 	if err := seaplanedb.MergeSpecJSON(&candidate.Spec, spec); err != nil {
 		h.logger.Error("failed to merge cluster spec", "error", err)
 		writeAPIError(w, ErrClusterUpdateInvalidSpec, h.logger)
 		return nil, errResponded
 	}
+	if value, supplied := rawSpec["pinVersion"]; supplied && value == nil {
+		candidate.Spec.PinVersion = ""
+	}
 	if err := h.validator.PreserveServiceSet(&candidate.Spec, &cr.Spec, featureGateContext); err != nil {
 		h.logger.Error("failed to preserve service-set fields", "error", err, "account_id", accountID, "cluster_name", clusterName)
 		writeAPIError(w, ErrClusterUpdateFailed, h.logger)
 		return nil, errResponded
 	}
+	if errs := validation.ValidateZeroEgressPropertyUpdate(cr.Spec.Properties, candidate.Spec.Properties, "spec.properties.zero_egress"); len(errs) > 0 {
+		writeAPIError(w, ErrClusterValidation.WithErrors(errs), h.logger)
+		return nil, errResponded
+	}
 	// Authorize the stored snapshot and every changed-field action before its CAS write.
 	if !authorizeResource(w, r, h.authorizer, h.logger, authz.UpdateCluster, h.clusterResource(cr), clusterUpdateActions(&cr.Spec, &candidate.Spec)...) {
+		return nil, errResponded
+	}
+	for _, control := range []struct{ field, gate string }{
+		{"pinVersion", clusterUpgradeVersionPin}, {"disableUpgrades", disableAutomaticUpgrades},
+	} {
+		if _, supplied := rawSpec[control.field]; supplied && !h.internalUpgradeControl(featureGateContext, control.gate) {
+			writeAPIError(w, *channelInputError("spec."+control.field, "this upgrade control requires a non-production account grant", upgradeControlGrantRequired), h.logger)
+			return nil, errResponded
+		}
+	}
+	if apiErr := h.validateChannelUpdate(ctx, cr, candidate, featureGateContext); apiErr != nil {
+		writeAPIError(w, *apiErr, h.logger)
 		return nil, errResponded
 	}
 	if clusterTagsSupplied(rawSpec) {

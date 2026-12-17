@@ -32,6 +32,7 @@ func clusterDNSRequestContext() context.Context {
 
 func clusterDNSRequestBody(dns map[string]any, reservationID string) []byte {
 	spec := map[string]any{
+		"channel": testDefaultChannel,
 		"hostedCluster": map[string]any{
 			"release":    map[string]any{"image": ""},
 			"networking": map[string]any{},
@@ -65,6 +66,7 @@ func newClusterDNSFakeClient(t *testing.T, objects []runtime.Object, funcs inter
 			return []string{string(obj.GetUID())}
 		}).
 		WithRuntimeObjects(objects...).
+		WithObjects(testInstallChannel()).
 		WithStatusSubresource(&seaplanev1alpha1.DNSReservation{}).
 		WithInterceptorFuncs(funcs).
 		Build()

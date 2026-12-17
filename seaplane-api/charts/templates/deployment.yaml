@@ -52,6 +52,12 @@ spec:
             - --default-cluster-expiration={{ .Values.app.args.defaultClusterExpiration }}
             {{- end }}
           env:
+            - name: CLUSTER_UPGRADE_TEST_CONTROLS
+              value: {{ .Values.app.clusterUpgradeTestControls | quote }}
+            - name: REQUIRE_UPGRADE_CHANNEL
+              value: {{ .Values.app.requireUpgradeChannel | quote }}
+            - name: UPGRADE_INVENTORY_CALLERS
+              value: {{ join "," .Values.app.upgradeInventoryCallers | quote }}
             - name: AWS_REGION
               value: {{ .Values.global.aws_region | quote }}
             # Authz table names, one source: regional_cluster.authz_tables.

@@ -3,6 +3,8 @@ package render
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
@@ -99,4 +101,18 @@ func PlatformImageContentSources(ecr ECRMirrorConfig, service []hypershiftv1beta
 		return nil, fmt.Errorf("invalid combined platform image content sources (ECR_MIRROR_SOURCES + SERVICE_IMAGE_CONTENT_SOURCES): %w", err)
 	}
 	return combined, nil
+}
+
+// ZeroEgressRequested reports whether the cluster is marked as running in a
+// zero-egress VPC via the well-known spec.properties.zero_egress key (v1
+// parity with `rosa create cluster --properties zero_egress:true`). An absent
+// or unparsable value reads as false; admission validation rejects unparsable
+// values on writes, so a stored value is either absent or canonical.
+func ZeroEgressRequested(cluster *seaplanev1alpha1.Cluster) bool {
+	raw, ok := cluster.Spec.Properties["zero_egress"]
+	if !ok {
+		return false
+	}
+	parsed, err := strconv.ParseBool(strings.TrimSpace(raw))
+	return err == nil && parsed
 }

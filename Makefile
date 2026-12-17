@@ -1,6 +1,6 @@
 .PHONY: help build test test-unit test-integration lint clean \
-	build-seaplane-db build-operator build-api build-api-codegen \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common \
+	build-seaplane-db build-operator build-api build-api-codegen upgrade-lab \
+	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
@@ -42,6 +42,7 @@ ROSA_SKIP       ?=
 ROSA_LABEL_FILTER ?=
 
 CONTAINER_ENGINE ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
+UPGRADE_LAB_PORT ?= 8086
 
 TOOLS_DIR        := ./hack/tools
 TOOLS_BIN_DIR    := $(TOOLS_DIR)/bin
@@ -115,8 +116,9 @@ help:
 	@echo ""
 	@echo "Test:"
 	@echo "  test                 All tests (unit + integration)"
-	@echo "  test-unit            Unit tests: API + operator + codegen + clientset (no external services)"
+	@echo "  test-unit            Unit tests: API + operator + codegen + clientset + upgrade lab (no external services)"
 	@echo "  test-clientset       Clientset unit tests (transport, platform)"
+	@echo "  test-upgrade-lab     Upgrade simulator unit tests"
 	@echo "  test-integration     Integration tests: seaplane-db + operator (podman) + API handlers"
 	@echo "  test-api-int         API handler integration tests (build tag: integration)"
 	@echo "  test-e2e-api         E2E API"
@@ -125,6 +127,7 @@ help:
 	@echo "  test-e2e-rosa-cli    E2E rosa CLI (clones rosa repo, builds CLI, runs seaplane tests)"
 	@echo "                       Supports ROSA_FOCUS, ROSA_SKIP, ROSA_LABEL_FILTER"
 	@echo "  test-e2e-platform-monitoring  E2E monitoring"
+	@echo "  upgrade-lab          Run the interactive upgrade simulator locally"
 	@echo ""
 	@echo "Code Quality:"
 	@echo "  lint                 golangci-lint on all modules"
@@ -167,6 +170,9 @@ build-operator:
 	cd seaplane-operator && go build -o ../bin/manager ./cmd/manager
 	cd seaplane-operator && go build -o ../bin/compactor ./cmd/compactor
 
+upgrade-lab:
+	go -C hack/upgrade-lab run . -port "$(UPGRADE_LAB_PORT)" -container-engine "$(CONTAINER_ENGINE)"
+
 build-api:
 	cd seaplane-api && go build -o ../bin/rosa-seaplane-api ./cmd
 
@@ -184,7 +190,7 @@ build-api-codegen:
 
 test: test-unit test-integration
 
-test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common
+test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common test-upgrade-lab
 
 test-integration: test-seaplane-db test-operator-int test-api-int
 
@@ -212,11 +218,15 @@ test-operator: $(SETUP_ENVTEST)
 		cd seaplane-operator && KUBEBUILDER_ASSETS="$$ASSETS" go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-seaplane-operator.out,) ./internal/...
 	$(if $(filter html,$(COVERAGE)),cd seaplane-operator && go tool cover -html=../coverage-seaplane-operator.out -o ../coverage-seaplane-operator.html,)
 
+test-upgrade-lab:
+	cd hack/upgrade-lab && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../../coverage-upgrade-lab.out,) ./...
+	$(if $(filter html,$(COVERAGE)),cd hack/upgrade-lab && go tool cover -html=../../coverage-upgrade-lab.out -o ../../coverage-upgrade-lab.html,)
+
 test-seaplane-db:
 	cd seaplane-db && go test -v -race -count=1 ./...
 
 test-operator-int:
-	cd seaplane-operator && go test -v -race -count=1 ./test/...
+	cd seaplane-operator/test && go test -v -race -count=1 ./...
 
 test-e2e: test-e2e-api
 
@@ -312,6 +322,8 @@ test-e2e-rosa-cli: $(GINKGO)
 fmt:
 	cd seaplane-db && go fmt ./...
 	cd seaplane-operator && go fmt ./...
+	cd seaplane-operator/test && go fmt ./...
+	cd hack/upgrade-lab && go fmt ./...
 	cd seaplane-api && go fmt ./...
 	cd hack/api-codegen && go fmt ./...
 	cd clientset && go fmt ./...
@@ -320,6 +332,8 @@ fmt:
 vet:
 	cd seaplane-db && go vet ./...
 	cd seaplane-operator && go vet ./...
+	cd seaplane-operator/test && go vet ./...
+	cd hack/upgrade-lab && go vet ./...
 	cd seaplane-api && go vet ./...
 	cd hack/api-codegen && go vet ./...
 	cd clientset && go vet ./...
@@ -328,13 +342,15 @@ vet:
 lint: $(GOLANGCI_LINT)
 	cd seaplane-db && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd seaplane-operator && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
+	cd seaplane-operator/test && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
+	cd hack/upgrade-lab && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd seaplane-api && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/api-codegen && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd clientset && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/clientset/cmd/bridge-gen && $(GOLANGCI_LINT) run --config $(abspath .golangci.yml) --timeout 5m ./...
 
 # All Go modules in the repo (used by verify and MintMaker/Renovate post-upgrade).
-override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-api test clientset hack/tools hack/api-codegen
+override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-operator/test seaplane-api test clientset hack/tools hack/api-codegen hack/upgrade-lab
 MOD_TIDY_FILES := $(foreach d,$(MOD_TIDY_DIRS),$(d)/go.mod $(d)/go.sum)
 
 mod-tidy:

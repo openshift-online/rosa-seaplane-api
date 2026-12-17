@@ -34,6 +34,11 @@ func CheckApplyDesireStatuses(
 	entries []DesireStatusEntry,
 	generation int64,
 ) metav1.Condition {
+	condition, _ := checkApplyDesireStatuses(ctx, dc, statusPrefix, entries, generation)
+	return condition
+}
+
+func checkApplyDesireStatuses(ctx context.Context, dc dynamo.DesireClient, statusPrefix string, entries []DesireStatusEntry, generation int64) (metav1.Condition, int64) {
 	total := len(entries)
 
 	type result struct {
@@ -53,6 +58,7 @@ func CheckApplyDesireStatuses(
 	wg.Wait()
 
 	synced := 0
+	var appliedHostedGeneration int64
 	var failedMessages []string
 	for i, e := range entries {
 		r := results[i]
@@ -74,6 +80,9 @@ func CheckApplyDesireStatuses(
 
 		if cond.Status == metav1.ConditionTrue {
 			synced++
+			if e.Resource == "hostedclusters" && !e.DesireUpdateTime.IsZero() {
+				appliedHostedGeneration = r.status.AppliedResourceGeneration
+			}
 		} else {
 			if cond.Message != "" {
 				failedMessages = append(failedMessages, fmt.Sprintf("%s/%s: %s: %s", e.Resource, e.Name, cond.Reason, cond.Message))
@@ -91,7 +100,7 @@ func CheckApplyDesireStatuses(
 			Reason:             "SyncFailed",
 			Message:            fmt.Sprintf("%d/%d synced; failing: %s", synced, total, strings.Join(failedMessages, "; ")),
 			ObservedGeneration: generation,
-		}
+		}, appliedHostedGeneration
 	case synced == total:
 		return metav1.Condition{
 			Type:               ConditionSynced,
@@ -99,7 +108,7 @@ func CheckApplyDesireStatuses(
 			Reason:             "AllSynced",
 			Message:            fmt.Sprintf("%d/%d desires applied successfully", synced, total),
 			ObservedGeneration: generation,
-		}
+		}, appliedHostedGeneration
 	default:
 		return metav1.Condition{
 			Type:               ConditionSynced,
@@ -107,6 +116,6 @@ func CheckApplyDesireStatuses(
 			Reason:             "AwaitingSync",
 			Message:            fmt.Sprintf("%d/%d synced, waiting for kube-applier to process remaining desires", synced, total),
 			ObservedGeneration: generation,
-		}
+		}, appliedHostedGeneration
 	}
 }

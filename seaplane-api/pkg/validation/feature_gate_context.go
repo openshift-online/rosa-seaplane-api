@@ -41,3 +41,10 @@ func (c FeatureGateContext) IsGateEnabled(gate string) bool {
 	}
 	return featuregate.IsGateEnabled(gate, c.FeatureSet)
 }
+
+// IsGateGranted checks the explicit account grant independently of the
+// feature-set baseline. Internal release controls require an account grant.
+func (c FeatureGateContext) IsGateGranted(gate string) bool {
+	_, known := featuregate.SeaplaneFeatureGates[gate]
+	return known && c.gateOverrides[gate]
+}

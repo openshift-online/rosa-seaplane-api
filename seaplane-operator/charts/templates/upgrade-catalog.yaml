@@ -1,0 +1,18 @@
+{{- with .Values.upgradeReleaseCatalog }}
+{{- if not (and (kindIs "slice" .rules) .rules) }}
+{{- fail "upgradeReleaseCatalog.rules must be a non-empty list" }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString $.Values.upgrades.maxConcurrent)) }}
+{{- fail "upgrades.maxConcurrent must be a positive integer" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "seaplane-operator.fullname" $ }}-upgrade-catalog
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "seaplane-operator.labels" $ | nindent 4 }}
+data:
+  catalog.yaml: |
+    {{- toYaml . | nindent 4 }}
+{{- end }}

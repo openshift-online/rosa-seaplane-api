@@ -4,9 +4,50 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
+
+func TestRegionalUpgradesRejectNonpositiveLimit(t *testing.T) {
+	opts := regionalUpgrades{catalogPath: "catalog.yaml"}
+	for _, limit := range []string{"0", "-1"} {
+		t.Setenv("MAX_CONCURRENT_UPGRADES", limit)
+		if err := opts.register(nil); err == nil || !strings.Contains(err.Error(), "MAX_CONCURRENT_UPGRADES") {
+			t.Fatalf("expected rejection of upgrade limit %s, got %v", limit, err)
+		}
+	}
+}
+
+func TestRegionalUpgradeDurations(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		ready, timeout time.Duration
+		flag           string
+	}{
+		{"negative soak", -time.Minute, time.Hour, "--upgrade-min-ready-duration"},
+		{"negative timeout", time.Minute, -time.Minute, "--upgrade-successful-timeout"},
+		{"immediate", 0, 0, ""},
+		{"positive overrides", time.Minute, 2 * time.Hour, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := regionalUpgrades{catalogPath: "catalog.yaml", minReady: tc.ready, successfulTimeout: tc.timeout}
+			if tc.flag == "" {
+				if err := opts.validateDurations(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err := opts.register(nil); err == nil || !strings.Contains(err.Error(), tc.flag) || !strings.Contains(err.Error(), "-1m") {
+				t.Fatalf("want error identifying %s and its value, got %v", tc.flag, err)
+			}
+			opts.catalogPath = ""
+			if err := opts.register(nil); err != nil {
+				t.Fatalf("disabled catalog: %v", err)
+			}
+		})
+	}
+}
 
 // validECRArgs returns a complete, valid set of ECR mirror arguments.
 func validECRArgs() (account, region, repo, sources, baseSecret string) {

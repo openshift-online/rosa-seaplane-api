@@ -75,6 +75,10 @@ spec:
                   The Platform API accepts this value on writes and redacts it in its responses.
                 maxLength: 1048576
                 type: string
+              channel:
+                description: Channel selects the regional OpenShift release stream
+                  for this cluster.
+                type: string
               controlPlaneUpgradePolicy:
                 description: ControlPlaneUpgradePolicy is the control plane upgrade
                   policy defined by the user.
@@ -157,6 +161,10 @@ spec:
                 type: string
               deleteProtection:
                 description: DeleteProtection prevents accidental deletion when enabled.
+                type: boolean
+              disableUpgrades:
+                description: DisableUpgrades suspends automatic upgrades for an entitled
+                  test cluster.
                 type: boolean
               dnsReservationId:
                 description: |-
@@ -10636,6 +10644,11 @@ spec:
                   OidcConfigID is the UID of the account-scoped OidcConfig to use for cluster
                   identity. Empty selects the legacy managed issuer flow. Immutable after creation.
                 type: string
+              pinVersion:
+                description: |-
+                  PinVersion selects an exact OpenShift release for an entitled test cluster.
+                  An empty pin resumes automatic target selection.
+                type: string
               properties:
                 additionalProperties:
                   type: string
@@ -10665,6 +10678,12 @@ spec:
                   rendered limit.
                 maxProperties: 23
                 type: object
+              upgradeAcknowledgements:
+                description: UpgradeAcknowledgements records confirmations supplied
+                  by the customer.
+                items:
+                  type: string
+                type: array
             required:
             - hostedCluster
             type: object
@@ -10678,6 +10697,36 @@ spec:
                   where baseDomain is the operator's configured --base-domain).
                   Empty when not yet reserved. Set by the operator when the DNSReservation is created or claimed.
                 type: string
+              completedRelease:
+                description: CompletedRelease is the latest explicit HostedCluster
+                  completion.
+                properties:
+                  appliedClusterGeneration:
+                    description: AppliedClusterGeneration identifies the Cluster spec
+                      confirmed by kube-applier.
+                    format: int64
+                    type: integer
+                  completedAt:
+                    format: date-time
+                    type: string
+                  healthy:
+                    type: boolean
+                  healthySince:
+                    format: date-time
+                    type: string
+                  image:
+                    type: string
+                  observedGeneration:
+                    format: int64
+                    type: integer
+                  version:
+                    type: string
+                required:
+                - healthy
+                - image
+                - observedGeneration
+                - version
+                type: object
               conditions:
                 description: |-
                   Conditions represent the latest observations of the cluster's state.
@@ -10767,6 +10816,43 @@ spec:
                       When the ScheduleType is "automatic" it will be calculated from the Schedule cron expression.
                     format: date-time
                     type: string
+                type: object
+              eligibleChannels:
+                additionalProperties:
+                  type: string
+                description: EligibleChannels maps selectable upgrade channels to
+                  their current target version.
+                type: object
+              eolNotice:
+                description: EOLNotice records the customer notice for the scheduled
+                  channel migration.
+                properties:
+                  delivered:
+                    type: boolean
+                  key:
+                    type: string
+                  scheduledAt:
+                    format: date-time
+                    type: string
+                required:
+                - delivered
+                - key
+                - scheduledAt
+                type: object
+              hostedClusterObservation:
+                description: HostedClusterObservation tracks the latest accepted HostedCluster
+                  document.
+                properties:
+                  createdAt:
+                    format: date-time
+                    type: string
+                  generation:
+                    format: int64
+                    type: integer
+                  uid:
+                    type: string
+                required:
+                - generation
                 type: object
               observedGeneration:
                 description: ObservedGeneration is the most recent generation observed
@@ -10896,6 +10982,65 @@ spec:
                     type: boolean
                 required:
                 - condition
+                type: object
+              upgrade:
+                description: Upgrade records the active or most recent managed upgrade.
+                properties:
+                  channel:
+                    type: string
+                  healthySince:
+                    format: date-time
+                    type: string
+                  managementCluster:
+                    description: |-
+                      ManagementCluster identifies the slot holder's placement at admission,
+                      even if the Cluster is deleted before its reservation is released.
+                    type: string
+                  pinVersion:
+                    type: string
+                  soakInterrupted:
+                    type: boolean
+                  soakedAt:
+                    format: date-time
+                    type: string
+                  successfulAt:
+                    format: date-time
+                    type: string
+                  target:
+                    properties:
+                      image:
+                        type: string
+                      version:
+                        type: string
+                    required:
+                    - image
+                    - version
+                    type: object
+                  targetedAt:
+                    format: date-time
+                    type: string
+                required:
+                - channel
+                - managementCluster
+                - target
+                - targetedAt
+                type: object
+              upgradeQueue:
+                description: UpgradeQueue tracks how long the cluster has qualified
+                  for its next attempt.
+                properties:
+                  channel:
+                    type: string
+                  pinVersion:
+                    type: string
+                  unhealthySince:
+                    format: date-time
+                    type: string
+                  waitingSince:
+                    format: date-time
+                    type: string
+                required:
+                - channel
                 type: object
               version:
                 description: Version is the running OpenShift version.

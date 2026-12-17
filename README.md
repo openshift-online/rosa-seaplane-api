@@ -33,6 +33,7 @@ seaplane-api/go.mod              ← requires: seaplane-db, api
 ## Docs
 
 - [OpenAPI spec](api/v1alpha1/public/openapi.yaml)
+- [SRE procedure for a bad OpenShift patch release](seaplane-operator/docs/upgrade-incident-sop.md)
 - [Image content sources](docs/api/image-content-sources.md)
 - [Image content sources](docs/api/image-content-sources.md)
 - [Authorization](docs/authz/README.md)

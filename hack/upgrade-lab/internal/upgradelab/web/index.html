@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Upgrade Simulator</title>
+  <link rel="stylesheet" href="/lab.css">
+  <script src="/lab.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Upgrade Simulator home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Upgrade Simulator</a>
+      <span class="environment"><span class="dot"></span> Local simulation</span>
+      <div class="clock">
+        <div class="clock-controls">
+          <time id="clock-time">Starting…</time>
+          <button id="clock-toggle" class="button secondary small" disabled>Pause</button>
+          <button id="clock-step" class="button secondary small" disabled>Step 1s</button>
+        </div>
+        <form id="advance-date" class="catalog-advance">
+          <time id="catalog-date" title="Catalog date in UTC" aria-label="Catalog date">—</time>
+          <label><span>Days</span><input name="days" type="number" min="1" max="365" value="1" required></label>
+          <button type="submit" class="button secondary small" disabled>Advance date</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="overview-heading">
+      <div><h1>Cluster rollouts</h1><p id="snapshot-note">Loading the Cincinnati snapshot…</p></div>
+      <div class="tools">
+        <a id="export" class="button secondary small" href="/lab/scenario">Export run</a>
+        <button type="button" class="button secondary small" id="import">Replay run</button>
+        <button type="button" class="button secondary small" id="reset-open" disabled>Reset run</button>
+        <input id="scenario-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <div id="banner" class="banner" role="status" hidden></div>
+
+    <section class="stats" aria-label="Rollout summary">
+      <div class="stat"><span>Fleet size</span><strong id="fleet-size">—</strong><small id="fleet-meta">Simulated clusters</small></div>
+      <div class="stat"><span>Stable</span><strong id="stable">—</strong><small id="stable-meta">Clusters with no active upgrade</small></div>
+      <div class="stat"><span>Upgrade slots</span><strong id="slots">—</strong><small id="slots-meta">Per management cluster</small></div>
+      <div class="stat"><span>GitOps revision</span><strong id="revision">—</strong><small id="revision-meta">Catalog policy</small></div>
+    </section>
+
+    <div class="navigation">
+      <nav class="tabs" aria-label="Lab views">
+        <button data-tab="fleet" aria-selected="true">Fleet</button>
+        <button data-tab="cincinnati" aria-selected="false">Cincinnati &amp; CI</button>
+        <button data-tab="gitops" aria-selected="false">GitOps</button>
+        <button data-tab="observability" aria-selected="false">Observability</button>
+      </nav>
+      <button id="timing-open" class="button ghost small">Timing &amp; limits</button>
+    </div>
+
+    <section id="fleet" class="page">
+      <div class="panel">
+        <div class="panel-heading">
+          <div><h2>Fleet distribution</h2><p>Running Z versions by channel</p></div>
+          <form id="provision" class="inline-form">
+            <label><span>Channel</span><select name="channel" required></select></label>
+            <label class="count"><span>Clusters</span><input name="count" type="number" min="1" value="10" required></label>
+            <button type="submit" class="button primary">Provision</button>
+          </form>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Channel</th><th>Latest Z</th><th>Default Z</th><th>Running versions</th><th class="right">Total</th></tr></thead>
+            <tbody id="distribution"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel cluster-panel">
+        <div class="panel-heading compact">
+          <div><h2>Clusters</h2><p>Select a cluster to inspect it or inject a failure.</p></div>
+          <label class="filter"><span class="sr-only">Filter clusters</span><input id="cluster-filter" type="search" placeholder="Filter clusters"></label>
+        </div>
+        <div id="cluster-empty" class="empty">Provision clusters to start a rollout.</div>
+        <div class="table-wrap" id="cluster-table" hidden>
+          <table><thead><tr><th>Cluster</th><th>Channel</th><th>Running Z</th><th>Desired Z</th><th>Status</th><th>Slot</th></tr></thead><tbody id="cluster-rows"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="cincinnati" class="page" hidden>
+      <div class="panel">
+        <div class="panel-heading">
+          <div><h2>Cincinnati &amp; CI</h2><p>Publish releases, simulate exclusions, or change payload evidence.</p></div>
+          <label><span>Channel</span><select id="release-channel"></select></label>
+        </div>
+        <div class="panel-tools">
+          <form id="source-mode" class="inline-form">
+            <label><span>Source response</span><select name="mode"><option value="online">Online</option><option value="unlisted">Unlisted (404)</option><option value="offline">Outage (503)</option></select></label>
+            <button class="button secondary" type="submit">Apply response</button>
+          </form>
+          <label class="filter"><span class="sr-only">Filter releases</span><input id="release-filter" type="search" placeholder="Filter releases"></label>
+        </div>
+        <div class="table-wrap release-list">
+          <table><thead><tr><th>Release</th><th>Day-offset</th><th>Exclusion</th><th>CI evidence</th><th class="right">Action</th></tr></thead><tbody id="release-rows"></tbody></table>
+        </div>
+        <details class="add-release">
+          <summary>Add a release</summary>
+          <form id="new-release" class="inline-form">
+            <label><span>Version</span><input name="version"></label>
+            <label class="grow"><span>Image (optional)</span><input name="image" placeholder="Use a simulated image"></label>
+            <label><span>CI result</span><select name="ci"><option value="passed">Passed</option><option value="pending">Pending</option><option value="failed">Failed</option></select></label>
+            <fieldset class="release-targets">
+              <legend>Publish to</legend>
+              <div id="release-targets" class="checks"></div>
+            </fieldset>
+            <button type="submit" class="button primary" disabled>Add &amp; publish</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <section id="gitops" class="page gitops-page" hidden>
+      <div class="gitops-controls">
+        <div class="panel">
+          <div class="panel-heading"><div><h2>Tier rollout policy</h2><p>A Z-offset applies to every minor in its tier.</p></div></div>
+          <form class="policy-form" id="rollout-policy">
+            <div class="field-grid">
+              <label><span>Stable Z-offset</span><input name="stable" type="number" min="0" max="100" required></label>
+              <label><span>EUS Z-offset</span><input name="eus" type="number" min="0" max="100" required></label>
+              <label><span>Fast Z-offset</span><input name="fast" type="number" min="0" max="100" required></label>
+              <label><span>Regional day-offset</span><input name="dayOffset" type="number" min="0" max="365" required></label>
+            </div>
+            <button type="submit" class="button primary">Apply rollout policy</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading">
+            <h2>Channel policy</h2>
+            <label><span>Channel</span><select id="policy-channel"></select></label>
+          </div>
+          <form class="policy-form" id="policy">
+            <div class="checks">
+              <label><input name="allowed" type="checkbox"> Include in allowlist</label>
+              <label><input name="closed" type="checkbox"> Close installs</label>
+            </div>
+            <div class="field-grid">
+              <label><span>Minimum version</span><input name="minVersion" placeholder="Optional"></label>
+              <label><span>Required feature gates</span><input name="featureGates" placeholder="Comma-separated"></label>
+              <label><span>Required acknowledgements</span><input name="acks" placeholder="Comma-separated"></label>
+            </div>
+            <button type="submit" class="button primary">Apply channel policy</button>
+          </form>
+        </div>
+      </div>
+      <div class="panel publication">
+        <h2>Published channel</h2>
+        <dl><dt>Channel</dt><dd id="pub-channel">—</dd><dt>Default Z</dt><dd id="pub-default">—</dd><dt>Previous default</dt><dd id="pub-previous">—</dd><dt>Configured Z-offset</dt><dd id="pub-offset">—</dd><dt>Selectability</dt><dd id="pub-reason">—</dd></dl>
+      </div>
+    </section>
+    <section id="observability" class="page" hidden>
+      <div class="panel">
+        <div class="panel-heading">
+          <div><h2>SRE alerts</h2><p>Upgrade rules evaluated locally by Prometheus</p></div>
+          <div class="inline-form">
+            <a id="prometheus-link" class="button secondary small" target="_blank" rel="noopener" hidden>Open Prometheus</a>
+            <a href="/metrics" class="button secondary small" target="_blank" rel="noopener">Raw metrics</a>
+          </div>
+        </div>
+        <div id="alert-error" class="banner monitoring-banner" role="status" hidden></div>
+        <div class="table-wrap" id="alert-table" hidden>
+          <table><thead><tr><th>Alert</th><th>State</th><th>Scope</th><th>Active since</th><th>Resolved at</th></tr></thead><tbody id="alert-rows"></tbody></table>
+        </div>
+        <div id="alert-empty" class="empty">Waiting for Prometheus…</div>
+      </div>
+      <div class="panel cluster-panel">
+        <div class="panel-heading">
+          <div><h2>Metrics</h2><p>Latest samples scraped from the lab</p></div>
+          <label class="filter"><span class="sr-only">Filter metrics</span><input id="metric-filter" type="search" placeholder="Filter by name or label"></label>
+        </div>
+        <div id="metric-error" class="banner monitoring-banner" role="status" hidden></div>
+        <div class="table-wrap metric-list" id="metric-table" hidden>
+          <table><thead><tr><th>Metric</th><th>Labels</th><th class="right">Value</th></tr></thead><tbody id="metric-rows"></tbody></table>
+        </div>
+        <div id="metric-empty" class="empty">Waiting for the first scrape…</div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="details" class="drawer" aria-labelledby="detail-name">
+    <header class="drawer-heading"><div><p>Cluster</p><h2 id="detail-name">Cluster</h2></div><button id="detail-close" class="button secondary small" aria-label="Close cluster details">Close</button></header>
+    <div class="drawer-body">
+      <dl class="facts"><dt>Status</dt><dd id="detail-status">—</dd><dt>Running Z</dt><dd id="detail-running">—</dd><dt>Desired image</dt><dd id="detail-image">—</dd><dt>Injected failure</dt><dd id="detail-fault">—</dd></dl>
+      <section>
+        <h3>Cluster controls</h3>
+        <form id="cluster-controls" class="stack">
+          <div class="field-grid">
+            <label><span>Channel</span><select name="channel"></select></label>
+            <label><span>Version pin</span><input name="pin" placeholder="Leave empty to clear"></label>
+          </div>
+          <label><span>Channel acknowledgements</span><input name="acks" placeholder="Comma-separated"></label>
+          <label class="check"><input name="disabled" type="checkbox"> Disable automatic upgrades</label>
+          <button type="submit" class="button secondary">Save cluster controls</button>
+        </form>
+      </section>
+      <section>
+        <h3>Next upgrade</h3>
+        <form id="arm-failure" class="inline-form">
+          <label class="grow"><span>Failure stage</span><select name="failure"><option value="">None</option><option value="stall">Stall in progress</option><option value="before-healthy">Fail before healthy</option><option value="during-soak">Lose health during soak</option></select></label>
+          <button type="submit" class="button secondary">Set failure</button>
+        </form>
+        <button id="recover" class="button recovery" disabled>Recover now</button>
+      </section>
+      <section><h3>Conditions</h3><div id="conditions"></div></section>
+      <section><h3>Timeline</h3><ol id="timeline" class="timeline"></ol></section>
+      <button id="delete-cluster" class="button danger">Delete cluster</button>
+    </div>
+  </dialog>
+
+  <dialog id="timing" class="modal" aria-labelledby="timing-heading">
+    <div class="modal-heading"><h2 id="timing-heading">Timing &amp; limits</h2><button id="timing-close" class="button secondary small">Close</button></div>
+    <form id="timing-form" class="stack">
+      <div class="field-grid">
+        <label><span>Upgrade slots per MC</span><input name="slots" type="number" min="1" max="99" required></label>
+        <label><span>Default provision count</span><input name="defaultProvisionCount" type="number" min="1" max="99" required></label>
+        <label><span>Install seconds</span><input name="installSeconds" type="number" min="1" max="600" required></label>
+        <label><span>Upgrade seconds</span><input name="upgradeSeconds" type="number" min="1" max="600" required></label>
+        <label><span>Soak seconds</span><input name="soakSeconds" type="number" min="4" max="600" required></label>
+        <label><span>Stuck timeout seconds</span><input name="timeoutSeconds" type="number" min="1" max="600" required></label>
+      </div>
+      <button class="button primary" type="submit">Apply settings</button>
+    </form>
+  </dialog>
+  <dialog id="reset-run" class="modal" aria-labelledby="reset-heading">
+    <div class="modal-heading"><h2 id="reset-heading">Reset run?</h2></div>
+    <p>Delete the simulated fleet and run history, then restore the starting catalog and settings.</p>
+    <div class="modal-actions">
+      <a id="reset-export" class="button ghost small" href="/lab/scenario">Export run</a>
+      <button id="reset-cancel" class="button secondary">Cancel</button>
+      <button id="reset-confirm" class="button danger">Reset run</button>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -308,6 +308,46 @@ func protectedPrefixesFrom(overrides [][]string) []string {
 	return nil
 }
 
+// resolveImageContentSources computes the effective imageContentSources for
+// the HostedCluster: the pass-through service-set entries widened by any
+// platform-managed ECR mirror / service sources, merged with the customer's
+// mirrored entries. A cluster marked zero-egress without platform sources
+// fails closed instead of rendering a cluster that can never pull its images.
+func resolveImageContentSources(cluster *seaplanev1alpha1.Cluster, ns, clusterName string, hcSpec *hypershiftv1beta1.HostedClusterSpec, ecrMirror ECRMirrorConfig, serviceImageContentSources []hypershiftv1beta1.ImageContentSource, protectedPrefixes []string) error {
+	// imageContentSources is service-owned: the optional ECR mirror for
+	// zero-egress environments plus any configured service entries. Widen the
+	// effective list only when service entries exist; otherwise keep whatever
+	// the service-set field already carries untouched.
+	customerEntries, err := customerImageContentSources(cluster.Spec.ImageMirrors)
+	if err != nil {
+		return fmt.Errorf("converting image mirrors for cluster %s/%s: %w", ns, clusterName, err)
+	}
+	serviceEntries, err := PlatformImageContentSources(ecrMirror, serviceImageContentSources)
+	if err != nil {
+		return fmt.Errorf("resolving platform image content sources for cluster %s/%s: %w", ns, clusterName, err)
+	}
+	if ZeroEgressRequested(cluster) && len(serviceEntries) == 0 {
+		// Fail closed: a zero-egress cluster without platform mirrors can never
+		// pull its images. Block rendering instead of creating a dead cluster.
+		return fmt.Errorf("cluster %s/%s sets spec.properties.zero_egress=true but no platform image content sources are configured (set ECR_MIRROR_* or SERVICE_IMAGE_CONTENT_SOURCES)", ns, clusterName)
+	}
+	if len(serviceEntries) > 0 || len(customerEntries) > 0 {
+		combinedService := append(cloneImageContentSources(hcSpec.ImageContentSources), serviceEntries...)
+		ics, mergeErr := mergeImageContentSources(combinedService, customerEntries, protectedPrefixes)
+		if mergeErr != nil {
+			return fmt.Errorf("merging image content sources for cluster %s/%s: %w", ns, clusterName, mergeErr)
+		}
+		hcSpec.ImageContentSources = ics
+		return nil
+	}
+	// Pass-through entries from the service-set field still land in the
+	// DynamoDB HostedCluster item; keep the same size budget.
+	if sizeErr := imagecontent.ValidateSerializedSize(hcSpec.ImageContentSources); sizeErr != nil {
+		return fmt.Errorf("validating image content sources for cluster %s/%s: %w", ns, clusterName, sizeErr)
+	}
+	return nil
+}
+
 func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClusterName string, oidcSigningKeyExternal bool,
 	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32,
 	serviceImageContentSources []hypershiftv1beta1.ImageContentSource, protectedPrefixes []string) (Resource, error) {
@@ -444,29 +484,8 @@ func hostedCluster(cluster *seaplanev1alpha1.Cluster, clusterID, ns, hostedClust
 		hcSpec.ServiceAccountSigningKey = nil
 	}
 
-	// imageContentSources is service-owned: the optional ECR mirror for
-	// zero-egress environments plus any configured service entries. Widen the
-	// effective list only when service entries exist; otherwise keep whatever
-	// the service-set field already carries untouched.
-	customerEntries, err := customerImageContentSources(cluster.Spec.ImageMirrors)
-	if err != nil {
-		return Resource{}, fmt.Errorf("converting image mirrors for cluster %s/%s: %w", ns, clusterName, err)
-	}
-	serviceEntries, err := PlatformImageContentSources(ecrMirror, serviceImageContentSources)
-	if err != nil {
-		return Resource{}, fmt.Errorf("resolving platform image content sources for cluster %s/%s: %w", ns, clusterName, err)
-	}
-	if len(serviceEntries) > 0 || len(customerEntries) > 0 {
-		combinedService := append(cloneImageContentSources(hcSpec.ImageContentSources), serviceEntries...)
-		ics, mergeErr := mergeImageContentSources(combinedService, customerEntries, protectedPrefixes)
-		if mergeErr != nil {
-			return Resource{}, fmt.Errorf("merging image content sources for cluster %s/%s: %w", ns, clusterName, mergeErr)
-		}
-		hcSpec.ImageContentSources = ics
-	} else if sizeErr := imagecontent.ValidateSerializedSize(hcSpec.ImageContentSources); sizeErr != nil {
-		// Pass-through entries from the service-set field still land in the
-		// DynamoDB HostedCluster item; keep the same size budget.
-		return Resource{}, fmt.Errorf("validating image content sources for cluster %s/%s: %w", ns, clusterName, sizeErr)
+	if err := resolveImageContentSources(cluster, ns, clusterName, hcSpec, ecrMirror, serviceImageContentSources, protectedPrefixes); err != nil {
+		return Resource{}, err
 	}
 
 	annotations := map[string]string{

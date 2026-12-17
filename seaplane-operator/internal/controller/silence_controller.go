@@ -33,6 +33,11 @@ import (
 
 const silenceAPIRetryDelay = time.Minute
 
+// silencePollInterval is a safety-net requeue interval for clusters that have
+// no silence intent but are not yet Ready. This ensures the silence reconciler
+// re-evaluates the cluster periodically even if a status-stream event is missed.
+const silencePollInterval = 2 * time.Minute
+
 // SilenceReconciler manages Alertmanager silences for cluster lifecycle phases.
 // Delete cleanup relies on silence TTL rather than a CR finalizer; Ready-phase
 // silences are expired explicitly when IntentForCluster returns nil.
@@ -78,6 +83,12 @@ func (r *SilenceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			log.Error(nil, "failed to expire silences")
 			r.recordError()
 			return ctrl.Result{RequeueAfter: silenceAPIRetryDelay}, nil
+		}
+		// Safety-net poll: when the cluster is not Ready and not being deleted,
+		// requeue periodically so a missed status-stream event does not leave
+		// the silence reconciler stuck.
+		if cluster.DeletionTimestamp.IsZero() && cluster.Status.Phase != seaplanev1alpha1.ClusterPhaseReady {
+			return ctrl.Result{RequeueAfter: silencePollInterval}, nil
 		}
 		return ctrl.Result{}, nil
 	}

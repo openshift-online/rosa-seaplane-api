@@ -2144,6 +2144,10 @@ spec:
                   pool.
                 format: int32
                 type: integer
+              version:
+                description: Version is the observed OpenShift version of the worker
+                  pool.
+                type: string
             type: object
         required:
         - spec

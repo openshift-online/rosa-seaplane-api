@@ -209,6 +209,20 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerGVK:  "",
 		},
 	},
+	"Channel": {
+		"status.floorUnavailable": {
+			FieldPath: "status.floorUnavailable",
+			Hidden:    true,
+			OwnerType: "Channel",
+			OwnerGVK:  "seaplane.io/v1alpha1.Channel",
+		},
+		"status.listedSince": {
+			FieldPath: "status.listedSince",
+			Hidden:    true,
+			OwnerType: "Channel",
+			OwnerGVK:  "seaplane.io/v1alpha1.Channel",
+		},
+	},
 	"Cluster": {
 		"spec.accountId": {
 			FieldPath: "spec.accountId",
@@ -219,6 +233,12 @@ var FieldRegistry = TypedFieldRegistry{
 		},
 		"spec.additionalTrustBundle": {
 			FieldPath: "spec.additionalTrustBundle",
+			WriteMode: Mutable,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.channel": {
+			FieldPath: "spec.channel",
 			WriteMode: Mutable,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
@@ -235,6 +255,13 @@ var FieldRegistry = TypedFieldRegistry{
 			WriteMode: Mutable,
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.disableUpgrades": {
+			FieldPath:   "spec.disableUpgrades",
+			WriteMode:   Mutable,
+			FeatureGate: "DisableAutomaticUpgrades",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
 		},
 		"spec.dnsReservationId": {
 			FieldPath: "spec.dnsReservationId",
@@ -859,6 +886,13 @@ var FieldRegistry = TypedFieldRegistry{
 			OwnerType: "Cluster",
 			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
+		"spec.pinVersion": {
+			FieldPath:   "spec.pinVersion",
+			WriteMode:   Mutable,
+			FeatureGate: "ClusterUpgradeVersionPin",
+			OwnerType:   "Cluster",
+			OwnerGVK:    "seaplane.io/v1alpha1.Cluster",
+		},
 		"spec.properties": {
 			FieldPath: "spec.properties",
 			WriteMode: Mutable,
@@ -877,6 +911,42 @@ var FieldRegistry = TypedFieldRegistry{
 			Resettable: true,
 			OwnerType:  "Cluster",
 			OwnerGVK:   "seaplane.io/v1alpha1.Cluster",
+		},
+		"spec.upgradeAcknowledgements": {
+			FieldPath: "spec.upgradeAcknowledgements",
+			WriteMode: Mutable,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.completedRelease": {
+			FieldPath: "status.completedRelease",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.eolNotice": {
+			FieldPath: "status.eolNotice",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.hostedClusterObservation": {
+			FieldPath: "status.hostedClusterObservation",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.upgrade": {
+			FieldPath: "status.upgrade",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
+		},
+		"status.upgradeQueue": {
+			FieldPath: "status.upgradeQueue",
+			Hidden:    true,
+			OwnerType: "Cluster",
+			OwnerGVK:  "seaplane.io/v1alpha1.Cluster",
 		},
 	},
 	"ClusterAuthentication": {

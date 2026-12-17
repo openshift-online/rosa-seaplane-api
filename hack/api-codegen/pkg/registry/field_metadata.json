@@ -177,6 +177,18 @@
     "ownerGVK": ""
   },
   {
+    "fieldPath": "status.floorUnavailable",
+    "hidden": true,
+    "ownerType": "Channel",
+    "ownerGVK": "seaplane.io/v1alpha1.Channel"
+  },
+  {
+    "fieldPath": "status.listedSince",
+    "hidden": true,
+    "ownerType": "Channel",
+    "ownerGVK": "seaplane.io/v1alpha1.Channel"
+  },
+  {
     "fieldPath": "spec.accountId",
     "writeMode": "service-set",
     "hidden": true,
@@ -185,6 +197,12 @@
   },
   {
     "fieldPath": "spec.additionalTrustBundle",
+    "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.channel",
     "writeMode": "mutable",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
@@ -199,6 +217,13 @@
   {
     "fieldPath": "spec.deleteProtection",
     "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.disableUpgrades",
+    "writeMode": "mutable",
+    "featureGate": "DisableAutomaticUpgrades",
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
@@ -826,6 +851,13 @@
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },
   {
+    "fieldPath": "spec.pinVersion",
+    "writeMode": "mutable",
+    "featureGate": "ClusterUpgradeVersionPin",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
     "fieldPath": "spec.properties",
     "writeMode": "mutable",
     "ownerType": "Cluster",
@@ -841,6 +873,42 @@
     "fieldPath": "spec.tags",
     "writeMode": "mutable",
     "resettable": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "spec.upgradeAcknowledgements",
+    "writeMode": "mutable",
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.completedRelease",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.eolNotice",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.hostedClusterObservation",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.upgrade",
+    "hidden": true,
+    "ownerType": "Cluster",
+    "ownerGVK": "seaplane.io/v1alpha1.Cluster"
+  },
+  {
+    "fieldPath": "status.upgradeQueue",
+    "hidden": true,
     "ownerType": "Cluster",
     "ownerGVK": "seaplane.io/v1alpha1.Cluster"
   },

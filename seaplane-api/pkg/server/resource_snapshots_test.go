@@ -56,6 +56,12 @@ func resourceServerWithManagement(t *testing.T, customer []string, hooks interce
 		return c.Create(ctx, obj, opts...)
 	}
 	objects = append(objects, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "accounts", Name: resourceTestAccount}})
+	for _, name := range []string{"stable-4.20", "fast-4.20"} {
+		objects = append(objects, &v1.Channel{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: v1.ChannelNamespace},
+			Status:     v1.ChannelStatus{Default: &v1.ChannelRelease{Version: "4.20.14", Image: "example.test/release:4.20.14"}},
+		})
+	}
 	fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
 		WithIndex(&v1.OidcConfig{}, "metadata.uid", func(obj client.Object) []string {
 			return []string{string(obj.GetUID())}
@@ -112,7 +118,7 @@ func TestImplementedRoutesActionSpecific(t *testing.T) {
 		action, group, method, path, body string
 		status                            int
 	}{
-		{"ListClusters", "ReadOnly", "GET", "clusters", "", 200}, {"DescribeCluster", "ReadOnly", "GET", "clusters/parent", "", 200}, {"CreateCluster", "ClusterAdmin", "POST", "clusters", `{"metadata":{"name":"new"},"spec":{"properties":{"team":"new"}}}`, 201}, {"UpdateCluster", "ClusterAdmin", "PUT", "clusters/parent", `{"spec":{"properties":{"team":"new"}}}`, 200}, {"UpdateCluster", "ClusterAdmin", "PATCH", "clusters/parent", `{"spec":{"properties":{"team":"new"}}}`, 200}, {"DeleteCluster", "ClusterAdmin", "DELETE", "clusters/parent", "", 202},
+		{"ListClusters", "ReadOnly", "GET", "clusters", "", 200}, {"DescribeCluster", "ReadOnly", "GET", "clusters/parent", "", 200}, {"CreateCluster", "ClusterAdmin", "POST", "clusters", `{"metadata":{"name":"new"},"spec":{"channel":"stable-4.20","properties":{"team":"new"}}}`, 201}, {"UpdateCluster", "ClusterAdmin", "PUT", "clusters/parent", `{"spec":{"properties":{"team":"new"}}}`, 200}, {"UpdateCluster", "ClusterAdmin", "PATCH", "clusters/parent", `{"spec":{"properties":{"team":"new"}}}`, 200}, {"DeleteCluster", "ClusterAdmin", "DELETE", "clusters/parent", "", 202},
 		{"ListNodePools", "ReadOnly", "GET", "nodepools", "", 200}, {"DescribeNodePool", "ReadOnly", "GET", "nodepools/parent.workers", "", 200}, {"CreateNodePool", "NodePoolAdmin", "POST", "nodepools", `{"metadata":{"name":"parent.new"},"spec":{"nodePool":{"clusterName":"parent"}}}`, 201}, {"UpdateNodePool", "NodePoolAdmin", "PUT", "nodepools/parent.workers", `{"spec":{"labels":{"team":"new"}}}`, 200}, {"UpdateNodePool", "NodePoolAdmin", "PATCH", "nodepools/parent.workers", `{"spec":{"labels":{"team":"new"}}}`, 200}, {"DeleteNodePool", "NodePoolAdmin", "DELETE", "nodepools/parent.workers", "", 202},
 		{"ListOIDCConfigs", "ReadOnly", "GET", "oidc_configs", "", 200}, {"DescribeOIDCConfig", "ReadOnly", "GET", "oidc_configs/config", "", 200}, {"CreateOIDCConfig", "OIDCConfigAdmin", "POST", "oidc_configs", `{"metadata":{"name":"new"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"secret","installerRoleArn":"role"}}`, 201}, {"DeleteOIDCConfig", "OIDCConfigAdmin", "DELETE", "oidc_configs/config", "", 202},
 		{"ListDNSReservations", "ReadOnly", "GET", "dns_reservations", "", 200}, {"DescribeDNSReservation", "ReadOnly", "GET", "dns_reservations/zone", "", 200}, {"CreateDNSReservation", "DNSReservationAdmin", "POST", "dns_reservations", `{"metadata":{"name":"new"}}`, 201}, {"DeleteDNSReservation", "DNSReservationAdmin", "DELETE", "dns_reservations/zone", "", 202},
@@ -234,15 +240,16 @@ func TestEveryChangedUpdateActionBeforeWrite(t *testing.T) {
 		extras     []string
 		status     int
 	}{
-		{"clusters/parent", `{"spec":{"hostedCluster":{"release":{"image":"new"}}}}`, []string{"UpdateClusterVersion"}, 200},
+		{"clusters/parent", `{"spec":{"channel":"fast-4.20"}}`, []string{"UpdateClusterVersion"}, 200},
+		{"clusters/parent", `{"spec":{"hostedCluster":{"release":{"image":"new"}}}}`, []string{"UpdateClusterVersion"}, 422},
 		{"clusters/parent", `{"spec":{"hostedCluster":{"configuration":{"proxy":{"httpProxy":"http://new"}}}}}`, []string{"UpdateClusterConfig"}, 200},
-		{"clusters/parent", `{"spec":{"properties":{"team":"new"},"hostedCluster":{"release":{"image":"new"},"configuration":{"proxy":{"httpProxy":"http://new"}}}}}`, []string{"UpdateClusterVersion", "UpdateClusterConfig"}, 200},
+		{"clusters/parent", `{"spec":{"channel":"fast-4.20","properties":{"team":"new"},"hostedCluster":{"configuration":{"proxy":{"httpProxy":"http://new"}}}}}`, []string{"UpdateClusterVersion", "UpdateClusterConfig"}, 200},
 		{"clusters/parent", `{"spec":{"hostedCluster":{"configuration":null}}}`, []string{"UpdateClusterConfig"}, 200},
 		{"clusters/parent", `{"spec":{"hostedCluster":{"release":null}}}`, nil, 200},
 		{"clusters/parent", `{"spec":{"hostedCluster":{"configuration":{"proxy":{"httpProxy":"http://old"}}}}}`, nil, 200},
 		{"clusters/parent", `{"spec":{"hostedCluster":{"release":{"image":"old"}}}}`, nil, 200},
 		{"clusters/parent", `{"spec":{"controlPlaneUpgradePolicy":{"updateType":"user","scheduleType":"manual"}}}`, []string{"UpdateClusterVersion"}, 200},
-		{"clusters/parent", `{"spec":{"hostedCluster":{"Release":{"image":"new"}}}}`, []string{"UpdateClusterVersion"}, 200},
+		{"clusters/parent", `{"spec":{"hostedCluster":{"Release":{"image":"new"}}}}`, []string{"UpdateClusterVersion"}, 422},
 		{"clusters/parent", `{"spec":{"accountId":"222222222222","hostedCluster":{"release":{"image":"new"}}}}`, []string{"UpdateClusterVersion"}, 422},
 		{"nodepools/parent.workers", `{"spec":{"labels":{"team":"new"},"nodePool":{"replicas":0,"release":{"image":"new"}}}}`, []string{"ScaleNodePool", "UpdateNodePoolVersion"}, 200},
 		{"nodepools/parent.workers", `{"spec":{"nodePool":{"replicas":null}}}`, []string{"ScaleNodePool"}, 200},
@@ -256,13 +263,15 @@ func TestEveryChangedUpdateActionBeforeWrite(t *testing.T) {
 			base = "UpdateCluster"
 		}
 		missingActions := append([]string{"", base}, tc.extras...)
-		if tc.status == 422 {
+		if tc.status == 422 && strings.Contains(tc.body, `"accountId"`) {
 			missingActions = []string{""}
 		}
 		for _, method := range []string{"PUT", "PATCH"} {
 			for _, missing := range missingActions {
 				t.Run(method+tc.path+" "+tc.body+" missing="+missing, func(t *testing.T) {
 					objects := resourceFixtures()
+					cluster := objects[0].(*v1.Cluster)
+					cluster.Spec.Channel, cluster.Status.Version = "stable-4.20", "4.20.13"
 					if err := seaplanedb.MergeSpecJSON(&objects[0].(*v1.Cluster).Spec, []byte(`{"hostedCluster":{"release":{"image":"old"},"configuration":{"proxy":{"httpProxy":"http://old"}}}}`)); err != nil {
 						t.Fatal(err)
 					}
