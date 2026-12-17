@@ -762,29 +762,36 @@ func (h *ClusterHandler) updateOnce(w http.ResponseWriter, r *http.Request, clus
 	}
 
 	if err := h.db.UpdateCluster(ctx, candidate); err != nil {
-		if queueClaimCreated {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterCreateCleanupTimeout)
-			defer cancel()
-			if releaseErr := h.db.ReleaseSpotTerminationQueue(cleanupCtx, queueURL, clusterName); releaseErr != nil {
-				h.logger.Warn("failed to release Spot termination handler queue claim after cluster update failure", "error", releaseErr, "account_id", accountID, "cluster_name", clusterName)
-			}
-		}
-		if seaplanedb.IsConflict(err) {
-			return nil, err
-		}
-		if seaplanedb.IsNotFound(err) {
-			writeAPIError(w, ErrClusterUpdateNotFound, h.logger)
-			return nil, errResponded
-		}
-		if seaplanedb.IsInvalid(err) {
-			writeAPIError(w, ErrClusterValidation.WithErrors(storageValidationErrors(err)), h.logger)
-			return nil, errResponded
-		}
-		h.logger.Error("failed to update cluster", "error", err, "account_id", accountID, "cluster_name", clusterName)
-		writeAPIError(w, ErrClusterUpdateFailed, h.logger)
-		return nil, errResponded
+		return nil, h.handleClusterUpdateError(ctx, w, err, accountID, clusterName, queueClaimCreated, queueURL)
 	}
 	return candidate, nil
+}
+
+func (h *ClusterHandler) handleClusterUpdateError(
+	ctx context.Context, w http.ResponseWriter, err error,
+	accountID, clusterName string, queueClaimCreated bool, queueURL string,
+) error {
+	if queueClaimCreated {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterCreateCleanupTimeout)
+		defer cancel()
+		if releaseErr := h.db.ReleaseSpotTerminationQueue(cleanupCtx, queueURL, clusterName); releaseErr != nil {
+			h.logger.Warn("failed to release Spot termination handler queue claim after cluster update failure", "error", releaseErr, "account_id", accountID, "cluster_name", clusterName)
+		}
+	}
+	if seaplanedb.IsConflict(err) {
+		return err
+	}
+	if seaplanedb.IsNotFound(err) {
+		writeAPIError(w, ErrClusterUpdateNotFound, h.logger)
+		return errResponded
+	}
+	if seaplanedb.IsInvalid(err) {
+		writeAPIError(w, ErrClusterValidation.WithErrors(storageValidationErrors(err)), h.logger)
+		return errResponded
+	}
+	h.logger.Error("failed to update cluster", "error", err, "account_id", accountID, "cluster_name", clusterName)
+	writeAPIError(w, ErrClusterUpdateFailed, h.logger)
+	return errResponded
 }
 
 func requestedTerminationHandlerQueue(aws *public.AWSPlatformSpec) (queueURL, region string) {
