@@ -136,7 +136,7 @@ help:
 	@echo "  verify-mod           Verify go.mod tidiness"
 	@echo ""
 	@echo "Code Generation:"
-	@echo "  manifests            Generate CRD manifests (controller-gen + CEL strip)"
+	@echo "  manifests            Generate CRD manifests (controller-gen + validation overrides)"
 	@echo "  generate             Run all code generators in one pass"
 	@echo "  generate-deepcopy    Generate deepcopy methods only"
 	@echo "  verify               Fail if any generated output is out of date"
@@ -370,11 +370,11 @@ deps:
 # ── Code Generation ──────────────────────────────────────────────────────
 
 CRD_VARIANTS     := $(abspath bin/crd-variants)
-CRD_BASES_DIR    := seaplane-operator/config/crd/bases
+CRD_BASES_DIR    := api/crds
 
 manifests: codegen-passthrough codegen-conversion $(CONTROLLER_GEN) build-api-codegen
-	cd seaplane-operator && $(CONTROLLER_GEN) crd:allowDangerousTypes=true paths="../api/v1alpha1" output:crd:dir=config/crd/bases
-	$(CRD_VARIANTS) --strip-passthrough-cel --api-dir api/v1alpha1 --crd-dir $(CRD_BASES_DIR)
+	cd seaplane-operator && $(CONTROLLER_GEN) crd:allowDangerousTypes=true paths="../api/v1alpha1" output:crd:dir=../api/crds
+	$(CRD_VARIANTS) --apply-validation-overrides --crd-dir $(CRD_BASES_DIR)
 
 generate-deepcopy: codegen-passthrough $(CONTROLLER_GEN)
 	$(CONTROLLER_GEN) object paths="./api/..."
@@ -479,7 +479,10 @@ verify-no-k8s-rbac:
 	if [ $$fail -ne 0 ]; then exit 1; fi; \
 	echo "verify-no-k8s-rbac: OK (no k8s RBAC / deploy scaffold present)"
 
-verify: verify-codegen verify-conversion verify-clientset verify-openapi verify-pathbind-draft verify-mod verify-no-k8s-rbac
+verify-manifests: manifests
+	git diff --exit-code $(CRD_BASES_DIR)
+
+verify: verify-codegen verify-conversion verify-manifests verify-clientset verify-openapi verify-pathbind-draft verify-mod verify-no-k8s-rbac
 
 CONVERSION_OUTPUT_DIR   ?= seaplane-api/pkg/conversion/v1alpha1
 CONVERSION_OUTPUT_PKG   ?= github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/conversion
