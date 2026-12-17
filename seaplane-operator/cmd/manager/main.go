@@ -217,6 +217,8 @@ func main() {
 		ECRMirror:                   ecrMirror,
 		ServiceImageContentSources:  serviceImageContentSources,
 		ProtectedRepositoryPrefixes: protectedPrefixes,
+		// AWS IAM login issuer; empty disables AWS IAM login.
+		AWSIAMLoginIssuerURL: os.Getenv("AWS_IAM_LOGIN_ISSUER_URL"),
 	}
 
 	eventRouter := controller.NewEventRouter()

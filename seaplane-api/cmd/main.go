@@ -13,6 +13,8 @@ import (
 	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clustertoken"
 	"github.com/spf13/cobra"
 
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/accountaccess"
@@ -95,6 +97,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("installer-role configuration failed: %w", err)
 	}
 	cfg.InstallerRole = installerRole
+	issuerURL := os.Getenv("AWS_IAM_LOGIN_ISSUER_URL")
+	signingKeyARN := os.Getenv("AWS_IAM_LOGIN_SIGNING_KEY_ARN")
+	if issuerURL != "" || signingKeyARN != "" {
+		cfg.Regional.LoginIssuer, err = clustertoken.NewIssuer(issuerURL, signingKeyARN, awsCfg.Region, kms.NewFromConfig(awsCfg))
+		if err != nil {
+			return fmt.Errorf("configure cluster token issuer: %w", err)
+		}
+	}
 	authorization, err := loadAuthorization(awsCfg)
 	if err != nil {
 		logger.Error("authorization startup failed", "error", err)

@@ -25,6 +25,8 @@ type ServiceSetFieldsHostedCluster struct {
 	AdditionalTrustBundle *corev1.LocalObjectReference `json:"additionalTrustBundle,omitempty"`
 	// AuditWebhook is service-set (platform-managed, hidden from API)
 	AuditWebhook *corev1.LocalObjectReference `json:"auditWebhook,omitempty"`
+	// Authentication is service-set (platform-managed, hidden from API)
+	Authentication string `json:"authentication,omitempty"`
 	// Azure is service-set (platform-managed, hidden from API)
 	Azure string `json:"azure,omitempty"`
 	// ClusterID is service-set (platform-managed, hidden from API)
@@ -113,6 +115,8 @@ type ServiceSetFields struct {
 	AccountID string `json:"accountId,omitempty"`
 	// Arch is service-set (platform-managed, hidden from API)
 	Arch string `json:"arch,omitempty"`
+	// Authentication is service-set (platform-managed, hidden from API)
+	Authentication *v1alpha1.ClusterAuthentication `json:"authentication,omitempty"`
 	// Azure is service-set (platform-managed, hidden from API)
 	Azure string `json:"azure,omitempty"`
 	// BaseDomain is service-set (platform-managed, hidden from API)

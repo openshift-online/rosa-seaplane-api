@@ -185,7 +185,7 @@ when { context.requestLabels.hasTag("Team") && context.requestLabels.getTag("Tea
 | OIDCConfigAdmin     | Create, Delete OIDCConfig                                                 |
 | DNSReservationAdmin | Create, Delete DNSReservation                                             |
 | LabelAdmin          | LabelResource, UnlabelResource, without implicit label read permission    |
-| AllActions          | The six customer groups, including LabelAdmin.                            |
+| AllActions          | The six customer groups plus ClusterAuthenticate.                         |
 
 ```cedar
 permit(principal, action in Seaplane::Action::"ReadOnly", resource);

@@ -82,6 +82,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	healthHandler := apphandlers.NewHealthHandler(logger)
 	infoHandler := apphandlers.NewInfoHandler(logger)
 	clusterHandler := apphandlers.NewClusterHandler(dbClient, cfg.Regional.OIDCIssuerBaseURL, cfg.Regional.DefaultClusterExpiration, authorization, logger,
+		apphandlers.WithLoginIssuer(cfg.Regional.LoginIssuer),
 		apphandlers.WithServiceImageContentSources(platformImageContentSources(cfg)),
 		apphandlers.WithUpgradeTestControls(os.Getenv("CLUSTER_UPGRADE_TEST_CONTROLS") == "true"),
 		apphandlers.WithRequireUpgradeChannel(os.Getenv("REQUIRE_UPGRADE_CHANNEL") == "true"),
@@ -207,6 +208,7 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 	clusterRouter.HandleFunc("", clusterHandler.List).Methods(http.MethodGet)
 	clusterRouter.HandleFunc("", clusterHandler.Create).Methods(http.MethodPost)
 	clusterRouter.HandleFunc("/{id}", clusterHandler.Get).Methods(http.MethodGet)
+	clusterRouter.HandleFunc("/{id}/token", clusterHandler.Token).Methods(http.MethodPost)
 	clusterRouter.HandleFunc("/{id}/labels", clusterHandler.Labels).Methods(http.MethodGet, http.MethodPatch)
 	clusterRouter.HandleFunc("/{id}/image_mirrors", clusterHandler.ListImageMirrors).Methods(http.MethodGet)
 	clusterRouter.HandleFunc("/{id}/image_mirrors", clusterHandler.CreateImageMirror).Methods(http.MethodPost)

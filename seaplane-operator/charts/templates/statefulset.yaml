@@ -73,6 +73,10 @@ spec:
             - name: CONTROL_PLANE_OPERATOR_IMAGE
               value: {{ .Values.controlPlaneOperatorImage | quote }}
             {{- end }}
+            {{- if .Values.awsIAMLogin.issuerURL }}
+            - name: AWS_IAM_LOGIN_ISSUER_URL
+              value: {{ .Values.awsIAMLogin.issuerURL | quote }}
+            {{- end }}
             {{- if .Values.ecrMirror.enabled }}
             - name: ECR_MIRROR_ENABLED
               value: "true"

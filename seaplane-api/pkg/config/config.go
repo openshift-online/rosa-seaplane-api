@@ -3,7 +3,9 @@ package config
 import (
 	"time"
 
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clustertoken"
 	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
+
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
@@ -37,6 +39,7 @@ type DBConfig struct {
 }
 
 type RegionalConfig struct {
+	LoginIssuer              *clustertoken.Issuer
 	OIDCIssuerBaseURL        string
 	DefaultClusterExpiration time.Duration
 	// AWSRegion is the fixed service region used for authorization and logs.

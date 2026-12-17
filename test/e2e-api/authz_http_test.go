@@ -347,6 +347,9 @@ func TestAuthzHTTP(t *testing.T) {
 	t.Run("all resource operations and snapshot CAS", func(t *testing.T) {
 		authzResourceOperations(t, process, store)
 	})
+	t.Run("cluster token grants", func(t *testing.T) {
+		clusterTokenGrant(t, process, store)
+	})
 
 	t.Run("live grant edit revoke and frozen request", func(t *testing.T) {
 		authzLiveGrants(t, process, dynamoProxy, grants)

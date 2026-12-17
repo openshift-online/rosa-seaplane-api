@@ -21,6 +21,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/api"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clustertoken"
 	requestfeaturegate "github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
@@ -37,6 +38,7 @@ const clusterCreateCleanupTimeout = 5 * time.Second
 
 // ClusterHandler handles cluster-related HTTP requests
 type ClusterHandler struct {
+	loginIssuer              *clustertoken.Issuer
 	db                       *seaplanedb.Client
 	oidcIssuerBaseURL        string
 	defaultClusterExpiration time.Duration
@@ -366,6 +368,17 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 		return nil, &ErrClusterCreateNamespaceMismatch
 	}
 	errs := h.validator.ValidateCreate(&req.Spec, featureGateContext)
+	// The public type omits platform-managed authentication. Check the raw
+	// request so an explicit setting gets the same validation error as a PATCH
+	// rather than being dropped silently.
+	hostedCluster, _ := rawSpec["hostedCluster"].(map[string]any)
+	configuration, _ := hostedCluster["configuration"].(map[string]any)
+	if _, supplied := configuration["authentication"]; supplied {
+		errs = append(errs, &validation.ValidationError{
+			Field:  "spec.hostedCluster.configuration.authentication",
+			Reason: "field is platform-managed and cannot be set by customers",
+		})
+	}
 	errs = append(errs, validation.ValidateCustomerAWSTags(req.Spec.Tags, "spec.tags")...)
 	errs = append(errs, validation.ValidateClusterAWSTagBudget(req.Spec.Tags)...)
 	errs = append(errs, validation.ValidateEtcdBackupKMSKeyARN(req.Spec)...)

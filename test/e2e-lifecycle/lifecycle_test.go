@@ -59,6 +59,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
@@ -79,7 +80,10 @@ import (
 	awstest "github.com/openshift-online/rosa-seaplane-api/test/helpers/aws"
 	"github.com/openshift-online/rosa-seaplane-api/test/helpers/thanos"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -507,6 +511,65 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 			g.Expect(err).ToNot(HaveOccurred(), "TLS handshake should succeed for %s", hostPort)
 			g.Expect(conn.Close()).To(Succeed())
 		}, 2*time.Minute, 10*time.Second).Should(Succeed())
+	})
+
+	// Cross-cluster audience rejection and an unbound identity's lack of rights
+	// are covered against a real kube-apiserver by the operator's
+	// TestClusterTokenAcceptedByKubeAPIServer, without a second cluster.
+	It("lets the cluster creator log in with their AWS IAM identity", func() {
+		// Opt-in: the regional issuer and the platform-api chart that consumes
+		// it land separately, so an environment can legitimately be running a
+		// build that has the endpoint but no issuer configured. Set this once
+		// the chart bump is deployed.
+		if os.Getenv("E2E_AWS_IAM_LOGIN") == "" {
+			Skip("E2E_AWS_IAM_LOGIN is not set; the environment has no regional login issuer configured")
+		}
+		// End to end: the CLI exec plugin asks the Platform API for a token,
+		// the API signs it with the regional KMS key, and the hosted
+		// kube-apiserver verifies it against the JWKS it fetches from the
+		// regional issuer. Reaching the API at all proves that whole chain.
+		kubeconfigPath := filepath.Join(GinkgoT().TempDir(), "kubeconfig")
+		// The suite context has no deadline; a stalled CLI must not hang the run.
+		kubeconfigCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(kubeconfigCtx, rosaBin, "create", "kubeconfig",
+			"--cluster", clusterName, "--seaplane-url", baseURL,
+			"--profile", customerProfile, "--region", region)
+		cmd.Stderr = GinkgoWriter
+		kubeconfig, err := cmd.Output()
+		Expect(err).ToNot(HaveOccurred())
+
+		config, err := clientcmd.Load(kubeconfig)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(config.AuthInfos).To(HaveKey(clusterName))
+		credential := config.AuthInfos[clusterName].Exec
+		Expect(credential).ToNot(BeNil(), "the kubeconfig must use the exec credential plugin")
+		Expect(credential.Command).To(Equal("rosa"))
+		// The suite's binary is not on PATH as "rosa".
+		credential.Command = rosaBin
+		Expect(clientcmd.WriteToFile(*config, kubeconfigPath)).To(Succeed())
+
+		restConfig, err := clientcmd.NewDefaultClientConfig(*config, &clientcmd.ConfigOverrides{}).ClientConfig()
+		Expect(err).ToNot(HaveOccurred())
+		restConfig.Timeout = 30 * time.Second
+		kube, err := kubernetes.NewForConfig(restConfig)
+		Expect(err).ToNot(HaveOccurred())
+
+		By("authenticating as the creator's IAM identity")
+		var review *authv1.SelfSubjectReview
+		Eventually(func() error {
+			review, err = kube.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authv1.SelfSubjectReview{}, metav1.CreateOptions{})
+			return err
+		}, 2*time.Minute, 10*time.Second).Should(Succeed(),
+			"the hosted API server must accept the token and be able to fetch discovery and JWKS")
+		Expect(review.Status.UserInfo.Username).To(HavePrefix("aws:arn:aws:iam::"+accountID+":"),
+			"the creator should be mapped from the sub claim")
+		Expect(review.Status.UserInfo.Groups).To(ContainElement("system:cluster-admins"),
+			"the cluster creator should be an admin on day 1")
+
+		By("exercising the admin rights that mapping grants")
+		_, err = kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{Limit: 1})
+		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("publishes the hcp:hostedcluster_available metric for this cluster", func() {

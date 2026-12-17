@@ -20,6 +20,7 @@ const (
 	UnlabelResource          Action = "UnlabelResource"
 	ListClusters             Action = "ListClusters"
 	DescribeCluster          Action = "DescribeCluster"
+	ClusterAuthenticate      Action = "ClusterAuthenticate"
 	CreateCluster            Action = "CreateCluster"
 	UpdateCluster            Action = "UpdateCluster"
 	UpdateClusterConfig      Action = "UpdateClusterConfig"

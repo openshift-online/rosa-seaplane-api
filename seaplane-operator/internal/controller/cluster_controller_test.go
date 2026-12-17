@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -595,6 +596,56 @@ var _ = Describe("Cluster Controller", func() {
 			Expect(fd.applyCount).To(Equal(7))
 			Expect(fd.readCount).To(Equal(1))
 			Expect(fd.reads[0].Spec.TargetItem.Name).To(Equal(render.HostedClusterName(resource)))
+		})
+
+		It("should render AWS IAM login from the operator's regional issuer", func() {
+			resource := newTestCluster(clusterName)
+			Expect(createTestClusterWithReservation(ctx, resource)).To(Succeed())
+			placement := &seaplanev1alpha1.Placement{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      clusterName + ".placement",
+					Namespace: testNS,
+					Labels:    map[string]string{clusterUIDLabel: string(resource.UID)},
+				},
+				Spec: seaplanev1alpha1.PlacementSpec{ClusterName: clusterName, ManagementCluster: "mc01", HCPSlot: 1},
+			}
+			Expect(k8sClient.Create(ctx, placement)).To(Succeed())
+			placement.Status.Phase = seaplanev1alpha1.PlacementPhaseBound
+			Expect(k8sClient.Status().Update(ctx, placement)).To(Succeed())
+
+			hostedClusterDesire := func(issuerURL string) string {
+				fd := &fakeDynamo{}
+				reconciler := &ClusterReconciler{
+					Client: k8sClient,
+					Scheme: k8sClient.Scheme(),
+					Dynamo: fd,
+					RegionalConfig: render.RegionalConfig{BaseDomainSuffix: "example.com", AWSRegion: "us-east-1",
+						AWSIAMLoginIssuerURL: issuerURL},
+					PreflightPolicy: nonBlockingTestPreflightPolicy(),
+				}
+				for range 2 { // finalizer, then desires
+					_, err := reconciler.Reconcile(ctx, reconcile.Request{
+						NamespacedName: types.NamespacedName{Namespace: testNS, Name: clusterName},
+					})
+					Expect(err).NotTo(HaveOccurred())
+				}
+				for _, desire := range fd.applies {
+					if apply := desire.Spec.ServerSideApply; apply != nil && apply.KubeContent != nil &&
+						strings.Contains(string(apply.KubeContent.Raw), `"kind":"HostedCluster"`) {
+						return string(apply.KubeContent.Raw)
+					}
+				}
+				Fail("no HostedCluster desire was written")
+				return ""
+			}
+
+			manifest := hostedClusterDesire("https://regional.cloudfront.net")
+			Expect(manifest).To(ContainSubstring(`"issuerURL":"https://regional.cloudfront.net"`))
+			Expect(manifest).To(ContainSubstring(`"rosa:cluster:` + string(resource.UID) + `"`))
+
+			// The issuer is operator configuration, so changing it reconciles
+			// onto the existing cluster.
+			Expect(hostedClusterDesire("https://moved.cloudfront.net")).To(ContainSubstring(`"issuerURL":"https://moved.cloudfront.net"`))
 		})
 
 		It("should create DynamoDB desires including the OIDC signing key ExternalSecret when OidcConfigID is set", func() {
