@@ -243,4 +243,84 @@ func TestApplyValidationOverridesDir_AndErrors(t *testing.T) {
 	if err := applySingleOverride(root, ValidationOverride{FieldPath: "spec", ReplaceCEL: map[string]string{"missing": "true"}}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected unmatched CEL error, got %v", err)
 	}
+
+	// Exercise the full override + atomic rewrite pipeline across every override field.
+	const testKind = "TestOverrideWidget"
+	LifecycleValidationOverrides[testKind] = []ValidationOverride{
+		{
+			FieldPath:      "spec.name",
+			Required:       ptr(false),
+			Nullable:       ptr(true),
+			ClearDefault:   true,
+			ClearMinLength: true,
+			Enum:           []string{"", "a", "b"},
+		},
+		{
+			FieldPath:    "spec.count",
+			Required:     ptr(true),
+			ClearMinimum: true,
+			AnyOf: []apiextensionsv1.JSONSchemaProps{
+				{Enum: []apiextensionsv1.JSON{{Raw: []byte("0")}}},
+				{Minimum: ptr(8.0)},
+			},
+		},
+		{
+			FieldPath: "spec.items",
+			MaxItems:  ptr(int64(10)),
+			ReplaceCEL: map[string]string{
+				"size(self) > 0": "size(self) >= 0",
+				"true":           "",
+			},
+			AddCEL: []apiextensionsv1.ValidationRule{{Rule: "size(self) <= 10", Message: "max 10"}},
+		},
+	}
+	defer delete(LifecycleValidationOverrides, testKind)
+
+	widgetYAML := `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: testoverridewidgets.seaplane.io
+spec:
+  group: seaplane.io
+  names:
+    kind: TestOverrideWidget
+    listKind: TestOverrideWidgetList
+    plural: testoverridewidgets
+    singular: testoverridewidget
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  default: "a"
+                  minLength: 1
+                count:
+                  type: integer
+                  minimum: 8
+                items:
+                  type: array
+                  items:
+                    type: string
+                  x-kubernetes-validations:
+                    - rule: "size(self) > 0"
+                    - rule: "true"
+`
+	ovDir := t.TempDir()
+	ovPath := filepath.Join(ovDir, "widget.yaml")
+	if err := os.WriteFile(ovPath, []byte(widgetYAML), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyValidationOverridesDir(context.Background(), ovDir); err != nil {
+		t.Fatalf("ApplyValidationOverridesDir on widget CRD failed: %v", err)
+	}
 }
