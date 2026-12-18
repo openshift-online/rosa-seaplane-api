@@ -3,9 +3,9 @@ package handlers
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -103,7 +103,7 @@ func TestClusterToken(t *testing.T) {
 		keyARN    = "arn:aws:kms:us-east-1:123456789012:key/4610b27e-cf07-4a18-b1a1-7e8f52e95701"
 		clusterID = "8f14e45f-ceea-467a-9575-4a5f2b1c3d4e"
 	)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestClusterToken(t *testing.T) {
 					return nil, tc.signErr
 				}
 				digest := sha256.Sum256(in.Message)
-				signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+				signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 				return &kms.SignOutput{Signature: signature}, err
 			})
 			var opts []ClusterHandlerOption
