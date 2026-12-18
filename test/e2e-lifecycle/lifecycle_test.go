@@ -537,13 +537,6 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 	// are covered against a real kube-apiserver by the operator's
 	// TestClusterTokenAcceptedByKubeAPIServer, without a second cluster.
 	It("lets the cluster creator log in with their AWS IAM identity", func() {
-		// Opt-in: the regional issuer and the platform-api chart that consumes
-		// it land separately, so an environment can legitimately be running a
-		// build that has the endpoint but no issuer configured. Set this once
-		// the chart bump is deployed.
-		if os.Getenv("E2E_AWS_IAM_LOGIN") == "" {
-			Skip("E2E_AWS_IAM_LOGIN is not set; the environment has no regional login issuer configured")
-		}
 		// End to end: the CLI exec plugin asks the Platform API for a token,
 		// the API signs it with the regional KMS key, and the hosted
 		// kube-apiserver verifies it against the JWKS it fetches from the
