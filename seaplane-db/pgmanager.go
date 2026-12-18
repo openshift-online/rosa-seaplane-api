@@ -3,6 +3,7 @@ package seaplanedb
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/reader"
 	pgschema "github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/schema"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/validator"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -49,6 +51,12 @@ type Options struct {
 	SlowQueryThreshold     time.Duration
 	SlowQueryLogger        *slog.Logger
 	HealthProbeBindAddress string
+	// ValidationCRDs enables in-process OpenAPI + CEL validation on every write
+	// using the CRD YAML files in this filesystem. Nil disables validation.
+	ValidationCRDs fs.FS
+	// ValidationExcludedGVKs lists GVKs intentionally exempt from CRD validation
+	// (e.g. rendered HyperShift objects, internal operator types, or temporary ConfigMaps).
+	ValidationExcludedGVKs []schema.GroupVersionKind
 }
 
 // NewManager creates a controller-runtime Manager backed by PostgreSQL.
@@ -97,12 +105,19 @@ func NewManager(opts Options) (manager.Manager, error) {
 	}
 	migrationConn.Release()
 
+	validators, err := loadValidators(ctx, opts)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("pgruntime: load validation CRDs: %w", err)
+	}
+
 	restMapper := buildRESTMapper(opts.Scheme)
 
 	pgclient := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: restMapper,
+		validators: validators,
 	}
 
 	pgcache := &pgCache{
@@ -375,13 +390,34 @@ func NewClient(opts Options) (client.Client, func(), error) {
 	}
 	migrationConn.Release()
 
+	validators, err := loadValidators(ctx, opts)
+	if err != nil {
+		pool.Close()
+		return nil, nil, fmt.Errorf("pgruntime: load validation CRDs: %w", err)
+	}
+
 	c := &pgClient{
 		scheme:     opts.Scheme,
 		pool:       pool,
 		restMapper: buildRESTMapper(opts.Scheme),
+		validators: validators,
 	}
 
 	return c, pool.Close, nil
+}
+
+func loadValidators(ctx context.Context, opts Options) (*validator.Set, error) {
+	if opts.ValidationCRDs == nil {
+		return nil, nil
+	}
+	set, err := validator.LoadFS(ctx, opts.ValidationCRDs, opts.ValidationExcludedGVKs, opts.Logger.WithName("validator"))
+	if err != nil {
+		return nil, err
+	}
+	if err := set.VerifyScheme(opts.Scheme); err != nil {
+		return nil, err
+	}
+	return set, nil
 }
 
 var _ manager.Manager = (*pgManager)(nil)

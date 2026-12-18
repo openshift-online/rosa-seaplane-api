@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/model"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/reader"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/validator"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-db/internal/writer"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -27,6 +28,7 @@ type pgClient struct {
 	scheme     *runtime.Scheme
 	pool       *pgxpool.Pool
 	restMapper meta.RESTMapper
+	validators *validator.Set
 }
 
 func (c *pgClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -149,6 +151,10 @@ func (c *pgClient) Create(ctx context.Context, obj client.Object, opts ...client
 
 	ns, name := obj.GetNamespace(), obj.GetName()
 
+	if err := c.validateCreate(ctx, gvk, ns, name, spec, status, metadata); err != nil {
+		return err
+	}
+
 	poolConn, err := c.pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -231,6 +237,9 @@ func (c *pgClient) Update(ctx context.Context, obj client.Object, opts ...client
 		return apierrors.NewConflict(groupResource(gvk), name,
 			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
 	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
 
 	newSpec, err := extractSpec(obj)
 	if err != nil {
@@ -244,6 +253,10 @@ func (c *pgClient) Update(ctx context.Context, obj client.Object, opts ...client
 
 	metadata, err := extractMetadata(obj)
 	if err != nil {
+		return err
+	}
+
+	if err := c.validateUpdate(ctx, gvk, ns, name, current, newSpec, current.Status, metadata); err != nil {
 		return err
 	}
 
@@ -306,41 +319,32 @@ func (c *pgClient) Delete(ctx context.Context, obj client.Object, opts ...client
 		return fmt.Errorf("parse UID: %w", err)
 	}
 
-	var spec, status, metadata json.RawMessage
-	var existingDeletionTimestamp *time.Time
-	if expectedVersion == 0 {
-		current, err := readCurrentResource(ctx, conn, gvkStr, ns, name)
-		if err != nil {
-			return err
-		}
-		if current == nil {
-			return apierrors.NewNotFound(groupResource(gvk), name)
-		}
-		if expectedUID != nil && current.UID != *expectedUID {
-			return apierrors.NewConflict(groupResource(gvk), name,
-				fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
-		}
-		expectedVersion = current.ObjectVersion
-		expectedUID = &current.UID
-		spec = current.Spec
-		status = current.Status
-		metadata = current.Metadata
-		existingDeletionTimestamp = current.DeletionTimestamp
-	} else {
-		spec, status, err = extractSpecStatus(obj)
-		if err != nil {
-			return err
-		}
-		metadata, err = extractMetadata(obj)
-		if err != nil {
-			return err
-		}
-		if expectedUID == nil {
-			return apierrors.NewBadRequest("metadata.uid is required when deleting with resourceVersion")
-		}
+	if expectedVersion > 0 && expectedUID == nil {
+		return apierrors.NewBadRequest("metadata.uid is required when deleting with resourceVersion")
 	}
 
-	deletionTS := existingDeletionTimestamp
+	// Always read and preserve the stored payload so Delete is strictly
+	// mark-only and cannot persist caller mutations while bypassing validation.
+	current, err := readCurrentResource(ctx, conn, gvkStr, ns, name)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return apierrors.NewNotFound(groupResource(gvk), name)
+	}
+	if expectedUID != nil && current.UID != *expectedUID {
+		return apierrors.NewConflict(groupResource(gvk), name,
+			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
+	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
+	if expectedVersion == 0 {
+		expectedVersion = current.ObjectVersion
+		expectedUID = &current.UID
+	}
+
+	deletionTS := current.DeletionTimestamp
 	if deletionTS == nil {
 		now := time.Now()
 		deletionTS = &now
@@ -351,9 +355,9 @@ func (c *pgClient) Delete(ctx context.Context, obj client.Object, opts ...client
 		GVK:               gvkStr,
 		Namespace:         ns,
 		Name:              name,
-		Spec:              spec,
-		Status:            status,
-		Metadata:          metadata,
+		Spec:              current.Spec,
+		Status:            current.Status,
+		Metadata:          current.Metadata,
 		DeletionTimestamp: deletionTS,
 		ExpectedVersion:   expectedVersion,
 		ExpectedUID:       expectedUID,
@@ -466,6 +470,26 @@ func (sw *pgStatusWriter) Update(ctx context.Context, obj client.Object, opts ..
 	}
 	defer poolConn.Release()
 	conn := poolConn.Conn()
+
+	current, rErr := readCurrentResource(ctx, conn, gvkStr, ns, name)
+	if rErr != nil {
+		return rErr
+	}
+	if current == nil {
+		return apierrors.NewNotFound(groupResource(gvk), name)
+	}
+	if current.UID != *expectedUID {
+		return apierrors.NewConflict(groupResource(gvk), name,
+			fmt.Errorf("object UID changed from %s to %s", *expectedUID, current.UID))
+	}
+	if expectedVersion > 0 && current.ObjectVersion != expectedVersion {
+		return apierrors.NewConflict(groupResource(gvk), name, writer.ErrConflict)
+	}
+	if sw.c.validators != nil {
+		if vErr := sw.c.validateUpdate(ctx, gvk, ns, name, current, current.Spec, status, current.Metadata); vErr != nil {
+			return vErr
+		}
+	}
 
 	w := writer.New(conn, nil)
 	result, err := w.WriteStatus(ctx, model.StatusWriteRequest{
@@ -678,6 +702,57 @@ func buildListFilter(listOpts client.ListOptions) (*reader.ListFilter, error) {
 		return nil, nil
 	}
 	return &f, nil
+}
+
+func (c *pgClient) validateCreate(
+	ctx context.Context, gvk schema.GroupVersionKind, ns, name string,
+	spec, status, metadata json.RawMessage,
+) error {
+	if c.validators == nil {
+		return nil
+	}
+	candidateJSON, err := validator.AssembleObjectJSON(gvk, ns, name, "", 0, spec, status, metadata, nil, nil)
+	if err != nil {
+		return apierrors.NewInternalError(err)
+	}
+	if err := c.validators.Validate(ctx, gvk, candidateJSON, nil); err != nil {
+		return mapValidationError(err, gvk, name)
+	}
+	return nil
+}
+
+func (c *pgClient) validateUpdate(
+	ctx context.Context, gvk schema.GroupVersionKind, ns, name string,
+	current *model.Resource, newSpec, newStatus, newMeta json.RawMessage,
+) error {
+	if c.validators == nil {
+		return nil
+	}
+	if validator.IsFinalizerOnlyRemoval(current.DeletionTimestamp, current.Spec, newSpec, current.Metadata, newMeta) {
+		return nil
+	}
+	candidateJSON, err := assembleResourceJSON(gvk, ns, name, current, newSpec, newStatus, newMeta)
+	if err != nil {
+		return apierrors.NewInternalError(err)
+	}
+	oldJSON, err := assembleResourceJSON(gvk, ns, name, current, current.Spec, current.Status, current.Metadata)
+	if err != nil {
+		return apierrors.NewInternalError(err)
+	}
+	if err := c.validators.Validate(ctx, gvk, candidateJSON, oldJSON); err != nil {
+		return mapValidationError(err, gvk, name)
+	}
+	return nil
+}
+
+func assembleResourceJSON(
+	gvk schema.GroupVersionKind, ns, name string, current *model.Resource,
+	spec, status, meta json.RawMessage,
+) ([]byte, error) {
+	return validator.AssembleObjectJSON(
+		gvk, ns, name, current.UID.String(), current.ObjectVersion,
+		spec, status, meta, current.DeletionTimestamp, &current.CreatedAt,
+	)
 }
 
 var _ client.Client = (*pgClient)(nil)
