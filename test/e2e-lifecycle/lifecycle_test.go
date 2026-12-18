@@ -557,9 +557,18 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		Expect(config.AuthInfos).To(HaveKey(clusterName))
 		credential := config.AuthInfos[clusterName].Exec
 		Expect(credential).ToNot(BeNil(), "the kubeconfig must use the exec credential plugin")
-		Expect(credential.Command).To(Equal("rosa"))
-		// The suite's binary is not on PATH as "rosa".
-		credential.Command = rosaBin
+		if credential.Command == "rosa" {
+			// Older CLI builds rely on PATH. Use the suite's binary for those builds.
+			credential.Command, err = filepath.Abs(cmd.Path)
+			Expect(err).ToNot(HaveOccurred())
+		} else {
+			Expect(filepath.IsAbs(credential.Command)).To(BeTrue(), "the exec command must be an absolute path")
+			generator, err := os.Stat(cmd.Path)
+			Expect(err).ToNot(HaveOccurred())
+			plugin, err := os.Stat(credential.Command)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.SameFile(generator, plugin)).To(BeTrue(), "the exec plugin must use the binary that generated the kubeconfig")
+		}
 		Expect(clientcmd.WriteToFile(*config, kubeconfigPath)).To(Succeed())
 
 		restConfig, err := clientcmd.NewDefaultClientConfig(*config, &clientcmd.ConfigOverrides{}).ClientConfig()
