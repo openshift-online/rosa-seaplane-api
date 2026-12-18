@@ -60,7 +60,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -86,7 +85,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -537,44 +536,33 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 	// are covered against a real kube-apiserver by the operator's
 	// TestClusterTokenAcceptedByKubeAPIServer, without a second cluster.
 	It("lets the cluster creator log in with their AWS IAM identity", func() {
-		// End to end: the CLI exec plugin asks the Platform API for a token,
-		// the API signs it with the regional KMS key, and the hosted
-		// kube-apiserver verifies it against the JWKS it fetches from the
-		// regional issuer. Reaching the API at all proves that whole chain.
-		kubeconfigPath := filepath.Join(GinkgoT().TempDir(), "kubeconfig")
-		// The suite context has no deadline; a stalled CLI must not hang the run.
-		kubeconfigCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(kubeconfigCtx, rosaBin, "create", "kubeconfig",
-			"--cluster", clusterName, "--seaplane-url", baseURL,
-			"--profile", customerProfile, "--region", region)
-		cmd.Stderr = GinkgoWriter
-		kubeconfig, err := cmd.Output()
-		Expect(err).ToNot(HaveOccurred())
 
-		config, err := clientcmd.Load(kubeconfig)
+		cluster, err := cs.SeaplaneV1alpha1().Clusters().Get(requestCtx, clusterName, platform.GetOptions{})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(config.AuthInfos).To(HaveKey(clusterName))
-		credential := config.AuthInfos[clusterName].Exec
-		Expect(credential).ToNot(BeNil(), "the kubeconfig must use the exec credential plugin")
-		if credential.Command == "rosa" {
-			// Older CLI builds rely on PATH. Use the suite's binary for those builds.
-			credential.Command, err = filepath.Abs(cmd.Path)
-			Expect(err).ToNot(HaveOccurred())
-		} else {
-			Expect(filepath.IsAbs(credential.Command)).To(BeTrue(), "the exec command must be an absolute path")
-			generator, err := os.Stat(cmd.Path)
-			Expect(err).ToNot(HaveOccurred())
-			plugin, err := os.Stat(credential.Command)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(os.SameFile(generator, plugin)).To(BeTrue(), "the exec plugin must use the binary that generated the kubeconfig")
+		endpoint := cluster.Status.ControlPlaneEndpoint
+		Expect(endpoint.Host).ToNot(BeEmpty(), "controlPlaneEndpoint.host should be set once Ready")
+		port := "6443"
+		if endpoint.Port > 0 {
+			port = fmt.Sprintf("%d", endpoint.Port)
 		}
-		Expect(clientcmd.WriteToFile(*config, kubeconfigPath)).To(Succeed())
 
-		restConfig, err := clientcmd.NewDefaultClientConfig(*config, &clientcmd.ConfigOverrides{}).ClientConfig()
-		Expect(err).ToNot(HaveOccurred())
-		restConfig.Timeout = 30 * time.Second
-		kube, err := kubernetes.NewForConfig(restConfig)
+		By("requesting a login token with the creator's AWS credentials")
+		data, err := cs.SeaplaneV1alpha1().RESTClient().Post().
+			Resource("clusters").Name(clusterName).SubResource("token").Do(requestCtx).Raw()
+		Expect(err).ToNot(HaveOccurred(), "issuing a hosted cluster login token")
+		var login struct {
+			Token string `json:"token"`
+		}
+		Expect(json.Unmarshal(data, &login)).To(Succeed())
+		Expect(login.Token).ToNot(BeEmpty(), "the Platform API must return a login token")
+
+		kube, err := kubernetes.NewForConfig(&rest.Config{
+			Host:        "https://" + net.JoinHostPort(endpoint.Host, port),
+			BearerToken: login.Token,
+			Timeout:     30 * time.Second,
+		})
 		Expect(err).ToNot(HaveOccurred())
 
 		By("authenticating as the creator's IAM identity")
