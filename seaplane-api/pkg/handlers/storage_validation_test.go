@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -9,14 +10,18 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gorilla/mux"
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestStorageValidationErrorMapping(t *testing.T) {
@@ -119,5 +124,76 @@ func TestHandleClusterUpdateError(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestHandlers_StorageValidationInvalidResponses(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := seaplanev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	invErr := apierrors.NewInvalid(
+		schema.GroupKind{Group: "seaplane.io", Kind: "Resource"},
+		"demo",
+		field.ErrorList{field.Invalid(field.NewPath("spec"), "", "invalid value")},
+	)
+	targetAccount := "999999999999"
+	existingAFG := &seaplanev1alpha1.AccountFeatureGate{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace:       seaplanedb.AccountNamespace(targetAccount),
+			Name:            "features",
+			ResourceVersion: "1",
+			Labels:          map[string]string{seaplanev1alpha1.AccountIDLabel: targetAccount},
+		},
+		Spec: seaplanev1alpha1.AccountFeatureGateSpec{AccountID: targetAccount},
+	}
+	fc := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(existingAFG).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				return invErr
+			},
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				return invErr
+			},
+		}).Build()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db := seaplanedb.NewClientFrom(fc, logger)
+
+	// AccountFeatureGateAdminHandler Create + Update -> 400.
+	afgH := NewAccountFeatureGateAdminHandler(db, testAccountID, clusterAuthorizer(t, manageAccountFeatureGatePermit), logger)
+	afgReq := func(method, body string) *http.Request {
+		r := httptest.NewRequest(method, "/api/v0/account_feature_gates/"+targetAccount, bytes.NewBufferString(body)).WithContext(testContext(testAccountID))
+		return mux.SetURLVars(r, map[string]string{"accountID": targetAccount})
+	}
+	rec := httptest.NewRecorder()
+	afgH.Create(rec, afgReq(http.MethodPost, `{"metadata":{"name":"features"},"spec":{"featureGates":{"ExampleGate":true}}}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("AFG Create status = %d, want 400", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	afgH.Update(rec, afgReq(http.MethodPut, `{"metadata":{"name":"features"},"spec":{"featureSet":"TechPreviewNoUpgrade"}}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("AFG Update status = %d, want 400", rec.Code)
+	}
+
+	// DNSReservationHandler Create -> 400.
+	dnsH := NewDNSReservationHandler(db, clusterAuthorizer(t, lifecyclePermit), logger)
+	dnsReq := httptest.NewRequest(http.MethodPost, "/api/v0/dns_reservations", bytes.NewBufferString(`{"metadata":{"name":"zone-a"}}`)).WithContext(testContext(dnsReservationTestAccountID))
+	rec = httptest.NewRecorder()
+	dnsH.Create(rec, dnsReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("DNS Create status = %d, want 400", rec.Code)
+	}
+
+	// OidcConfigHandler Create -> 400.
+	oidcH := NewOidcConfigHandler(db, testOidcIssuerBaseURL, clusterAuthorizer(t, lifecyclePermit), logger)
+	oidcReq := httptest.NewRequest(http.MethodPost, "/api/v0/oidc_configs", bytes.NewBufferString(`{"metadata":{"name":"my-oidc"},"spec":{"managed":true}}`)).WithContext(testContext(testAccountID))
+	rec = httptest.NewRecorder()
+	oidcH.Create(rec, oidcReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("OidcConfig Create status = %d, want 400", rec.Code)
 	}
 }
