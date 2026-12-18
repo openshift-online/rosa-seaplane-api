@@ -16,7 +16,7 @@ limitations under the License.
 
 // Lifecycle E2E - the core rosa-seaplane acceptance test.
 //
-// Provisions its own hosted cluster from scratch through the platform API (Go
+// Provisions its own hosted cluster from scratch through the Seaplane API (Go
 // clientset), using the rosa CLI for the customer-account AWS prerequisites,
 // and asserts the live-cluster behaviours nothing else covers: DNS reservation,
 // managed ingress DNS + DNS01 serving cert, KAS reachability, lifecycle alert
@@ -27,7 +27,7 @@ limitations under the License.
 //
 // Required environment variables:
 //
-//	E2E_BASE_URL / BASE_URL   - platform API base URL (seaplane URL)
+//	E2E_BASE_URL / BASE_URL   - Seaplane API base URL
 //	ROSA_CLI_BIN              - path to the built rosa binary (the ci/e2e run
 //	                            script builds it; set it for local runs)
 //	CUSTOMER_AWS_PROFILE      - AWS profile for customer-account operations
@@ -560,7 +560,7 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		}
 		Expect(json.NewDecoder(body).Decode(&login)).To(Succeed())
 		if login.Token == "" {
-			Fail("the Platform API returned an empty login token")
+			Fail("the Seaplane API returned an empty login token")
 		}
 
 		kube, err := kubernetes.NewForConfig(&rest.Config{
