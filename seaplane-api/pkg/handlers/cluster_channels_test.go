@@ -15,72 +15,10 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/featuregate"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
-	hypershift "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-func TestClusterInstallWithoutChannelForLifecycleE2E(t *testing.T) {
-	const name = "e2e-lifecycle-long-12345678"
-	const image = "quay.io/openshift-release-dev/ocp-release:5.1.0-ec.2-multi"
-	ctx := testContext(testAccountID)
-	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(testReadyOidcConfig(testOidcConfigID, testAccountID, testOidcConfigIssuerURL)).Build()
-	if err := db.Delete(ctx, testInstallChannel()); err != nil {
-		t.Fatal(err)
-	}
-	logger := slog.Default()
-	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
-	// The lifecycle suite's SDK request supplies a release image and omits spec.channel.
-	request := public.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: public.ClusterSpec{
-			DNSReservationID: testDNSReservationUID,
-			OidcConfigID:     testOidcConfigID,
-			HostedCluster: public.HostedClusterSpecPassthrough{
-				Release: hypershift.Release{Image: image},
-			},
-		},
-	}
-	body, err := json.Marshal(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := httptest.NewRecorder()
-	h.Create(response, httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body)).WithContext(ctx))
-	if response.Code != http.StatusCreated {
-		t.Fatalf("create returned %d, want %d: %s", response.Code, http.StatusCreated, response.Body)
-	}
-	var stored v1.Cluster
-	if err := db.Get(ctx, client.ObjectKey{Namespace: "account-" + testAccountID, Name: name}, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Spec.Channel != "" || stored.Spec.HostedCluster.Release.Image != image {
-		t.Fatalf("stored channel = %q, image = %q, want an empty channel and %q", stored.Spec.Channel, stored.Spec.HostedCluster.Release.Image, image)
-	}
-
-	const patchedImage = "example.test/release:updated"
-	assertHandlerStatus(t, http.StatusOK, http.MethodPatch, "/api/v0/clusters/"+name,
-		`{"spec":{"hostedCluster":{"release":{"image":"`+patchedImage+`"}}}}`, map[string]string{"id": name}, testAccountID, h.Update)
-	if err := db.Get(ctx, client.ObjectKeyFromObject(&stored), &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Spec.Channel != "" || stored.Spec.HostedCluster.Release.Image != patchedImage {
-		t.Fatalf("patched channel = %q, image = %q, want an empty channel and %q", stored.Spec.Channel, stored.Spec.HostedCluster.Release.Image, patchedImage)
-	}
-}
-
-func TestLegacyClusterCreatesWithoutReleaseImage(t *testing.T) {
-	db := newClusterTestClientBuilder(newTestScheme()).WithObjects(testReadyOidcConfig(testOidcConfigID, testAccountID, testOidcConfigIssuerURL)).Build()
-	logger := slog.Default()
-	h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
-	assertHandlerStatus(t, http.StatusCreated, http.MethodPost, "/api/v0/clusters",
-		`{"metadata":{"name":"oidc-fixture"},"spec":{"oidcConfigId":"`+testOidcConfigID+`","hostedCluster":{"release":{"image":""},"networking":{},"platform":{"type":"AWS"}}}}`,
-		nil, testAccountID, h.Create)
-	assertHandlerStatus(t, http.StatusCreated, http.MethodPost, "/api/v0/clusters",
-		`{"metadata":{"name":"authz-fixture"},"spec":{"properties":{"state":"created"}}}`,
-		nil, testAccountID, h.Create)
-}
 
 func TestClusterChannelsListAndInstall(t *testing.T) {
 	channel := &v1.Channel{
@@ -127,6 +65,8 @@ func TestClusterChannelsListAndInstall(t *testing.T) {
 		cause                metav1.CauseType
 	}{
 		{name: "default", channel: channel.Name, want: http.StatusCreated},
+		{name: "no-channel", want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelRequired"},
+		{name: "image-only", image: "example.test/other:1", want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelRequired"},
 		{name: "raw-image", channel: channel.Name, image: "example.test/other:1", want: http.StatusUnprocessableEntity, field: "spec.hostedCluster.release.image", cause: "UpgradeControlGrantRequired"},
 		{name: "missing-target", channel: missing.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelNoDefault"},
 		{name: "closed", channel: closed.Name, want: http.StatusUnprocessableEntity, field: "spec.channel", cause: "ChannelInstallsClosed"},

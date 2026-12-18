@@ -62,30 +62,23 @@ var _ = Describe("AccountFeatureGate API", Ordered, Label("accountfeaturegate"),
 		customerClient.CallerARN = stsCallerARN(customerProfile)
 		customerClient.AWSProfile = customerProfile
 		adminAccountPath = accountFeatureGatePath + customerAccountID
+	})
 
-		// The customer account is a disposable E2E account. Remove a stale
-		// configuration so the create test starts from the implicit Default state.
-		response, err := platformClient.Delete(adminAccountPath, platformAccountID)
+	It("verifies customer read access and exercises admin CRUD on unconfigured accounts", func() {
+		// Parallel suites may depend on the customer's PrivateUpgradeChannels
+		// grant. Only exercise destructive CRUD on an unconfigured account.
+		existing, err := platformClient.Get(adminAccountPath, platformAccountID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect([]int{http.StatusNoContent, http.StatusNotFound}).To(ContainElement(response.StatusCode),
-			"unexpected cleanup status: %d", response.StatusCode)
-	})
-
-	AfterAll(func() {
-		if platformClient == nil || adminAccountPath == "" {
+		if existing.StatusCode == http.StatusOK {
+			By("checking the existing feature gates without disturbing parallel suites")
+			response, err := customerClient.Get("/api/v0/feature_gate", customerAccountID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(response.StatusCode).To(Equal(http.StatusOK))
+			Expect(accountFeatureGateSpec(response.Body)).To(Equal(accountFeatureGateSpec(existing.Body)))
 			return
 		}
-		response, err := platformClient.Delete(adminAccountPath, platformAccountID)
-		if err != nil {
-			GinkgoWriter.Printf("AccountFeatureGate cleanup request failed: %v\n", err)
-			return
-		}
-		if response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusNotFound {
-			GinkgoWriter.Printf("AccountFeatureGate cleanup returned status %d: %s\n", response.StatusCode, apiErrorCode(response.Body))
-		}
-	})
+		Expect(existing.StatusCode).To(Equal(http.StatusNotFound), "code=%s", apiErrorCode(existing.Body))
 
-	It("supports platform-admin CRUD and customer read access", func() {
 		createRequest := map[string]any{
 			"metadata": map[string]any{"name": "features"},
 			"spec": map[string]any{
@@ -96,6 +89,14 @@ var _ = Describe("AccountFeatureGate API", Ordered, Label("accountfeaturegate"),
 		response, err := platformClient.Post(adminAccountPath, createRequest, platformAccountID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.StatusCode).To(Equal(http.StatusCreated), "code=%s", apiErrorCode(response.Body))
+		created := true
+		DeferCleanup(func() {
+			if created {
+				cleanup, err := platformClient.Delete(adminAccountPath, platformAccountID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cleanup.StatusCode).To(BeElementOf(http.StatusNoContent, http.StatusNotFound))
+			}
+		})
 		Expect(accountFeatureGateSpec(response.Body)["featureSet"]).To(Equal("TechPreviewNoUpgrade"))
 
 		response, err = platformClient.Get(adminAccountPath, platformAccountID)
@@ -128,6 +129,7 @@ var _ = Describe("AccountFeatureGate API", Ordered, Label("accountfeaturegate"),
 		response, err = platformClient.Delete(adminAccountPath, platformAccountID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.StatusCode).To(Equal(http.StatusNoContent))
+		created = false
 
 		response, err = platformClient.Get(adminAccountPath, platformAccountID)
 		Expect(err).NotTo(HaveOccurred())

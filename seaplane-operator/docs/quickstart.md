@@ -184,12 +184,13 @@ Set the catalog inputs in the operator Helm values for the test region. Both con
 
 ```yaml
 upgradeReleaseCatalog:
-  cincinnatiURL: https://cincinnati.example
-  discoveryChannels: [stable-4.20]
-  evidenceURL: https://ci.example/evidence
+  cincinnatiURL: https://api.openshift.com
+  minimumReleaseVersion: 5.1.0-ec.2
+  discoveryChannels: [candidate-5.1]
+  allowMissingCIEvidence: true
   regionalDayOffset: 0
   rules:
-    - match: 'stable-4\.20'
+    - match: 'candidate-5\.1'
       zOffset: 0
 upgrades:
   maxConcurrent: 1
@@ -197,13 +198,15 @@ upgrades:
   successfulTimeout: 1h
 ```
 
-Install with `spec.channel: stable-4.20` through the Platform API. To exercise a Z upgrade, publish an eligible newer release in Cincinnati and matching CI evidence. Check `status.version` and `UpgradeSuccessfulSoak` when the target completes. With `maxConcurrent: 1`, each management cluster can run one upgrade at a time, including soak. Postgres stores channels and slot reservations.
+Managed ingress DNS and DNS01 certificates require `5.1.0-ec.2` or newer. The catalog excludes older payloads from defaults and the version pin inventory, even when the source is unavailable. If no supported release qualifies, the channel has no default. The separate per-channel `minVersion` setting can advance a hotfix past the offsets and permits fallback if it is unavailable.
+
+Enable `app.clusterUpgradeTestControls` on the non-production API and grant `PrivateUpgradeChannels` to the test account. Verify that `GET /api/v0/channels` includes `candidate-5.1` with a supported default. Install through the Platform API with `spec.channel: candidate-5.1`. When a newer eligible release is published, check `status.version` and `UpgradeSuccessfulSoak`. With `maxConcurrent: 1`, each management cluster can run one upgrade at a time, including soak. Postgres stores channels and slot reservations.
 
 With a catalog enabled, the scheduler rejects negative durations. Setting `upgrades.minReadyDuration` to `0s` releases the slot on the first healthy completion. Setting `upgrades.successfulTimeout` to `0s` reports an upgrade as stuck immediately if it has no healthy result. The defaults are `15m` and `1h`, respectively.
 
-For a test region without CI evidence, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. The selector still rejects an exact payload with a failed CI result and applies the configured offsets and exclusions.
+During the initial ephemeral, integration, and stage rollout, set `upgradeReleaseCatalog.allowMissingCIEvidence: true` and omit `evidenceURL`. Cincinnati exclusions and the configured offsets still apply. The selector rejects a failed result for the exact payload if supplied. Until the CI feed is connected, it cannot see external failures.
 
-Set `app.requireUpgradeChannel: true` in the API Helm values once the regional catalog is ready and callers can supply a channel. Until then, a create with no channel or upgrade controls follows the existing install path. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
+Cluster creates require a selectable `spec.channel`. Non-production API deployments can grant `RawInstallReleaseImage`, `ClusterUpgradeVersionPin`, `DisableAutomaticUpgrades`, and `PrivateUpgradeChannels` independently through the account's `AccountFeatureGate`. Set `spec.pinVersion` to select an exact known payload or clear it with an empty string. A pin can still move a cluster whose automatic upgrades are disabled.
 
 Set `upgrades.unhealthyUpgradeWarnAfter` to control how long an unhealthy cluster can be blocked from automatic upgrades before SRE is warned. It defaults to `168h`.
 

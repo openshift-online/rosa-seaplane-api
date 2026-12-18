@@ -154,6 +154,12 @@ func LatestEvidence(runs []Run) (map[string]PromotionEvidence, error) {
 		run   Run
 		state RunState
 	}
+	type runKey struct {
+		id        string
+		startedAt time.Time
+		target    api.ChannelRelease
+	}
+	terminal := make(map[runKey]RunState)
 	latest := make(map[api.ChannelRelease]finishedRun)
 	for _, run := range runs {
 		state, err := run.State()
@@ -166,6 +172,12 @@ func LatestEvidence(runs []Run) (map[string]PromotionEvidence, error) {
 		if err := run.validateFinishTime(); err != nil {
 			return nil, err
 		}
+		// Check every copy, even if a newer run already won for this payload.
+		key := runKey{id: run.ID, startedAt: run.StartedAt.UTC(), target: run.Target}
+		if previous, found := terminal[key]; found && previous != state {
+			return nil, fmt.Errorf("conflicting terminal results for CI run %s", run.ID)
+		}
+		terminal[key] = state
 		last, present := latest[run.Target]
 		if !present || run.StartedAt.After(last.run.StartedAt) ||
 			(run.StartedAt.Equal(last.run.StartedAt) && cmp.Compare(run.ID, last.run.ID) > 0) {

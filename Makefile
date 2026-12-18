@@ -258,7 +258,7 @@ test-e2e-lifecycle: $(GINKGO)
 	RC_AWS_PROFILE="$${RC_AWS_PROFILE}" \
 	AWS_REGION="$${AWS_REGION}" \
 	ROSA_CLI_BIN="$${ROSA_CLI_BIN}" \
-	OCP_IMAGE="$${OCP_IMAGE}" \
+	SEAPLANE_E2E_CHANNEL="$${SEAPLANE_E2E_CHANNEL}" \
 	E2E_ALERTMANAGER_URL="$${E2E_ALERTMANAGER_URL:-$${ALERTMANAGER_URL}}" \
 	E2E_RHOBS_API_URL="$${E2E_RHOBS_API_URL:-$${RHOBS_API_URL}}" \
 	$(GINKGO) -vv --timeout=3h --junit-report=junit-lifecycle.xml \
@@ -279,6 +279,7 @@ test-e2e-rosa-cli: $(GINKGO)
 	cd "$$ROSA_TMPDIR" && GOBIN="$$ROSA_TMPDIR" $(MAKE) $(ROSA_BUILD_TARGET) && \
 	export PATH="$$ROSA_TMPDIR:$$PATH" && \
 	export SEAPLANE_URL="$${SEAPLANE_URL}" && \
+	export SEAPLANE_CHANNEL="$${SEAPLANE_CHANNEL:-candidate-5.1}" && \
 	unset OCM_KEYRING && \
 	export OCM_CONFIG="$$ROSA_TMPDIR/ocm.json" && \
 	echo "Logging in to Seaplane endpoint $$SEAPLANE_URL..." && \

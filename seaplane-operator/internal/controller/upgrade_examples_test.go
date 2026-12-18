@@ -198,7 +198,8 @@ func exampleListedSince(t *testing.T, days int) metav1.Time {
 func defaultExampleInputs(t *testing.T, releases string, channel, fast *api.Channel) ([]string, []map[string]string, []map[string]string, map[string]PromotionEvidence, bool) {
 	t.Helper()
 	streams := []string{channel.Name}
-	var nodes, edges []map[string]string
+	nodes := []map[string]string{} // No releases is an explicit empty Cincinnati node list.
+	var edges []map[string]string
 	evidence := make(map[string]PromotionEvidence)
 	outage := examplePreviousDefault.FindStringSubmatch(releases)
 	releases, gated := strings.CutSuffix(releases, "; _the channel requires a feature gate_")

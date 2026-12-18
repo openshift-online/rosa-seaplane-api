@@ -123,6 +123,7 @@ func TestAuthzHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeStore)
+	authzSeedPrivateChannel(t, store)
 	authzSeedClusters(t, store)
 	earlier, fault := authzMarkLateFault(t, store)
 	earlierID, faultID := string(earlier.UID), string(fault.UID)
@@ -400,6 +401,29 @@ func authzClearAWS(t *testing.T) {
 	t.Setenv("RATE_LIMIT_ENABLED", "false")
 }
 
+func authzSeedPrivateChannel(t *testing.T, store client.Client) {
+	t.Helper()
+	channel := &seaplanev1.Channel{
+		ObjectMeta: metav1.ObjectMeta{Name: "candidate-5.1", Namespace: seaplanev1.ChannelNamespace},
+		Status: seaplanev1.ChannelStatus{
+			Default: &seaplanev1.ChannelRelease{Version: "5.1.0-ec.2", Image: "example.test/release:5.1.0-ec.2"},
+		},
+	}
+	if err := store.Create(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	gate := &seaplanev1.AccountFeatureGate{
+		ObjectMeta: metav1.ObjectMeta{Name: "features", Namespace: "account-" + authzAccount},
+		Spec: seaplanev1.AccountFeatureGateSpec{
+			AccountID:    authzAccount,
+			FeatureGates: map[string]bool{"PrivateUpgradeChannels": true},
+		},
+	}
+	if err := store.Create(t.Context(), gate); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func authzSeedClusters(t *testing.T, store client.Client) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -477,6 +501,7 @@ func authzStartProcess(t *testing.T, binary, dsn, output, name string, env ...st
 	}
 	process.cmd = exec.Command(binary, "serve", "--api-port", ports[0], "--health-port", ports[1], "--metrics-port", ports[2])
 	process.cmd.Env = append(os.Environ(),
+		"CLUSTER_UPGRADE_TEST_CONTROLS=true",
 		"POSTGRES_DSN="+dsn, "AWS_ACCOUNT_ID="+authzAccount,
 		"AUTHZ_POLICY_TABLE=authz-policies", "AUTHZ_GLOBAL_TABLE=authz-global", "AUTHZ_REGIONAL_TABLE=authz-regional",
 		"API_BIND_ADDRESS=127.0.0.1", "HEALTH_BIND_ADDRESS=127.0.0.1", "METRICS_BIND_ADDRESS=127.0.0.1",

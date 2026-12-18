@@ -23,6 +23,9 @@ const channelCatalogLabel = "seaplane.io/release-catalog"
 var errSourceNotListed = errors.New("release source did not list the channel")
 
 type ReleaseCatalogConfig struct {
+	// MinimumReleaseVersion excludes unsupported payloads from every channel,
+	// including the regional pin inventory. An empty value leaves all versions eligible.
+	MinimumReleaseVersion  string                       `json:"minimumReleaseVersion,omitempty"`
 	CincinnatiURL          string                       `json:"cincinnatiURL"`
 	SippyURL               string                       `json:"sippyURL,omitempty"`
 	Architecture           string                       `json:"architecture"`
@@ -45,10 +48,11 @@ type ReleaseChannelRule struct {
 type PromotionEvidence = upgrades.PromotionEvidence
 
 type ReleaseCatalog struct {
-	config       ReleaseCatalogConfig
-	client       *http.Client
-	patterns     []*regexp.Regexp
-	platformRisk *regexp.Regexp
+	minimumRelease *version.Version
+	config         ReleaseCatalogConfig
+	client         *http.Client
+	patterns       []*regexp.Regexp
+	platformRisk   *regexp.Regexp
 }
 
 func NewReleaseCatalog(config ReleaseCatalogConfig, client *http.Client) (*ReleaseCatalog, error) {
@@ -68,6 +72,13 @@ func NewReleaseCatalog(config ReleaseCatalogConfig, client *http.Client) (*Relea
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
 	source := &ReleaseCatalog{config: config, client: client}
+	if config.MinimumReleaseVersion != "" {
+		minimum, err := version.ParseSemantic(config.MinimumReleaseVersion)
+		if err != nil {
+			return nil, fmt.Errorf("invalid minimumReleaseVersion: %w", err)
+		}
+		source.minimumRelease = minimum
+	}
 	for _, rule := range config.Rules {
 		if rule.Match == "" || rule.ZOffset < 0 {
 			return nil, fmt.Errorf("channel rule requires a match and non-negative Z-offset")
@@ -142,13 +153,13 @@ func (s *ReleaseCatalog) Channels(ctx context.Context, now time.Time, published 
 		}
 		// D1 and G3: an unreadable source leaves the published selection intact.
 		if proofErr != nil || (group != "nightly" && discoveryErr != nil) {
-			markCatalogUnreadable(&channel, prior)
+			s.markCatalogUnreadable(&channel, prior)
 			channels = append(channels, channel)
 			continue
 		}
 		isListed, err := s.readChannel(ctx, &channel, group, major, minor, graphs, listed[name], proof)
 		if err != nil {
-			markCatalogUnreadable(&channel, prior)
+			s.markCatalogUnreadable(&channel, prior)
 			reconcileErr = errors.Join(reconcileErr, err)
 		} else if isListed || owned {
 			s.publishSelection(&channel, prior, rule, isListed, group, proof, now)
@@ -226,9 +237,33 @@ func (s *ReleaseCatalog) readChannel(ctx context.Context, channel *api.Channel, 
 	return true, nil
 }
 
-func markCatalogUnreadable(channel, prior *api.Channel) {
+// Enforce the support boundary before applying offsets or the per-channel
+// hotfix minVersion, which can fall back to the normal selection.
+func (s *ReleaseCatalog) enforceMinimum(status *api.ChannelStatus) {
+	if s.minimumRelease == nil {
+		return
+	}
+	unsupported := func(raw string) bool {
+		v, err := version.ParseSemantic(raw)
+		return err != nil || v.LessThan(s.minimumRelease)
+	}
+	status.Releases = slices.DeleteFunc(status.Releases, func(release api.ChannelRelease) bool {
+		return unsupported(release.Version)
+	})
+	for listed := range status.ListedSince {
+		if unsupported(listed) {
+			delete(status.ListedSince, listed)
+		}
+	}
+	if status.Default != nil && unsupported(status.Default.Version) {
+		status.Default = nil
+	}
+}
+
+func (s *ReleaseCatalog) markCatalogUnreadable(channel, prior *api.Channel) {
 	if prior != nil {
 		channel.Status = *prior.Status.DeepCopy()
+		s.enforceMinimum(&channel.Status)
 	}
 	channel.Status.Conditions = []metav1.Condition{
 		catalogCondition(api.ChannelCatalogReady, false, "SourcesReadable", "SourceUnreadable"),
@@ -249,6 +284,7 @@ func (s *ReleaseCatalog) publishSelection(channel, prior *api.Channel, rule *Rel
 	if !listed {
 		return
 	}
+	s.enforceMinimum(&channel.Status)
 	channel.Status.ListedSince = make(map[string]metav1.Time, len(channel.Status.Releases))
 	for _, release := range channel.Status.Releases {
 		date := metav1.NewTime(now.Truncate(time.Second))
@@ -284,6 +320,10 @@ func (s *ReleaseCatalog) graph(ctx context.Context, name string) (cincinnatiGrap
 	query := url.Values{"arch": []string{s.config.Architecture}, "channel": []string{name}}
 	if err := s.getJSON(ctx, strings.TrimRight(s.config.CincinnatiURL, "/")+"/api/upgrades_info/v1/graph?"+query.Encode(), &graph); err != nil {
 		return graph, fmt.Errorf("get Cincinnati channel %s: %w", name, err)
+	}
+	// Only an explicit empty array can withdraw all releases from a channel.
+	if graph.Nodes == nil {
+		return graph, fmt.Errorf("get Cincinnati channel %s: missing or null nodes", name)
 	}
 	return graph, nil
 }

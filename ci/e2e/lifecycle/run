@@ -10,7 +10,7 @@
 # Standard contract for the rosa-seaplane parallel e2e runner:
 #   - cwd may be anywhere; the repository root is resolved via git
 #   - inputs come from the environment (e2e.env / E2E_SUITE_ENV), e.g.:
-#       BASE_URL, CUSTOMER_AWS_PROFILE, OCP_IMAGE,
+#       BASE_URL, CUSTOMER_AWS_PROFILE, SEAPLANE_E2E_CHANNEL,
 #       ROSA_REPO_URL / ROSA_REPO_BRANCH (pin registry supplies these;
 #       Makefile defaults apply otherwise)
 #   - exit 0 = pass, non-zero = fail; junit/logs go to $ARTIFACT_DIR

@@ -38,8 +38,8 @@ limitations under the License.
 //	CLUSTER_PREFIX            - isolation prefix (set by rosa-seaplane pre-suite)
 //	E2E_CUSTOMER_ACCOUNT_ID   - customer account ID (derived from STS if absent)
 //	HCP_CLUSTER_NAME          - fixed cluster name (generated if absent)
-//	OCP_IMAGE                 - release image; the managed-ingress/DNS01 assertion
-//	                            requires 5.1.0-ec.2 or newer
+//	SEAPLANE_E2E_CHANNEL      - defaults to candidate-5.1, requires PrivateUpgradeChannels.
+//	                            Managed ingress DNS and DNS01 require 5.1.0-ec.2 or newer.
 //	SEAPLANE_INSTANCE_TYPE    - node instance type (defaults to m5.xlarge)
 //	E2E_ALERTMANAGER_URL      - enables the lifecycle-silence assertions
 //	E2E_RHOBS_API_URL         - enables the Thanos metric assertion
@@ -55,12 +55,14 @@ package e2e_lifecycle_test
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -82,6 +84,7 @@ import (
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -110,9 +113,6 @@ const (
 
 	defaultRegion       = "us-east-1"
 	defaultInstanceType = "m5.xlarge"
-	// 5.1.0-ec.2 is the minimum release that supports managed ingress DNS +
-	// the DNS01 serving cert; older releases fail that spec.
-	defaultReleaseImage = "quay.io/openshift-release-dev/ocp-release:5.1.0-ec.2-multi"
 )
 
 var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
@@ -124,7 +124,7 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		region          string
 		ocmConfig       string
 		accountID       string
-		version         string
+		channel         string
 		instanceType    string
 		amURL           string
 		rhobsURL        string
@@ -179,7 +179,7 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		}
 
 		region = firstNonEmpty(os.Getenv("AWS_REGION"), defaultRegion)
-		version = firstNonEmpty(os.Getenv("OCP_IMAGE"), defaultReleaseImage)
+		channel = firstNonEmpty(os.Getenv("SEAPLANE_E2E_CHANNEL"), "candidate-5.1")
 		instanceType = firstNonEmpty(os.Getenv("SEAPLANE_INSTANCE_TYPE"), defaultInstanceType)
 		amURL = os.Getenv("E2E_ALERTMANAGER_URL")
 		rhobsURL = os.Getenv("E2E_RHOBS_API_URL")
@@ -211,6 +211,23 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 			AWSConfig: awsCfg,
 		})
 		Expect(err).ToNot(HaveOccurred(), "building SDK clientset")
+
+		By("checking that the requested release channel is selectable")
+		data, err := cs.SeaplaneV1alpha1().RESTClient().Get().Resource("channels").Do(ctx).Raw()
+		Expect(err).ToNot(HaveOccurred(), "listing selectable channels")
+		var available v1alpha1.ChannelListing
+		Expect(json.Unmarshal(data, &available)).To(Succeed())
+		index := slices.IndexFunc(available.Items, func(item v1alpha1.ChannelSummary) bool {
+			return item.Name == channel
+		})
+		Expect(index).To(BeNumerically(">=", 0), "channel %q is unavailable to the test account (candidate channels require PrivateUpgradeChannels)", channel)
+		release := available.Items[index].Default
+		Expect(release).NotTo(BeNil())
+		Expect(release.Image).NotTo(BeEmpty())
+		selected, err := version.ParseSemantic(release.Version)
+		Expect(err).NotTo(HaveOccurred(), "invalid default version for %s", channel)
+		Expect(selected.AtLeast(version.MustParseSemantic("5.1.0-ec.2"))).To(BeTrue(),
+			"managed ingress DNS and DNS01 require 5.1.0-ec.2 or newer, got %s", release.Version)
 
 		By("logging the rosa CLI into the seaplane platform")
 		Expect(rosaLogin(rosaBin, rosaE, baseURL)).To(Succeed(), "rosa login")
@@ -370,8 +387,8 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 			Spec: v1alpha1.ClusterSpec{
 				DNSReservationID: dnsUID,
 				OidcConfigID:     oidcUID,
+				Channel:          channel,
 				HostedCluster: v1alpha1.HostedClusterSpecPassthrough{
-					Release: hypershiftv1beta1.Release{Image: version},
 					Platform: v1alpha1.PlatformSpec{
 						Type: hypershiftv1beta1.AWSPlatform,
 						AWS: &v1alpha1.AWSPlatformSpec{
@@ -388,6 +405,9 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 			},
 		}, platform.CreateOptions{})
 		Expect(err).ToNot(HaveOccurred(), "cluster create")
+		Expect(cluster.Spec.Channel).To(Equal(channel))
+		releaseImage := cluster.Spec.HostedCluster.Release.Image
+		Expect(releaseImage).NotTo(BeEmpty(), "channel must resolve to a release image")
 		clusterUID = string(cluster.UID)
 		Expect(clusterUID).ToNot(BeEmpty())
 		// Silence matchers use the Cluster CR namespace (account-<id>), see
@@ -414,7 +434,7 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 							Subnet:          hypershiftv1beta1.AWSResourceReference{ID: &subnetRef},
 						},
 					},
-					Release: hypershiftv1beta1.Release{Image: version},
+					Release: hypershiftv1beta1.Release{Image: releaseImage},
 				},
 			},
 		}, platform.CreateOptions{})

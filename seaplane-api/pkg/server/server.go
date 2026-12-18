@@ -85,7 +85,6 @@ func New(cfg *config.Config, dbClient *seaplanedb.Client, authorization *authz.S
 		apphandlers.WithLoginIssuer(cfg.Regional.LoginIssuer),
 		apphandlers.WithServiceImageContentSources(platformImageContentSources(cfg)),
 		apphandlers.WithUpgradeTestControls(os.Getenv("CLUSTER_UPGRADE_TEST_CONTROLS") == "true"),
-		apphandlers.WithRequireUpgradeChannel(os.Getenv("REQUIRE_UPGRADE_CHANNEL") == "true"),
 		apphandlers.WithProtectedRepositoryPrefixes(cfg.Regional.ProtectedRepositoryPrefixes))
 	nodePoolHandler := apphandlers.NewNodePoolHandler(dbClient, authorization, logger)
 	renderedHostedClusterHandler := apphandlers.NewRenderedHostedClusterHandler(dbClient, authorization, logger)
