@@ -12,10 +12,10 @@ name instead of each generating their own.
 
 Two jobs in this repo consume this directory:
 
-| Job                                                                                                                                                                                | Schedule                                      | Default `E2E_SUITES`                                                               |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [`on-demand-e2e-v2`](https://prow.ci.openshift.org/job-history/gs/test-platform-results/pr-logs/directory/pull-ci-openshift-online-rosa-seaplane-api-main-on-demand-e2e-v2)        | Pre-submit (manual, `/test on-demand-e2e-v2`) | `api zoa rosa-cli monitoring lifecycle`                                            |
-| [`nightly-rosacli-basic-v2`](https://prow.ci.openshift.org/job-history/gs/test-platform-results/logs/periodic-ci-openshift-online-rosa-seaplane-api-main-nightly-rosacli-basic-v2) | Fridays at 20:00 UTC (3PM EST)                | `rosa-cli-basic rosa-cli-basic-2 rosa-cli-fips rosa-cli-advanced rosa-cli-private` |
+| Job                                                                                                                                                                         | Schedule                                      | Default `E2E_SUITES`                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [`on-demand-e2e-v2`](https://prow.ci.openshift.org/job-history/gs/test-platform-results/pr-logs/directory/pull-ci-openshift-online-rosa-seaplane-api-main-on-demand-e2e-v2) | Pre-submit (manual, `/test on-demand-e2e-v2`) | `api zoa rosa-cli monitoring lifecycle`                                            |
+| [`weekly-rosacli-basic`](https://prow.ci.openshift.org/job-history/gs/test-platform-results/logs/periodic-ci-openshift-online-rosa-seaplane-api-main-weekly-rosacli-basic)  | Fridays at 20:00 UTC (3PM EST)                | `rosa-cli-basic rosa-cli-basic-2 rosa-cli-fips rosa-cli-advanced rosa-cli-private` |
 
 (`zoa` is discovered from `rosa-seaplane-zoa`'s own `ci/e2e/zoa/run`, not this repo.)
 
