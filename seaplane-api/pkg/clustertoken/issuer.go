@@ -3,12 +3,9 @@ package clustertoken
 
 import (
 	"context"
-	"crypto/elliptic"
-	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/url"
 	"strings"
 	"time"
@@ -66,7 +63,7 @@ func (i *Issuer) Issue(ctx context.Context, subject, clusterUID string) (Token, 
 	header, err := json.Marshal(struct {
 		Algorithm string `json:"alg"`
 		KeyID     string `json:"kid"`
-	}{"ES256", i.keyID})
+	}{"RS256", i.keyID})
 	if err != nil {
 		return Token{}, err
 	}
@@ -86,26 +83,13 @@ func (i *Issuer) Issue(ctx context.Context, subject, clusterUID string) (Token, 
 		KeyId:            aws.String(i.keyARN),
 		Message:          []byte(message),
 		MessageType:      types.MessageTypeRaw,
-		SigningAlgorithm: types.SigningAlgorithmSpecEcdsaSha256,
+		SigningAlgorithm: types.SigningAlgorithmSpecRsassaPkcs1V15Sha256,
 	})
 	if err != nil {
 		return Token{}, fmt.Errorf("sign login token: %w", err)
 	}
-	if signed == nil {
+	if signed == nil || len(signed.Signature) == 0 {
 		return Token{}, fmt.Errorf("KMS returned no login signature")
 	}
-
-	// KMS returns ASN.1 DER. JWS requires two unsigned 32-byte coordinates.
-	var signature struct{ R, S *big.Int }
-	rest, err := asn1.Unmarshal(signed.Signature, &signature)
-	order := elliptic.P256().Params().N
-	if err != nil || len(rest) != 0 || signature.R == nil || signature.S == nil ||
-		signature.R.Sign() <= 0 || signature.S.Sign() <= 0 ||
-		signature.R.Cmp(order) >= 0 || signature.S.Cmp(order) >= 0 {
-		return Token{}, fmt.Errorf("KMS returned an invalid ES256 signature")
-	}
-	var raw [64]byte
-	signature.R.FillBytes(raw[:32])
-	signature.S.FillBytes(raw[32:])
-	return Token{Token: message + "." + encoding.EncodeToString(raw[:]), ExpirationTimestamp: expires}, nil
+	return Token{Token: message + "." + encoding.EncodeToString(signed.Signature), ExpirationTimestamp: expires}, nil
 }

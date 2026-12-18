@@ -2,13 +2,12 @@ package clustertoken
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,16 +30,16 @@ func TestIssue(t *testing.T) {
 		keyARN    = "arn:aws:kms:us-east-1:123456789012:key/" + keyID
 		subject   = "arn:aws:iam::123456789012:role/developer"
 	)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	issuer, err := NewIssuer(issuerURL, keyARN, "us-east-1", signerFunc(func(_ context.Context, in *kms.SignInput, _ ...func(*kms.Options)) (*kms.SignOutput, error) {
-		if *in.KeyId != keyARN || in.MessageType != types.MessageTypeRaw || in.SigningAlgorithm != types.SigningAlgorithmSpecEcdsaSha256 {
+		if *in.KeyId != keyARN || in.MessageType != types.MessageTypeRaw || in.SigningAlgorithm != types.SigningAlgorithmSpecRsassaPkcs1V15Sha256 {
 			t.Fatalf("unexpected KMS signing parameters")
 		}
 		digest := sha256.Sum256(in.Message)
-		signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+		signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 		return &kms.SignOutput{Signature: signature}, err
 	}))
 	if err != nil {
@@ -73,18 +72,15 @@ func TestIssue(t *testing.T) {
 			t.Errorf("got fields %v, want %v", fields, expected)
 		}
 	}
-	check(parts[0], map[string]any{"alg": "ES256", "kid": keyID})
+	check(parts[0], map[string]any{"alg": "RS256", "kid": keyID})
 	check(parts[1], map[string]any{"iss": issuerURL, "sub": subject, "aud": "rosa:cluster:cluster-uid",
 		"iat": float64(token.ExpirationTimestamp.Add(-tokenLifetime).Unix()), "exp": float64(token.ExpirationTimestamp.Unix())})
 	if token.ExpirationTimestamp.Before(now.Add(14*time.Minute)) || token.ExpirationTimestamp.After(time.Now().Add(15*time.Minute)) {
 		t.Error("expiry is outside the expected window")
 	}
 	sig := decode(parts[2])
-	if len(sig) != 64 {
-		t.Fatalf("raw signature length = %d, want 64", len(sig))
-	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if !ecdsa.Verify(&key.PublicKey, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
-		t.Error("JWS signature did not verify")
+	if err := rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, digest[:], sig); err != nil {
+		t.Errorf("JWS signature did not verify: %v", err)
 	}
 }

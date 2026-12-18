@@ -2,13 +2,14 @@ package render
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,7 +35,7 @@ import (
 // authentication the operator renders for a cluster, trusting an issuer that
 // serves the Platform API issuer's key, and presents it tokens the Platform
 // API issuer mints. It proves what unit tests on either side cannot: that the
-// server accepts our ES256 tokens and CEL creator mapping, and that the
+// server accepts our RS256 tokens and CEL creator mapping, and that the
 // audience keeps a token minted for one cluster out of another, without
 // provisioning a second hosted cluster.
 func TestClusterTokenAcceptedByKubeAPIServer(t *testing.T) {
@@ -46,9 +47,9 @@ func TestClusterTokenAcceptedByKubeAPIServer(t *testing.T) {
 	}
 	ctx := t.Context()
 
-	// The issuer: an in-memory P-256 key standing in for KMS, published as the
+	// The issuer: an in-memory RSA key standing in for KMS, published as the
 	// regional issuer publishes it.
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,20 +60,16 @@ func TestClusterTokenAcceptedByKubeAPIServer(t *testing.T) {
 		writeJSON(t, w, map[string]any{
 			"issuer":                                issuerURL,
 			"jwks_uri":                              issuerURL + "/keys.json",
-			"id_token_signing_alg_values_supported": []string{"ES256"},
+			"id_token_signing_alg_values_supported": []string{"RS256"},
 			"response_types_supported":              []string{"id_token"},
 			"subject_types_supported":               []string{"public"},
 		})
 	})
 	mux.HandleFunc("/keys.json", func(w http.ResponseWriter, _ *http.Request) {
-		coordinate := func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-		public, err := key.PublicKey.Bytes() // uncompressed point: 0x04 || X || Y
-		if err != nil {
-			t.Error(err)
-		}
 		writeJSON(t, w, map[string]any{"keys": []map[string]string{{
-			"kty": "EC", "use": "sig", "crv": "P-256", "alg": "ES256", "kid": keyID,
-			"x": coordinate(public[1:33]), "y": coordinate(public[33:]),
+			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": keyID,
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
 		}}})
 	})
 	server := httptest.NewTLSServer(mux)
@@ -82,7 +79,7 @@ func TestClusterTokenAcceptedByKubeAPIServer(t *testing.T) {
 	issuer, err := clustertoken.NewIssuer(issuerURL, "arn:aws:kms:us-east-1:123456789012:key/"+keyID, "us-east-1",
 		signerFunc(func(_ context.Context, in *kms.SignInput, _ ...func(*kms.Options)) (*kms.SignOutput, error) {
 			digest := sha256.Sum256(in.Message)
-			signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+			signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 			return &kms.SignOutput{Signature: signature}, err
 		}))
 	if err != nil {
