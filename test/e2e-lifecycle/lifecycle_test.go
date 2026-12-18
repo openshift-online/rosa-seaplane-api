@@ -549,14 +549,19 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		}
 
 		By("requesting a login token with the creator's AWS credentials")
-		data, err := cs.SeaplaneV1alpha1().RESTClient().Post().
-			Resource("clusters").Name(clusterName).SubResource("token").Do(requestCtx).Raw()
+		// Stream the response so client-go's verbose body logging skips the issued token.
+		body, err := cs.SeaplaneV1alpha1().RESTClient().Post().
+			Resource("clusters").Name(clusterName).SubResource("token").Stream(requestCtx)
 		Expect(err).ToNot(HaveOccurred(), "issuing a hosted cluster login token")
+		defer body.Close()
+
 		var login struct {
 			Token string `json:"token"`
 		}
-		Expect(json.Unmarshal(data, &login)).To(Succeed())
-		Expect(login.Token).ToNot(BeEmpty(), "the Platform API must return a login token")
+		Expect(json.NewDecoder(body).Decode(&login)).To(Succeed())
+		if login.Token == "" {
+			Fail("the Platform API returned an empty login token")
+		}
 
 		kube, err := kubernetes.NewForConfig(&rest.Config{
 			Host:        "https://" + net.JoinHostPort(endpoint.Host, port),
