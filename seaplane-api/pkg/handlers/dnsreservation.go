@@ -107,12 +107,11 @@ func (h *DNSReservationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	reservation.Status.Phase = "Pending"
 	if err := h.db.CreateDNSReservation(ctx, reservation); err != nil {
-		if seaplanedb.IsAlreadyExists(err) {
-			writeAPIError(w, ErrDNSReservationCreateNameConflict, h.logger)
-			return
-		}
-		h.logger.Error("failed to create DNS reservation", "error", err, "account_id", accountID)
-		writeAPIError(w, ErrDNSReservationCreateFailed, h.logger)
+		writeStorageCreateError(w, err,
+			ErrDNSReservationCreateNameConflict,
+			ErrDNSReservationCreateInvalidBody,
+			ErrDNSReservationCreateFailed,
+			h.logger, "failed to create DNS reservation", "account_id", accountID)
 		return
 	}
 	if err := api.Write(w, http.StatusCreated, seaplanedb.InternalToPublicDNSReservation(reservation)); err != nil {

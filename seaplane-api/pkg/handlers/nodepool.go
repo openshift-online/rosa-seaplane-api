@@ -285,6 +285,10 @@ func (h *NodePoolHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrNodePoolCreateNameConflict, h.logger)
 			return
 		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrNodePoolValidation.WithErrors(storageValidationErrors(err)), h.logger)
+			return
+		}
 		writeAPIError(w, ErrNodePoolCreateFailed, h.logger)
 		return
 	}
@@ -453,6 +457,10 @@ func (h *NodePoolHandler) updateOnce(w http.ResponseWriter, r *http.Request, nod
 		}
 		if seaplanedb.IsNotFound(err) {
 			writeAPIError(w, ErrNodePoolUpdateNotFound, h.logger)
+			return nil, errResponded
+		}
+		if seaplanedb.IsInvalid(err) {
+			writeAPIError(w, ErrNodePoolValidation.WithErrors(storageValidationErrors(err)), h.logger)
 			return nil, errResponded
 		}
 		h.logger.Error("failed to update nodepool", "error", err, "account_id", accountID, "nodepool_name", nodepoolName)
