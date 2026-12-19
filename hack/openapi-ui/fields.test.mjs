@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {format, parse} from "./fields.js";
+
+test("replacement maps and taints round trip, including explicit clears", () => {
+  const labels = {"example.org/compute":"x", team:""};
+  const taints = [{key:"dedicated", value:"gpu", effect:"NoSchedule"}];
+  assert.deepEqual(parse(format(labels, "map"), "map"), labels);
+  assert.deepEqual(parse(format(taints, "taints"), "taints"), taints);
+  assert.deepEqual(parse("", "map"), {});
+  assert.deepEqual(parse("", "taints"), []);
+  assert.throws(() => parse("team=a\nteam=b", "map"));
+  assert.throws(() => parse("foo=bar:Unknown", "taints"));
+});
+
+test("preserve types for node pool management settings", () => {
+  assert.equal(parse("false", "bool"), false);
+  assert.equal(parse("0", "budget"), 0);
+  assert.equal(parse("25%", "budget"), "25%");
+  assert.throws(() => parse("101%", "budget"));
+  assert.equal(parse("1h30m", "duration"), "1h30m");
+  assert.throws(() => parse("5", "duration"));
+});
