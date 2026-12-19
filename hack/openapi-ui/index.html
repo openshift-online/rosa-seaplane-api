@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seaplane API · {{.Profile}}</title>
+  <link rel="icon" href="/assets/favicon-32x32.png">
+  <link rel="stylesheet" href="/assets/swagger-ui.css">
+  <style>
+    body { margin: 0; background: #fafafa; }
+    header { position: sticky; top: 0; z-index: 10; background: #151515; color: white; border-top: 3px solid #e00; }
+    header div { max-width: 1420px; margin: auto; padding: 12px 20px; font: 14px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
+    header strong { margin-right: 1em; }
+    header code { display: block; color: #ddd; }
+  </style>
+</head>
+<body>
+  <header><div>
+    <strong>{{.Profile}}</strong> {{.Target}} · {{.Region}} · Account {{.Account}}
+    <code>{{.ARN}}</code>
+  </div></header>
+  <main id="swagger-ui"></main>
+  <script src="/assets/swagger-ui-bundle.js"></script>
+  <script nonce="{{.Token}}">
+    SwaggerUIBundle({
+      dom_id: "#swagger-ui",
+      url: "/openapi.yaml",
+      validatorUrl: null,
+      filter: true,
+      deepLinking: true,
+      showMutatedRequest: false,
+      requestInterceptor(request) {
+        const url = new URL(request.url, location.href);
+        if (url.origin === location.origin && url.pathname.startsWith("/api/v0/")) {
+          request.headers["X-OpenAPI-Token"] = {{.Token}};
+        }
+        return request;
+      }
+    });
+  </script>
+</body>
+</html>
