@@ -1,6 +1,6 @@
 .PHONY: help build test test-unit test-integration lint clean \
 	build-seaplane-db build-operator build-api build-api-codegen upgrade-lab \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab test-openapi-ui \
+	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab test-openapi-ui test-openapi-ui-js \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
@@ -118,7 +118,8 @@ help:
 	@echo "  test                 All tests (unit + integration)"
 	@echo "  test-unit            Unit tests: API + operator + codegen + clientset + upgrade lab (no external services)"
 	@echo "  test-clientset       Clientset unit tests (transport, platform)"
-	@echo "  test-openapi-ui      Local OpenAPI explorer tests"
+	@echo "  test-openapi-ui      Local console Go tests"
+	@echo "  test-openapi-ui-js   Local console JavaScript tests (Node.js 24)"
 	@echo "  test-upgrade-lab     Upgrade simulator unit tests"
 	@echo "  test-integration     Integration tests: seaplane-db + operator (podman) + API handlers"
 	@echo "  test-api-int         API handler integration tests (build tag: integration)"
@@ -222,6 +223,10 @@ test-operator: $(SETUP_ENVTEST)
 
 test-openapi-ui:
 	go -C hack/openapi-ui test -race ./...
+
+# Run in a separate CI job so the Go build image and console need no Node.js.
+test-openapi-ui-js:
+	node --test hack/openapi-ui/*.test.mjs
 
 test-upgrade-lab:
 	cd hack/upgrade-lab && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../../coverage-upgrade-lab.out,) ./...
