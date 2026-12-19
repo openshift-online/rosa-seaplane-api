@@ -73,6 +73,7 @@ func TestLocalUI(t *testing.T) {
 	h := s.handler("../../api/v1alpha1/public/openapi.yaml", nil)
 	for path, want := range map[string]string{
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
+		"/features":   "Search features",
 		"/console.js": "X-OpenAPI-Token", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
@@ -81,7 +82,10 @@ func TestLocalUI(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("GET %s returned %d, expected content %q", path, w.Code, want)
 		}
-		if path == "/" || path == "/swagger" {
+		if path == "/" || path == "/swagger" || path == "/features" {
+			if !strings.Contains(w.Body.String(), `href="/features"`) || !strings.Contains(w.Body.String(), `href="`+path+`" aria-current="page"`) {
+				t.Errorf("%s is missing navigation or the active tab", path)
+			}
 			if !strings.Contains(w.Body.String(), s.Profile) {
 				t.Errorf("%s is missing the AWS profile", path)
 			}
@@ -107,6 +111,27 @@ func TestLocalUI(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%+v: got %d", tc, w.Code)
+		}
+	}
+}
+
+func TestFeatureGuide(t *testing.T) {
+	s := session{Host: "127.0.0.1:8282", Token: "test-session-token"}
+	w := httptest.NewRecorder()
+	s.handler("", nil).ServeHTTP(w, httptest.NewRequest("GET", "http://"+s.Host+"/features", nil))
+	body := w.Body.String()
+	policy := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "connect-src 'none'") || strings.Contains(policy+body, s.Token) || strings.Contains(body, "/console.js") {
+		t.Fatal("the guide must work locally without the API session or cluster requests")
+	}
+	for _, group := range featureGroups {
+		for _, f := range group.Features {
+			if f.ID == "" || f.Details == "" || strings.Count(body, `href="#`+f.ID+`"`) != 1 || strings.Count(body, `<article id="`+f.ID+`"`) != 1 {
+				t.Errorf("%q needs one index link and one unique reference entry", f.Title)
+			}
+			if f.Operation != "" && !strings.Contains(body, `href="/swagger#/`+f.Operation+`"`) {
+				t.Errorf("%q has a broken API Explorer link", f.Title)
+			}
 		}
 	}
 }
