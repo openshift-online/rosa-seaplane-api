@@ -114,3 +114,11 @@ test("parent preflight rejects a missing, reused or deleting cluster before a ch
   }
   await assert.rejects(verifyIdentity(get, "clusters/dev", {metadata:{}}));
 });
+
+test("DNS creation supplies only a name and empty reservation spec", () => {
+  const draft = buildBody("dns_reservations", {name:"dev.dns", channel:"unrelated"});
+  assert.deepEqual(draft, {metadata:{name:"dev.dns"}, spec:{}});
+  assert.equal(validateBody("dns_reservations", JSON.stringify(draft)), "dev.dns");
+  draft.metadata.name = "bad/path";
+  assert.throws(() => validateBody("dns_reservations", JSON.stringify(draft)));
+});

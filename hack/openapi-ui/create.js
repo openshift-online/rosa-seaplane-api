@@ -5,6 +5,7 @@ import {settings, validateRegistries} from "./fields.js";
 // test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
 export function buildBody(path, fields, target, cluster) {
   const {name, aws, subnet} = fields;
+  if (path === "dns_reservations") return {metadata:{name}, spec:{}};
   if (path === "oidc_configs") {
     const {mode, issuerUrl, secretArn, installerRoleArn} = fields;
     const spec = mode === "managed" ? {type: mode} : {type: mode, issuerUrl, secretArn, installerRoleArn};
@@ -124,6 +125,9 @@ export function validateBody(path, text, cluster) {
     }
     validatePool(spec);
   }
+  if (path === "dns_reservations" && (name.length > 253 || !name.split(".").every(part => label.test(part)))) {
+    throw new Error("Use a DNS subdomain for the reservation name.");
+  }
   if (path === "oidc_configs" && !["managed", "unmanaged"].includes(spec.type)) {
     throw new Error("Set spec.type to managed or unmanaged.");
   }
@@ -178,7 +182,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   const error = $("#create-error");
   const send = $("#send");
   const success = document.querySelector("#created");
-  const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config", image_mirrors: "image mirror"};
+  const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config", dns_reservations:"DNS reservation", image_mirrors: "image mirror"};
   let path, cluster, current, endpoint, method, readSettings, lookups, manual, original, reviewed, armTimer;
 
   function group(id, enabled) {
@@ -389,7 +393,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     }
     success.hidden = false;
     dialog.close();
-    if (path !== "oidc_configs") refresh();
+    if (path !== "oidc_configs" || !document.querySelector("#inventory")) refresh();
   };
 
   return (resource, parent, existing, remove = false) => {
@@ -418,7 +422,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     form.elements.min.value = np?.autoScaling?.min ?? 0;
     form.elements.max.value = np?.autoScaling?.max ?? 3;
     group("oidc-fields", path === "oidc_configs");
-    group("aws-fields", !current && !mirror && path !== "oidc_configs");
+    group("aws-fields", !current && ["clusters", "nodepools"].includes(path));
     group("cluster-aws", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;

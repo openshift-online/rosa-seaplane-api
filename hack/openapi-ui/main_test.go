@@ -73,8 +73,9 @@ func TestLocalUI(t *testing.T) {
 	h := s.handler("../../api/v1alpha1/public/openapi.yaml", nil)
 	for path, want := range map[string]string{
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
-		"/features":   "Search features",
-		"/console.js": "X-OpenAPI-Token", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
+		"/features": "Search features",
+		"/account":  "workspace", "/account.js": "oidc_configs", "/manage.js": "function mount",
+		"/ui.js": "X-OpenAPI-Token", "/console.js": "renderList", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
 		w := httptest.NewRecorder()
@@ -82,7 +83,7 @@ func TestLocalUI(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("GET %s returned %d, expected content %q", path, w.Code, want)
 		}
-		if path == "/" || path == "/swagger" || path == "/features" {
+		if path == "/" || path == "/account" || path == "/swagger" || path == "/features" {
 			if !strings.Contains(w.Body.String(), `href="/features"`) || !strings.Contains(w.Body.String(), `href="`+path+`" aria-current="page"`) {
 				t.Errorf("%s is missing navigation or the active tab", path)
 			}
