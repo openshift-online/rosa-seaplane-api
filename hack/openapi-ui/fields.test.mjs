@@ -90,3 +90,26 @@ test("customer route fields and Karpenter use the HyperShift shape", () => {
   assert.equal(format(route, "routes"), "console console.dev.test cert");
   assert.equal(format(parse("role", "karpenter"), "karpenter"), "role");
 });
+
+test("editing another tag preserves equals signs in keys and significant spaces", () => {
+  const tags = {"team=red":"dev", " space":"value ", cost:"10"};
+  const changed = format(tags, "tags").replace('"10"', '"20"');
+  assert.deepEqual(parse(changed, "tags"), {...tags, cost:"20"});
+  assert.deepEqual(parse("team=dev", "tags"), {team:"dev"});
+  assert.deepEqual(parse("", "tags"), {});
+  assert.throws(() => parse('{"key":42}', "tags"));
+});
+
+test("clearing or shifting a route explicitly resets a previous certificate name", () => {
+  const routes = parse("console console.dev.test secret\ndownloads dl.dev.test", "routes");
+  for (const line of ["console console.dev.test", format(routes.slice(1), "routes")]) {
+    assert.deepEqual(parse(line, "routes")[0].servingCertKeyPairSecret, {name:""});
+  }
+});
+
+test("cluster timeout clears to a string and pool durations clear to null", () => {
+  const field = clusterGroups["Cluster autoscaler"].find(([key]) => key.endsWith(".maxNodeProvisionTime"));
+  assert.equal(parse("", field[2]), "");
+  assert.equal(parse("", "duration"), null);
+  assert.throws(() => parse("5", field[2]));
+});
