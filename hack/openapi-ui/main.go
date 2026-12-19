@@ -24,7 +24,7 @@ import (
 	"github.com/vearutop/statigz"
 )
 
-//go:embed index.html console.css console.js create.js changes.js fields.js
+//go:embed index.html features.html console.css console.js create.js changes.js fields.js
 var ui embed.FS
 
 type session struct {
@@ -77,19 +77,26 @@ func main() {
 }
 
 func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
-	page := template.Must(template.ParseFS(ui, "index.html"))
+	page := template.Must(template.ParseFS(ui, "index.html", "features.html"))
 	mux := http.NewServeMux()
 	render := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+s.Token+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		nonce := rand.Text()
+		policy := "default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+		if r.URL.Path == "/features" {
+			policy += "; connect-src 'none'"
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 		data := struct {
 			session
-			Explorer bool
-		}{s, r.URL.Path == "/swagger"}
+			Path, Nonce string
+			Groups      []featureGroup
+		}{s, r.URL.Path, nonce, featureGroups}
 		if err := page.Execute(w, data); err != nil {
 			log.Print(err)
 		}
 	}
 	mux.HandleFunc("GET /{$}", render)
+	mux.HandleFunc("GET /features", render)
 	mux.HandleFunc("GET /swagger", render)
 	for _, file := range []string{"console.css", "console.js", "create.js", "changes.js", "fields.js"} {
 		mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {

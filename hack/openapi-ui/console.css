@@ -194,3 +194,39 @@ h2 { font-size: 18px; color: var(--ink); }
   .compare th { white-space: normal; }
   .compare td:first-child, .compare td:nth-last-child(2) { min-width: 0; }
 }
+
+/* The feature index scrolls separately so the full guide starts nearby. */
+#guide { padding-block: 34px 60px; }
+#guide :is(#feature-index, article) { scroll-margin-block-start: 20px; }
+#guide #feature-index > p { margin: 8px 0 24px; color: var(--muted); }
+#guide input { width: min(320px, 100%); }
+#guide [role=status] { margin-left: auto; font-size: 13px; color: var(--muted); }
+#guide .scroll { max-height: min(55vh, 560px); }
+#guide table { min-width: 0; }
+#guide th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px var(--line); }
+#guide td { padding-block: 11px; }
+#guide td a { font-weight: 600; }
+#guide tbody tr:hover { background: #f6faff; }
+#guide [data-status="Implemented"] { color: #146b44; background: #e4f6ed; }
+#guide [data-status="Gated"] { color: #105dab; background: #e5f1ff; }
+#guide [data-status="Partial"] { color: #905807; background: #fff3d4; }
+#guide h2 { font-size: 22px; margin: 34px 0 14px; }
+#guide h3 { font-size: 17px; margin: 0; }
+#guide article { padding: 22px 26px; }
+#guide article + article { border-top: 1px solid var(--line); }
+#guide article:target { background: #f2f8ff; box-shadow: inset 4px 0 var(--blue); }
+#guide article p { max-width: 88ch; margin: 10px 0 14px; line-height: 1.65; overflow-wrap: anywhere; }
+#guide .links { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; }
+@media (max-width: 960px) {
+  #guide tr > :last-child { display: none; }
+}
+@media (max-width: 660px) {
+  .bar nav { gap: 18px; }
+  #guide { padding-block: 22px; }
+  #guide tr > :nth-child(2) { display: none; }
+  #guide input { width: 100%; }
+  #guide select { flex: 1 1 145px; min-width: 0; padding-inline: 5px; }
+  #guide td:first-child { min-width: 0; overflow-wrap: anywhere; }
+  #guide tr > :nth-child(3) { min-width: 0; text-align: right; padding-left: 0; }
+  #guide article { padding: 18px; }
+}

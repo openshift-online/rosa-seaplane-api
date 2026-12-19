@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if .Explorer}}API Explorer{{else}}Clusters{{end}} · ROSA Seaplane</title>
+  <title>{{if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else}}Clusters{{end}} · ROSA Seaplane</title>
   <link rel="icon" href="/assets/favicon-32x32.png">
-  {{if .Explorer}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
+  {{if eq .Path "/swagger"}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
   <link rel="stylesheet" href="/console.css">
 </head>
 <body>
@@ -18,8 +18,9 @@
         ROSA Seaplane
       </a>
       <nav aria-label="Main">
-        <a href="/" {{if not .Explorer}}aria-current="page"{{end}}>Console</a>
-        <a href="/swagger" {{if .Explorer}}aria-current="page"{{end}}>API Explorer</a>
+        <a href="/" {{if eq .Path "/"}}aria-current="page"{{end}}>Clusters</a>
+        <a href="/swagger" {{if eq .Path "/swagger"}}aria-current="page"{{end}}>API Explorer</a>
+        <a href="/features" {{if eq .Path "/features"}}aria-current="page"{{end}}>Features</a>
       </nav>
       <details class="identity">
         <summary>
@@ -33,11 +34,13 @@
       </details>
     </div>
   </header>
-  {{if .Explorer}}
+  {{if eq .Path "/features"}}
+  {{template "features.html" .}}
+  {{else if eq .Path "/swagger"}}
   <div class="caller">{{.Target}} · {{.ARN}}</div>
   <main id="swagger-ui"></main>
   <script src="/assets/swagger-ui-bundle.js"></script>
-  <script nonce="{{.Token}}">
+  <script nonce="{{.Nonce}}">
     SwaggerUIBundle({
       dom_id: "#swagger-ui",
       url: "/openapi.yaml",
@@ -175,7 +178,7 @@
       </footer>
     </dialog>
   </main>
-  <script type="module" src="/console.js" nonce="{{.Token}}"></script>
+  <script type="module" src="/console.js" nonce="{{.Nonce}}"></script>
   {{end}}
 </body>
 </html>

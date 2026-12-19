@@ -28,7 +28,7 @@ test("classify every writable cluster and node pool registry path for the consol
       key === path || key.startsWith(path + ".") || path.startsWith(key + "."));
     if (!covered && !special.has(path)) missing.push(fieldPath);
   }
-  assert.deepEqual(missing, [], "Review new fields and update README.md");
+  assert.deepEqual(missing, [], "Review new fields and update the Features guide in features.go");
 });
 
 test("replacement maps and taints round trip, including explicit clears", () => {

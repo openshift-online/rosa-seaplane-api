@@ -1,0 +1,90 @@
+{{define "status"}}<span class="badge" data-status="{{.}}">{{.}}</span>{{end}}
+<main id="guide" class="wrap">
+  <div id="feature-index" tabindex="-1">
+    <h1>Features</h1>
+    <p>Choose a feature for instructions and limits. Status describes console support. Your permissions and region determine which requests succeed.</p>
+    <div class="panel">
+      <div class="filters" hidden>
+        <input type="search" placeholder="Search features" aria-label="Search features">
+        <select aria-label="Filter by area">
+          <option value="">All areas</option>
+          {{range .Groups}}<option>{{.Name}}</option>{{end}}
+        </select>
+        <select aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option>Implemented</option><option>Partial</option><option>Gated</option><option>Not implemented</option>
+        </select>
+        <button type="button" hidden>Clear filters</button>
+        <span role="status"></span>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Feature index">
+        <table aria-label="Console features">
+          <thead><tr><th>Feature</th><th>Area</th><th>Status</th><th>Summary</th></tr></thead>
+          <tbody>
+            {{range $group := .Groups}}{{range .Features}}
+            <tr>
+              <td><a href="#{{.ID}}">{{.Title}}</a></td>
+              <td>{{$group.Name}}</td>
+              <td>{{template "status" .Status}}</td>
+              <td>{{.Summary}}</td>
+            </tr>
+            {{end}}{{end}}
+          </tbody>
+        </table>
+        <p class="notice" hidden>No matching features. Try a different search or clear the filters.</p>
+      </div>
+    </div>
+  </div>
+  {{range .Groups}}
+  <section>
+    <h2>{{.Name}}</h2>
+    <div class="panel">
+      {{range .Features}}
+      <article id="{{.ID}}" tabindex="-1">
+        <div class="heading"><h3>{{.Title}}</h3>{{template "status" .Status}}</div>
+        <p>{{.Details}}</p>
+        <div class="links">
+          <a href="#feature-index">↑ Back to index</a>
+          {{if .Operation}}<a href="{{printf "/swagger#/%s" .Operation}}">View in API Explorer →</a>{{end}}
+        </div>
+      </article>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+</main>
+<script nonce="{{.Nonce}}">
+  const index = document.querySelector("#feature-index");
+  const filters = index.querySelector(".filters");
+  const search = filters.querySelector("input");
+  const [area, statusFilter] = filters.querySelectorAll("select");
+  const clear = filters.querySelector("button");
+  const rows = [...index.querySelectorAll("tbody tr")].map(row => {
+    const article = document.getElementById(row.querySelector("a").hash.slice(1));
+    return {row, text: (row.textContent + " " + article.querySelector("p").textContent).toLowerCase()};
+  });
+
+  // Keep the full reference below the index so saved links always work.
+  function filterIndex() {
+    const query = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const {row, text} of rows) {
+      row.hidden = !text.includes(query) ||
+        (area.value !== "" && area.value !== row.cells[1].textContent) ||
+        (statusFilter.value !== "" && statusFilter.value !== row.cells[2].textContent);
+      if (!row.hidden) count++;
+    }
+    clear.hidden = !query && !area.value && !statusFilter.value;
+    filters.querySelector("[role=status]").textContent = count + " of " + rows.length + " features";
+    index.querySelector(".notice").hidden = count > 0;
+    index.querySelector(".scroll").scrollTop = 0;
+  }
+  filters.oninput = filterIndex;
+  clear.onclick = () => {
+    search.value = area.value = statusFilter.value = "";
+    filterIndex();
+    search.focus();
+  };
+  filters.hidden = false;
+  filterIndex();
+</script>
