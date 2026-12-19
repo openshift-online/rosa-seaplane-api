@@ -70,3 +70,11 @@ test("scale to zero and explicitly clear the previous mode only when switching",
   assert.throws(() => validatePool({nodePool:{autoScaling:{min:2,max:1}}}));
   assert.throws(() => validatePool({nodePool:{replicas:0}}, {maxUnavailable:1}));
 });
+
+test("guard worker disk size and conflicting placement requests", () => {
+  const check = aws => validatePool({nodePool: {platform: {aws}}});
+  assert.throws(() => check({rootVolume: {size: 4}}));
+  assert.throws(() => check({placement: {marketType: "Spot", tenancy: "host"}}));
+  assert.throws(() => check({placement: {marketType: "CapacityBlocks"}}));
+  check({placement: {marketType: "Spot", spot: {maxPrice: "0.30"}}});
+});
