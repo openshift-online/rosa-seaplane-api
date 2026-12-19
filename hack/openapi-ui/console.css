@@ -366,3 +366,53 @@ h2 { font-size: 18px; color: var(--ink); }
   .condition-fields { margin-left: 0; gap: 4px; }
   .policy-layout select { padding-inline: 5px; }
 }
+
+/* Hosted cluster command console */
+.shell { display: flex; flex-direction: column; height: clamp(440px, 63vh, 880px); border-radius: 10px; overflow: hidden; background: #101923; color: #d7e2ee; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.shell.expanded { position: fixed; inset: 0; z-index: 100; height: 100dvh; border-radius: 0; }
+body:has(.shell.expanded) { overflow: hidden; }
+.shell-bar, .shell-title, .shell-command, .shell-form, .shell-examples, .shell-choices { display: flex; align-items: center; gap: 12px; }
+.shell-bar, .shell-hints { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.shell-bar { background: #1d2b3c; padding: 12px 18px; border-bottom: 1px solid #334455; flex-wrap: wrap; gap: 8px; }
+.shell-title { margin-right: auto; color: #b4c6da; flex-wrap: wrap; overflow-wrap: anywhere; }
+.shell-title strong { color: white; font-size: 15px; }
+.shell-mode { color: #80e6c6; background: #193f41; padding: 3px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+.shell button { background: transparent; border-color: #44566b; color: #c9dbed; font-size: 13px; padding: 0 10px; height: 30px; }
+.shell button:hover { background: #293d51; color: white; }
+.shell-screen { position: relative; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.shell-welcome { padding: 28px 22px; color: #acbed1; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.shell-welcome strong { display: block; font-size: 19px; color: white; margin-bottom: 4px; }
+.shell-examples, .shell-choices { flex-wrap: wrap; gap: 8px; }
+.shell-examples { margin-top: 16px; }
+.shell-examples button { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #90cdff; }
+.shell-entry { border-top: 1px solid #253342; padding: 16px 22px; }
+.shell-command { margin-bottom: 10px; }
+.shell-command code { color: white; overflow-wrap: anywhere; }
+.shell-command button, .shell-progress { margin-left: auto; flex-shrink: 0; }
+.shell-progress, .shell-hints { color: #a4b7ca; }
+.shell-prompt { color: #7ee6c4; font-weight: 600; overflow-wrap: anywhere; }
+.shell-entry pre { margin: 0; background: transparent; padding: 0; border: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shell-warning { color: #ffc184; }
+.shell .scroll { max-height: 48vh; }
+.shell.expanded .scroll { max-height: 72vh; }
+.shell :is(th,td) { font: inherit; color: inherit; border-color: #253342; padding: 7px 16px 7px 0; white-space: nowrap; max-width: none; }
+.shell th { background: #101923; color: #a4b7ca; text-transform: uppercase; font-size: 12px; letter-spacing: .04em; position: sticky; top: 0; }
+.shell td:first-child, .shell td:nth-last-child(2) { min-width: 0; }
+.shell button.shell-link { border: 0; color: #90cdff; height: auto; padding: 0; font: inherit; }
+.shell .shell-link:hover { background: transparent; text-decoration: underline; }
+.shell-form { background: #182637; margin: 8px 14px; padding: 6px 10px 6px 14px; border: 1px solid #45586f; border-radius: 7px; }
+.shell-form:focus-within { border-color: #70bafa; }
+.shell-form .shell-prompt { max-width: 35%; }
+.shell-form input { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: white; outline: none; }
+.shell-form input::placeholder { color: #91a6bf; }
+.shell-form input:focus-visible { outline: none; }
+.shell-form button { border-color: transparent; background: #b3dbff; font-weight: 600; color: #0c2c46; padding-inline: 16px; }
+.shell-form button:hover { background: #d0e9ff; color: #0c2c46; }
+.shell-hints { margin: 0 18px 12px; font-size: 12px; }
+.shell-choices:not(:empty) { padding: 8px 14px; overflow: auto; max-height: 30%; }
+@media (max-width: 660px) {
+  .shell { font-size: 12px; }
+  .shell-entry, .shell-bar, .shell-welcome { padding: 12px; }
+  .shell-title { width: 100%; }
+  .shell-form { margin-inline: 8px; }
+}
