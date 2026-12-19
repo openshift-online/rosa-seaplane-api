@@ -60,13 +60,25 @@ func TestLocalUI(t *testing.T) {
 	s := session{Host: "127.0.0.1:8282", Profile: "rrp-int-customer", Token: "local"}
 	h := s.handler("../../api/v1alpha1/public/openapi.yaml", nil)
 	for path, want := range map[string]string{
-		"/": s.Profile, "/openapi.yaml": "url: /api/v0",
+		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
+		"/console.js": "X-OpenAPI-Token", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://"+s.Host+path, nil))
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("GET %s returned %d, expected content %q", path, w.Code, want)
+		}
+		if path == "/" || path == "/swagger" {
+			if !strings.Contains(w.Body.String(), s.Profile) {
+				t.Errorf("%s is missing the AWS profile", path)
+			}
+			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+				t.Errorf("%s is missing the page security policy", path)
+			}
+		}
+		if path == "/" && !strings.Contains(w.Body.String(), `data-token="local"`) {
+			t.Error("console is missing the session token")
 		}
 	}
 	for _, tc := range []struct{ host, origin, token string }{

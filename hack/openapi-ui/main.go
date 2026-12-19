@@ -4,7 +4,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
+	"embed"
 	"flag"
 	"fmt"
 	"html/template"
@@ -24,8 +24,8 @@ import (
 	"github.com/vearutop/statigz"
 )
 
-//go:embed index.html
-var indexHTML string
+//go:embed index.html console.css console.js
+var ui embed.FS
 
 type session struct {
 	Host, Profile, Region, Account, ARN, Token string
@@ -77,14 +77,25 @@ func main() {
 }
 
 func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
-	page := template.Must(template.New("index").Parse(indexHTML))
+	page := template.Must(template.ParseFS(ui, "index.html"))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	render := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+s.Token+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
-		if err := page.Execute(w, s); err != nil {
+		data := struct {
+			session
+			Explorer bool
+		}{s, r.URL.Path == "/swagger"}
+		if err := page.Execute(w, data); err != nil {
 			log.Print(err)
 		}
-	})
+	}
+	mux.HandleFunc("GET /{$}", render)
+	mux.HandleFunc("GET /swagger", render)
+	for _, file := range []string{"console.css", "console.js"} {
+		mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, ui, file)
+		})
+	}
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", statigz.FileServer(static.FS)))
 	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, spec)
