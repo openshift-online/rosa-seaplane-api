@@ -1,0 +1,236 @@
+// Start with the small API test payloads. The optional AWS resources follow
+// test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
+export function buildBody(path, fields, target, cluster) {
+  const {name, aws, subnet} = fields;
+  if (path === "oidc_configs") {
+    const {mode, issuerUrl, secretArn, installerRoleArn} = fields;
+    const spec = mode === "managed" ? {type: mode} : {type: mode, issuerUrl, secretArn, installerRoleArn};
+    return {metadata: {name}, spec};
+  }
+  if (path === "nodepools") {
+    const nodePool = {replicas: Number(fields.replicas)};
+    if (aws) {
+      const {instanceType, instanceProfile} = fields;
+      nodePool.platform = {type: "AWS", aws: {instanceType, instanceProfile, subnet: {id: subnet}}};
+      const image = cluster.spec?.hostedCluster?.release?.image;
+      if (image) nodePool.release = {image};
+    }
+    return {metadata: {name: cluster.metadata.name + "." + name}, spec: {nodePool}};
+  }
+  const platform = {type: "AWS"};
+  if (aws) {
+    const {vpc, zone, prefix} = fields;
+    const arn = suffix => "arn:aws:iam::" + target.account + ":role/" + prefix + "-" + suffix;
+    platform.aws = {
+      region: target.region,
+      cloudProviderConfig: {vpc, zone, subnet: {id: subnet}},
+      rolesRef: {
+        ingressARN: arn("ingress"), imageRegistryARN: arn("image-registry"),
+        storageARN: arn("ebs-csi"), networkARN: arn("network-config"),
+        kubeCloudControllerARN: arn("cloud-controller-manager"),
+        nodePoolManagementARN: arn("node-pool-management"),
+        controlPlaneOperatorARN: arn("control-plane-operator")
+      }
+    };
+  }
+  const spec = {channel: fields.channel, hostedCluster: {networking: {}, platform}};
+  if (fields.oidc) spec.oidcConfigId = fields.oidc;
+  if (fields.dns) spec.dnsReservationId = fields.dns;
+  return {metadata: {name}, spec};
+}
+
+// Validate the draft without rewriting pasted JSON. The API validates the full spec.
+export function validateBody(path, text, cluster) {
+  const body = JSON.parse(text);
+  const name = body?.metadata?.name;
+  const spec = body?.spec;
+  if (typeof name !== "string" || !name.trim() || !spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error("Provide metadata.name and a spec object.");
+  }
+  if (body.status || body.metadata.uid || body.metadata.resourceVersion) {
+    throw new Error("Remove status, metadata.uid and metadata.resourceVersion from the create request.");
+  }
+  const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (path === "clusters") {
+    if (!label.test(name)) throw new Error("Use a DNS label for the cluster name.");
+    if (!spec.dnsReservationId && name.length > 18) throw new Error("Names longer than 18 characters require a DNS reservation.");
+    if (typeof spec.channel !== "string" || !spec.channel.trim()) throw new Error("Choose a release channel.");
+  }
+  if (path === "nodepools") {
+    const prefix = cluster.metadata.name + ".";
+    if (!name.startsWith(prefix) || !label.test(name.slice(prefix.length))) {
+      throw new Error("Use " + prefix + " followed by a single DNS label for the node pool name.");
+    }
+    const pool = spec.nodePool;
+    if (!pool || typeof pool !== "object" || Array.isArray(pool) || (pool.clusterName && pool.clusterName !== cluster.metadata.name)) {
+      throw new Error("Provide spec.nodePool for " + cluster.metadata.name + ".");
+    }
+    if (pool.replicas !== undefined && (!Number.isInteger(pool.replicas) || pool.replicas < 0)) {
+      throw new Error("Replicas must be a non-negative integer.");
+    }
+  }
+  if (path === "oidc_configs" && !["managed", "unmanaged"].includes(spec.type)) {
+    throw new Error("Set spec.type to managed or unmanaged.");
+  }
+  return name;
+}
+
+export function setupCreate({api, collection, copyButton, refresh, schedule}) {
+  const dialog = document.querySelector("#create");
+  const $ = selector => dialog.querySelector(selector);
+  const form = $("#fields");
+  const editor = $("#body");
+  const error = $("#create-error");
+  const send = $("#send");
+  const success = document.querySelector("#created");
+  const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config"};
+  let path, cluster, lookups, manual, original, reviewed, armTimer;
+
+  function group(id, enabled) {
+    const fieldset = $("#" + id);
+    fieldset.hidden = fieldset.disabled = !enabled;
+  }
+
+  function generate() {
+    group("network", form.elements.aws.checked);
+    group("unmanaged", form.elements.mode.value === "unmanaged");
+    const fields = Object.fromEntries(Array.from(new FormData(form), ([k, v]) => [k, v.trim()]));
+    editor.value = JSON.stringify(buildBody(path, fields, dialog.dataset, cluster), null, 2);
+    error.hidden = true;
+  }
+
+  function display() {
+    clearTimeout(armTimer);
+    $("#create-title").textContent = reviewed ? "Review " + kinds[path] + " · " + reviewed.name : "Create " + kinds[path];
+    form.hidden = manual || !!reviewed;
+    editor.readOnly = !manual || !!reviewed;
+    $("#edit-json").textContent = manual ? "Reset from form" : "Edit JSON";
+    $("#edit-json").hidden = $("#review").hidden = !!reviewed;
+    $("#revise").hidden = send.hidden = !reviewed;
+    send.textContent = "Create " + kinds[path];
+    error.hidden = true;
+    dialog.scrollTop = editor.scrollTop = 0;
+  }
+
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = false;
+    error.scrollIntoView({block: "nearest"});
+  }
+
+  async function choices(signal) {
+    const [channels, configs] = await Promise.allSettled([api("channels", {signal}), collection("oidc_configs", signal)]);
+    if (signal.aborted) return;
+    const hints = [];
+    if (channels.status === "fulfilled") {
+      for (const c of channels.value.items) $("#channels").append(new Option(c.default?.version || "", c.name));
+      if (!channels.value.items.length) hints.push("No channels available.");
+    } else hints.push("Could not load channels. Enter a channel name.");
+    if (configs.status === "fulfilled") {
+      for (const {metadata, spec, status} of configs.value) {
+        if (metadata.deletionTimestamp || metadata.labels?.["seaplane.io/claimed-by-cluster-uid"] || status?.phase === "Error") continue;
+        if (spec.type === "unmanaged" && status?.phase !== "Ready") continue;
+        $("#issuers").append(new Option(metadata.name, metadata.uid));
+      }
+    } else hints.push("Could not load OIDC configs. You can enter a UID.");
+    $("#lookup-status").textContent = hints.join(" ");
+  }
+
+  $(".draft-actions").append(copyButton(() => editor.value));
+  form.onsubmit = event => event.preventDefault();
+  form.oninput = generate;
+  editor.oninput = () => { error.hidden = true; };
+  $("#edit-json").onclick = () => {
+    if (manual && editor.value !== original && !confirm("Discard your JSON edits and regenerate from the form?")) return;
+    manual = !manual;
+    if (manual) original = editor.value;
+    else generate();
+    display();
+    if (manual) editor.focus();
+  };
+  $("#review").onclick = () => {
+    if (!manual && !form.reportValidity()) return;
+    try {
+      const text = editor.value;
+      reviewed = {text, name: validateBody(path, text, cluster)};
+      display();
+      // A double-click on Review must not also press Create.
+      send.disabled = true;
+      armTimer = setTimeout(() => { send.disabled = false; }, 600);
+      $("#revise").focus();
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+  $("#revise").onclick = () => { reviewed = null; display(); };
+  $("#cancel").onclick = () => dialog.close();
+  dialog.oncancel = event => { if ($("#cancel").disabled) event.preventDefault(); };
+  dialog.onclose = () => {
+    clearTimeout(armTimer);
+    lookups.abort();
+    form.reset();
+    editor.value = original = "";
+    reviewed = null;
+    schedule();
+  };
+  success.querySelector("button").onclick = () => { success.hidden = true; };
+  send.onclick = async () => {
+    if (!reviewed || send.disabled) return;
+    send.disabled = $("#revise").disabled = $("#cancel").disabled = true;
+    send.textContent = "Creating…";
+    let result;
+    try {
+      result = await api(path, {body: reviewed.text});
+    } catch (e) {
+      reviewed = null;
+      display();
+      showError(e.message);
+      return;
+    } finally {
+      send.disabled = $("#revise").disabled = $("#cancel").disabled = false;
+    }
+    const message = success.querySelector("span");
+    message.textContent = "Created " + kinds[path] + " " + reviewed.name + ". ";
+    if (path === "clusters") {
+      const link = document.createElement("a");
+      link.href = "#cluster/" + encodeURIComponent(reviewed.name);
+      link.textContent = "View cluster";
+      message.append(link);
+    }
+    if (path === "oidc_configs") {
+      if (result?.metadata?.uid) message.append("UID " + result.metadata.uid);
+      if (result?.spec?.issuerUrl) message.append(" · Issuer " + result.spec.issuerUrl);
+    }
+    success.hidden = false;
+    dialog.close();
+    if (path !== "oidc_configs") refresh();
+  };
+
+  return (resource, parent) => {
+    path = resource;
+    cluster = parent;
+    manual = false;
+    reviewed = null;
+    $("#endpoint").textContent = "POST /api/v0/" + path;
+    $("#name-label").textContent = parent ? "Pool name for " + parent.metadata.name : "Name";
+    group("cluster-fields", path === "clusters");
+    group("pool-fields", path === "nodepools");
+    group("oidc-fields", path === "oidc_configs");
+    group("aws-fields", path !== "oidc_configs");
+    group("cluster-aws", path === "clusters");
+    group("pool-aws", path === "nodepools");
+    form.scrollTop = 0;
+    form.elements.subnet.value = parent?.spec?.hostedCluster?.platform?.aws?.cloudProviderConfig?.subnet?.id || "";
+    lookups = new AbortController();
+    if (path === "clusters") {
+      $("#channels").replaceChildren();
+      $("#issuers").replaceChildren();
+      $("#lookup-status").textContent = "Loading channels and OIDC configs…";
+      choices(lookups.signal);
+    }
+    generate();
+    display();
+    dialog.showModal();
+    schedule();
+  };
+}

@@ -14,10 +14,21 @@ import (
 )
 
 func TestSignedRequest(t *testing.T) {
-	const payload = `{"name":"example"}`
+	for _, tc := range []struct{ method, path, body string }{
+		{"PUT", "/api/v0/authz/policies/abc?type=custom", `{"name":"example"}`},
+		{"POST", "/api/v0/clusters", `{"metadata":{"name":"dev"},"spec":{"channel":"stable"}}`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			testSignedRequest(t, tc.method, tc.path, tc.body)
+		})
+	}
+}
+
+func testSignedRequest(t *testing.T, method, path, payload string) {
+	t.Helper()
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		if err != nil || string(body) != payload || r.Method != "PUT" || r.RequestURI != "/prod/api/v0/authz/policies/abc?type=custom" {
+		if err != nil || string(body) != payload || r.Method != method || r.RequestURI != "/prod"+path {
 			t.Errorf("unexpected request %s %s %q (%v)", r.Method, r.RequestURI, body, err)
 		}
 		auth := r.Header.Get("Authorization")
@@ -41,7 +52,7 @@ func TestSignedRequest(t *testing.T) {
 	s := session{Target: target, Host: "127.0.0.1:8282", Region: "us-east-1", Token: "local"}
 	cfg := aws.Config{Credentials: credentials.NewStaticCredentialsProvider("test", "secret", "session")}
 	signer := transport.New(upstream.Client().Transport, cfg, s.Region, "", "")
-	req := httptest.NewRequest("PUT", "http://"+s.Host+"/api/v0/authz/policies/abc?type=custom", strings.NewReader(payload))
+	req := httptest.NewRequest(method, "http://"+s.Host+path, strings.NewReader(payload))
 	req.Header.Set("Origin", "http://"+s.Host)
 	req.Header.Set("X-OpenAPI-Token", s.Token)
 	req.Header.Set("Content-Type", "application/json")
@@ -61,7 +72,7 @@ func TestLocalUI(t *testing.T) {
 	h := s.handler("../../api/v1alpha1/public/openapi.yaml", nil)
 	for path, want := range map[string]string{
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
-		"/console.js": "X-OpenAPI-Token", "/console.css": ".masthead",
+		"/console.js": "X-OpenAPI-Token", "/create.js": "setupCreate", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
 		w := httptest.NewRecorder()
@@ -81,10 +92,14 @@ func TestLocalUI(t *testing.T) {
 			t.Error("console is missing the session token")
 		}
 	}
-	for _, tc := range []struct{ host, origin, token string }{
-		{s.Host, "", ""}, {s.Host, "", "stale"}, {s.Host, "https://other.example", s.Token}, {"other.example", "", s.Token},
+	for _, tc := range []struct{ method, host, origin, token string }{
+		{"GET", s.Host, "", ""},
+		{"POST", s.Host, "", ""},
+		{"POST", s.Host, "", "stale"},
+		{"POST", s.Host, "https://other.example", s.Token},
+		{"POST", "other.example", "", s.Token},
 	} {
-		req := httptest.NewRequest("GET", "http://"+tc.host+"/api/v0/live", nil)
+		req := httptest.NewRequest(tc.method, "http://"+tc.host+"/api/v0/clusters", nil)
 		req.Header.Set("Origin", tc.origin)
 		req.Header.Set("X-OpenAPI-Token", tc.token)
 		w := httptest.NewRecorder()
