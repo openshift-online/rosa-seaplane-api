@@ -1,7 +1,10 @@
+import {differences, requestedSpec} from "./changes.js";
 import {setupCreate} from "./create.js";
 
 const $ = selector => document.querySelector(selector);
-const tabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", conditions: "Conditions", json: "Raw JSON"};
+const commonTabs = {configuration: "Configuration", conditions: "Conditions", json: "Raw JSON", rendered: "Rendered HyperShift"};
+const clusterTabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", ...commonTabs};
+const poolTabs = {overview: "Overview", ...commonTabs};
 const phases = {Ready: "green", Provisioning: "blue", WaitingForPlacement: "amber", WaitingForCluster: "amber", Deleting: "gray"};
 const phaseOf = resource => resource.status?.phase || "Unknown";
 const words = text => text.replace(/([a-z])([A-Z])/g, (_, a, b) => a + " " + b.toLowerCase());
@@ -89,6 +92,10 @@ function overview(c) {
     ["Base domain", status.baseDomain], ["Management cluster", status.placementRef?.managementCluster],
     ["Placement", status.placementRef?.name]
   ];
+  return facts(fields);
+}
+
+function facts(fields) {
   return el("dl", "panel facts", ...fields.map(([key, value]) => el("div", "", el("dt", "", key), el("dd", "", value))));
 }
 
@@ -108,12 +115,12 @@ function conditions({conditions = []}) {
     conditions.map(c => [c.type, c.status, c.reason, c.message, age(c.lastTransitionTime)]));
 }
 
-function nodePools(pools) {
+function nodePools(pools, base) {
   if (!pools.length) return el("p", "notice", "No node pools for this cluster.");
   return table(["Node pool", "Phase", "Instance type", "Version", "Current", "Desired"], pools.map(p => {
     const spec = p.spec?.nodePool;
     const scaling = spec?.autoScaling;
-    return [p.metadata.name, phase(p), spec?.platform?.aws?.instanceType, p.status?.version, p.status?.replicas,
+    return [link(p.metadata.name, base + "/pools/" + encodeURIComponent(p.metadata.name)), phase(p), spec?.platform?.aws?.instanceType, p.status?.version, p.status?.replicas,
       scaling ? scaling.min + "–" + scaling.max + " (auto)" : spec?.replicas];
   }));
 }
@@ -137,6 +144,32 @@ function rawJSON(cluster) {
   return el("div", "raw", copyButton(() => text), el("pre", "", text));
 }
 
+function comparison(rows, headings) {
+  const cell = value => value === undefined ? "—" : el("code", "", JSON.stringify(value));
+  if (!rows.length) return el("p", "notice", "No differences.");
+  return table(["Field", ...headings], rows.map(r => [el("code", "", r.path), cell(r.before), cell(r.after)]));
+}
+
+async function renderedView(resource, pool, signal) {
+  const path = pool ? "renderednodepools" : "renderedhostedclusters";
+  let snapshot;
+  try {
+    snapshot = await api(path + "/" + encodeURIComponent(resource.metadata.name), {signal});
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    return el("p", "panel notice", "No rendered snapshot available. It may still be pending. Refresh to check again.");
+  }
+  if (!snapshot.spec) throw new Error("Missing spec in the rendered snapshot.");
+  const requested = requestedSpec(resource, snapshot.spec, pool);
+  const rows = differences(requested, snapshot.spec);
+  const info = el("div", "aggregate", el("h2", "", "Spec differences"), el("span", "count", rows.length),
+    "Operator defaults and overrides are included. Snapshots can lag behind the saved request.");
+  const columns = el("div", "pair",
+    el("section", "", el("h2", "", "Saved Seaplane resource"), rawJSON(resource)),
+    el("section", "", el("h2", "", "Rendered " + (pool ? "NodePool" : "HostedCluster")), rawJSON(snapshot)));
+  return el("div", "compare", el("div", "panel", info, comparison(rows, ["Requested", "Rendered"])), columns);
+}
+
 async function api(path, {query = "", signal, body} = {}) {
   const method = body === undefined ? "GET" : "POST";
   const headers = {"X-OpenAPI-Token": $("#console").dataset.token};
@@ -157,7 +190,7 @@ async function api(path, {query = "", signal, body} = {}) {
       message = [status.message || message, ...causes].join("\n");
     } catch { /* Local proxy errors are text. */ }
     if (method === "POST" && response.status >= 500) message += "\n" + uncertain;
-    throw new Error(method + " /" + path + " returned " + response.status + " · " + message);
+    throw Object.assign(new Error(method + " /" + path + " returned " + response.status + " · " + message), {status: response.status});
   }
   // An empty or truncated success response must not prompt a second create.
   if (method === "POST") return response.json().catch(() => null);
@@ -182,8 +215,15 @@ function show(container, view) {
 }
 
 async function render(signal) {
-  const [, name, tab = "overview"] = location.hash.split("/");
+  const [, name, page, child, subpage] = location.hash.split("/");
   const cluster = clusters.find(c => encodeURIComponent(c.metadata.name) === name);
+  const pool = page === "pools" && !!child;
+  const base = "#cluster/" + name;
+  const tab = pool ? subpage : page;
+  const tabs = pool ? poolTabs : clusterTabs;
+  const back = $("#back");
+  back.href = pool ? base + "/pools" : "#";
+  back.textContent = pool ? "← Node pools" : "← All clusters";
   $("#pool-actions").hidden = true;
   $("#inventory").hidden = !!name;
   $("#details").hidden = $("#back").hidden = !name;
@@ -201,31 +241,56 @@ async function render(signal) {
     content.replaceChildren(el("p", "notice", "This cluster is no longer in the list for this account."));
     return;
   }
-  $("#summary").append(phase(cluster));
-  const active = Object.hasOwn(tabs, tab) ? tab : "overview";
-  const nav = $("#tabs");
-  if (!nav.childElementCount || nav.dataset.cluster !== name) {
-    nav.dataset.cluster = name;
-    nav.replaceChildren(...Object.entries(tabs).map(([id, title]) => link(title, "#cluster/" + name + "/" + id)));
-  }
-  for (const a of nav.children) a.setAttribute("aria-current", a.hash.endsWith("/" + active) ? "page" : "false");
-  const status = cluster.status || {};
-  if (active === "pools") {
-    // An empty clusterId would return every pool in the account.
+  let resource = cluster;
+  let pools;
+  if (page === "pools") {
     const uid = cluster.metadata.uid;
     if (!uid) throw new Error("Cannot load node pools without a cluster UID.");
-    $("#new-pool").onclick = () => openCreate("nodepools", cluster);
-    const pools = await collection("nodepools", signal, {clusterId: uid});
+    pools = await collection("nodepools", signal, {clusterId: uid});
     if (signal.aborted) return;
-    $("#pool-actions").hidden = false;
-    show(content, el("div", "panel", nodePools(pools)));
-  } else if (active === "overview") {
-    show(content, overview(cluster));
-  } else if (active === "json") {
-    show(content, rawJSON(cluster));
-  } else {
-    show(content, el("div", "panel", active === "conditions" ? conditions(status) : preflight(status)));
+    if (pool) {
+      resource = pools.find(p => encodeURIComponent(p.metadata.name) === child);
+      if (!resource) {
+        $("#tabs").replaceChildren();
+        content.replaceChildren(el("p", "notice", "Node pool not found in this cluster."));
+        return;
+      }
+      $("h1").textContent = resource.metadata.name;
+      document.title = resource.metadata.name + " · ROSA Seaplane";
+    }
   }
+  $("#summary").append(phase(resource));
+  const active = Object.hasOwn(tabs, tab) ? tab : "overview";
+  const nav = $("#tabs");
+  const prefix = pool ? base + "/pools/" + child : base;
+  if (!nav.childElementCount || nav.dataset.resource !== prefix) {
+    nav.dataset.resource = prefix;
+    nav.replaceChildren(...Object.entries(tabs).map(([id, title]) => link(title, prefix + "/" + id)));
+  }
+  for (const a of nav.children) a.setAttribute("aria-current", a.hash.endsWith("/" + active) ? "page" : "false");
+  const {metadata, spec = {}, status = {}} = resource;
+  let view;
+  if (active === "pools") {
+    $("#new-pool").onclick = () => openCreate("nodepools", cluster);
+    $("#pool-actions").hidden = false;
+    view = el("div", "panel", nodePools(pools, base));
+  } else if (active === "overview" && pool) {
+    const np = spec.nodePool || {};
+    view = facts([["Cluster", link(cluster.metadata.name, base)], ["Node pool UID", metadata.uid],
+      ["Current replicas", status.replicas], ["Desired replicas", np.autoScaling ?
+        np.autoScaling.min + "–" + np.autoScaling.max + " (auto)" : np.replicas],
+      ["Instance type", np.platform?.aws?.instanceType], ["OpenShift version", status.version],
+      ["Subnet", np.platform?.aws?.subnet?.id], ["Created", age(metadata.creationTimestamp)]]);
+  } else if (active === "overview") {
+    view = overview(cluster);
+  } else if (active === "rendered") {
+    view = await renderedView(resource, pool, signal);
+  } else if (active === "configuration" || active === "json") {
+    view = rawJSON(active === "configuration" ? spec : resource);
+  } else {
+    view = el("div", "panel", active === "conditions" ? conditions(status) : preflight(status));
+  }
+  if (!signal.aborted) show(content, view);
 }
 
 async function refresh(navigating = false) {

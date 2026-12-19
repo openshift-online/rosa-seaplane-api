@@ -72,7 +72,7 @@ func TestLocalUI(t *testing.T) {
 	h := s.handler("../../api/v1alpha1/public/openapi.yaml", nil)
 	for path, want := range map[string]string{
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
-		"/console.js": "X-OpenAPI-Token", "/create.js": "setupCreate", "/console.css": ".masthead",
+		"/console.js": "X-OpenAPI-Token", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
 		w := httptest.NewRecorder()
