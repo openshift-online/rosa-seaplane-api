@@ -24,12 +24,13 @@ import (
 	"github.com/vearutop/statigz"
 )
 
-//go:embed index.html features.html console.css console.js create.js changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
+//go:embed index.html features.html console.css console.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
 var ui embed.FS
 
 type session struct {
 	Host, Profile, Region, Account, ARN, Token string
 	Target                                     *url.URL
+	discovery                                  *awsDiscovery
 }
 
 func main() {
@@ -63,6 +64,7 @@ func main() {
 		log.Fatalf("profile %s resolved to account %s, expected %s", s.Profile, s.Account, expected)
 	}
 
+	s.discovery = newAWSDiscovery(cfg)
 	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
 		log.Fatal(err)
@@ -100,7 +102,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	mux.HandleFunc("GET /access", render)
 	mux.HandleFunc("GET /features", render)
 	mux.HandleFunc("GET /swagger", render)
-	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "create.js", "changes.js", "fields.js", "cedar.js", "builder.js"} {
+	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {
 		mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, ui, file)
 		})
@@ -131,6 +133,11 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 			}
 			next(w, r)
 		}
+	}
+	if s.discovery != nil {
+		mux.HandleFunc("GET /local/aws/vpcs", protected(s.discovery.suggestions))
+		mux.HandleFunc("GET /local/aws/subnets", protected(s.discovery.suggestions))
+		mux.HandleFunc("GET /local/aws/role-prefixes", protected(s.discovery.suggestions))
 	}
 	cedar := newCedarEditor()
 	mux.HandleFunc("GET /local/cedar/actions", protected(cedar.actions))

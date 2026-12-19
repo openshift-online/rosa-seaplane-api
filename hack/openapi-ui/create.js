@@ -2,14 +2,9 @@ import {patchChanges, differences} from "./changes.js";
 import {settings, validateRegistries} from "./fields.js";
 import {claim, clusterDeletionBlock} from "./resources.js";
 import {phaseOf} from "./ui.js";
-
-// The role names follow test/e2e-lifecycle/infra_test.go. Advanced AWS can
-// override individual ARNs before the same checks run on the final JSON.
-const roleSuffixes = {
-  ingressARN: "ingress", imageRegistryARN: "image-registry", storageARN: "ebs-csi",
-  networkARN: "network-config", kubeCloudControllerARN: "cloud-controller-manager",
-  nodePoolManagementARN: "node-pool-management", controlPlaneOperatorARN: "control-plane-operator"
-};
+import {suggestAWS} from "./aws.js";
+// Follow test/e2e-lifecycle/infra_test.go for both suggestions and generated ARNs.
+import roleSuffixes from "./roles.json" with {type: "json"};
 
 export function availableIssuer(config) {
   const {metadata, spec, status} = config;
@@ -474,10 +469,13 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     group("aws-fields", !current && ["clusters", "nodepools"].includes(path));
     group("pool-toggle", path === "nodepools");
     group("cluster-aws", path === "clusters");
+    group("cluster-zone", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;
-    form.elements.subnet.value = parent?.spec?.hostedCluster?.platform?.aws?.cloudProviderConfig?.subnet?.id || "";
     lookups = new AbortController();
+    if (!current && (path === "clusters" || path === "nodepools")) {
+      suggestAWS(form, parent, lookups.signal, generate);
+    }
     $("#lookup-status").textContent = $("#gate-status").textContent = "";
     if (path === "clusters") {
       $("#channels").replaceChildren();

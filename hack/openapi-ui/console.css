@@ -136,6 +136,8 @@ h2 { font-size: 18px; color: var(--ink); }
 #fields fieldset[hidden], #fields[hidden], #lookup-status:empty { display: none; }
 #fields label { min-width: 0; font-weight: 550; font-size: 13px; overflow-wrap: anywhere; }
 #fields small { font-size: 12px; font-weight: 400; color: var(--muted); }
+#network small[role=status] { margin-top: -10px; }
+#network small[role=status]:empty { display: none; }
 #fields .field-note, :is(#fields, .action-form) label:has(> :enabled:required)::before {
   float: right;
   margin-left: 8px;
@@ -225,7 +227,7 @@ h2 { font-size: 18px; color: var(--ink); }
 #guide tbody tr:hover { background: #f6faff; }
 #guide [data-status="Implemented"] { color: #146b44; background: #e4f6ed; }
 #guide [data-status="Gated"] { color: #105dab; background: #e5f1ff; }
-#guide [data-status="Partial"] { color: #905807; background: #fff3d4; }
+#guide [data-status="Partial"], #guide [data-status="Temporary workaround"] { color: #905807; background: #fff3d4; }
 #guide h2 { font-size: 22px; margin: 34px 0 14px; }
 #guide h3 { font-size: 17px; margin: 0; }
 #guide article { padding: 22px 26px; }
