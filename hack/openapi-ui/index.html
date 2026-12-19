@@ -3,22 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Seaplane API · {{.Profile}}</title>
+  <title>{{if .Explorer}}API Explorer{{else}}Clusters{{end}} · ROSA Seaplane</title>
   <link rel="icon" href="/assets/favicon-32x32.png">
-  <link rel="stylesheet" href="/assets/swagger-ui.css">
-  <style>
-    body { margin: 0; background: #fafafa; }
-    header { position: sticky; top: 0; z-index: 10; background: #151515; color: white; border-top: 3px solid #e00; }
-    header div { max-width: 1420px; margin: auto; padding: 12px 20px; font: 14px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
-    header strong { margin-right: 1em; }
-    header code { display: block; color: #ddd; }
-  </style>
+  {{if .Explorer}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
+  <link rel="stylesheet" href="/console.css">
 </head>
 <body>
-  <header><div>
-    <strong>{{.Profile}}</strong> {{.Target}} · {{.Region}} · Account {{.Account}}
-    <code>{{.ARN}}</code>
-  </div></header>
+  <header class="masthead">
+    <div class="wrap bar">
+      <a class="brand" href="/">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="#ff4343" aria-hidden="true">
+          <path d="M1 10 16 2l15 8-15 8zM1 16l4-2 11 6 11-6 4 2-15 8zM1 22l4-2 11 6 11-6 4 2-15 8z"/>
+        </svg>
+        ROSA Seaplane
+      </a>
+      <nav aria-label="Main">
+        <a href="/" {{if not .Explorer}}aria-current="page"{{end}}>Console</a>
+        <a href="/swagger" {{if .Explorer}}aria-current="page"{{end}}>API Explorer</a>
+      </nav>
+      <details class="identity">
+        <summary>
+          <span>{{.Region}}</span>
+          <b>{{.Profile}}</b> {{.Account}}
+        </summary>
+        <div>
+          <strong>API endpoint</strong>{{.Target}}
+          <strong>Caller ARN</strong>{{.ARN}}
+        </div>
+      </details>
+    </div>
+  </header>
+  {{if .Explorer}}
+  <div class="caller">{{.Target}} · {{.ARN}}</div>
   <main id="swagger-ui"></main>
   <script src="/assets/swagger-ui-bundle.js"></script>
   <script nonce="{{.Token}}">
@@ -38,5 +54,44 @@
       }
     });
   </script>
+  {{else}}
+  <main id="console" class="wrap" data-token="{{.Token}}">
+    <a id="back" href="#" hidden>← All clusters</a>
+    <div class="toolbar">
+      <div class="heading"><h1>Clusters</h1><span id="summary"></span></div>
+      <div class="refresh">
+        <span id="updated" role="status"></span>
+        <select id="interval" aria-label="Automatic refresh interval">
+          <option value="0">Auto-refresh off</option>
+          <option value="15">Every 15s</option>
+          <option value="30" selected>Every 30s</option>
+          <option value="60">Every minute</option>
+        </select>
+        <button id="refresh" title="Refresh now" aria-label="Refresh now">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 8a7 7 0 1 0-.8 6M17 3v5h-5"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div id="error" role="alert" hidden></div>
+    <section id="inventory" class="panel">
+      <div class="filters">
+        <label class="search">
+          <svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12 12 6 6"/></svg>
+          <input id="search" type="search" placeholder="Search clusters" aria-label="Search clusters by name">
+        </label>
+        <select id="phase" aria-label="Filter by phase"><option value="">All phases</option></select>
+        <a class="view-api" href="/swagger#/Clusters/listUserClusters">View API ↗</a>
+      </div>
+      <div id="list"><p class="notice">Loading clusters…</p></div>
+    </section>
+    <section id="details" hidden>
+      <nav id="tabs" aria-label="Cluster details"></nav>
+      <div id="content"></div>
+    </section>
+  </main>
+  <script type="module" src="/console.js" nonce="{{.Token}}"></script>
+  {{end}}
 </body>
 </html>
