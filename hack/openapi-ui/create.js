@@ -1,3 +1,6 @@
+import {patchChanges, differences} from "./changes.js";
+import {settings} from "./fields.js";
+
 // Start with the small API test payloads. The optional AWS resources follow
 // test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
 export function buildBody(path, fields, target, cluster) {
@@ -8,7 +11,7 @@ export function buildBody(path, fields, target, cluster) {
     return {metadata: {name}, spec};
   }
   if (path === "nodepools") {
-    const nodePool = {replicas: Number(fields.replicas)};
+    const nodePool = scaling(fields);
     if (aws) {
       const {instanceType, instanceProfile} = fields;
       nodePool.platform = {type: "AWS", aws: {instanceType, instanceProfile, subnet: {id: subnet}}};
@@ -39,6 +42,33 @@ export function buildBody(path, fields, target, cluster) {
   return {metadata: {name}, spec};
 }
 
+export function scaling(fields, old) {
+  const auto = fields.scaling === "auto";
+  const values = auto ? {autoScaling: {min: Number(fields.min), max: Number(fields.max)}} :
+    {replicas: Number(fields.replicas)};
+  if (old) {
+    if (auto && old.replicas != null) values.replicas = null;
+    if (!auto && old.autoScaling != null) values.autoScaling = null;
+    if (old.replicas == null && !old.autoScaling && !auto && values.replicas === 2) return {};
+    if (!differences(old, values, {partial: true}).length) return {};
+  }
+  return values;
+}
+
+export function validatePool(spec, existing = {}) {
+  const pool = spec.nodePool || {};
+  const {replicas, autoScaling} = {...existing.nodePool, ...pool};
+  const valid = n => Number.isInteger(n) && n >= 0 && n <= 2147483647;
+  if (replicas != null && !valid(replicas)) throw new Error("Replicas must be a non-negative integer.");
+  if (autoScaling != null) {
+    if (replicas != null) throw new Error("Choose either autoscaling or fixed replicas. Clear the other mode with null.");
+    const {min, max} = autoScaling;
+    if (!valid(min) || !valid(max) || max < 1 || min > max) throw new Error("Use 0 ≤ minimum ≤ maximum and a maximum of at least 1.");
+  }
+  const budget = {...existing, ...spec}.maxUnavailable;
+  if (replicas != null && typeof budget === "number" && budget > replicas) throw new Error("Max unavailable exceeds replicas.");
+}
+
 // Validate the draft without rewriting pasted JSON. The API validates the full spec.
 export function validateBody(path, text, cluster) {
   const body = JSON.parse(text);
@@ -65,9 +95,7 @@ export function validateBody(path, text, cluster) {
     if (!pool || typeof pool !== "object" || Array.isArray(pool) || (pool.clusterName && pool.clusterName !== cluster.metadata.name)) {
       throw new Error("Provide spec.nodePool for " + cluster.metadata.name + ".");
     }
-    if (pool.replicas !== undefined && (!Number.isInteger(pool.replicas) || pool.replicas < 0)) {
-      throw new Error("Replicas must be a non-negative integer.");
-    }
+    validatePool(spec);
   }
   if (path === "oidc_configs" && !["managed", "unmanaged"].includes(spec.type)) {
     throw new Error("Set spec.type to managed or unmanaged.");
@@ -75,7 +103,7 @@ export function validateBody(path, text, cluster) {
   return name;
 }
 
-export function setupCreate({api, collection, copyButton, refresh, schedule}) {
+export function setupCreate({api, collection, copyButton, refresh, schedule, comparison}) {
   const dialog = document.querySelector("#create");
   const $ = selector => dialog.querySelector(selector);
   const form = $("#fields");
@@ -84,7 +112,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
   const send = $("#send");
   const success = document.querySelector("#created");
   const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config"};
-  let path, cluster, lookups, manual, original, reviewed, armTimer;
+  let path, cluster, current, endpoint, readSettings, lookups, manual, original, reviewed, armTimer;
 
   function group(id, enabled) {
     const fieldset = $("#" + id);
@@ -92,22 +120,40 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
   }
 
   function generate() {
+    group("fixed", form.elements.scaling.value === "fixed");
+    group("auto", form.elements.scaling.value === "auto");
     group("network", form.elements.aws.checked);
     group("unmanaged", form.elements.mode.value === "unmanaged");
     const fields = Object.fromEntries(Array.from(new FormData(form), ([k, v]) => [k, v.trim()]));
-    editor.value = JSON.stringify(buildBody(path, fields, dialog.dataset, cluster), null, 2);
-    error.hidden = true;
+    try {
+      const draft = current ? {spec: {}} : buildBody(path, fields, dialog.dataset, cluster);
+      if (current && path === "nodepools") {
+        const changes = scaling(fields, current.spec.nodePool);
+        if (Object.keys(changes).length) draft.spec.nodePool = changes;
+      }
+      readSettings(draft.spec);
+      editor.value = JSON.stringify(draft, null, 2);
+      error.hidden = true;
+    } catch (e) {
+      editor.value = "";
+      error.textContent = e.message;
+      error.hidden = false;
+    }
   }
 
   function display() {
     clearTimeout(armTimer);
-    $("#create-title").textContent = reviewed ? "Review " + kinds[path] + " · " + reviewed.name : "Create " + kinds[path];
+    const action = current ? "Edit " : "Create ";
+    $("#create-title").textContent = reviewed ? "Review " + kinds[path] + " · " + reviewed.name :
+      action + kinds[path] + (current ? " · " + current.metadata.name : "");
+    $("#patch-review").hidden = !reviewed?.changes;
+    if (reviewed?.changes) $("#patch-review").replaceChildren(comparison(reviewed.changes, ["Current", "Patch"]));
     form.hidden = manual || !!reviewed;
     editor.readOnly = !manual || !!reviewed;
     $("#edit-json").textContent = manual ? "Reset from form" : "Edit JSON";
     $("#edit-json").hidden = $("#review").hidden = !!reviewed;
     $("#revise").hidden = send.hidden = !reviewed;
-    send.textContent = "Create " + kinds[path];
+    send.textContent = current ? "Apply changes" : "Create " + kinds[path];
     error.hidden = true;
     dialog.scrollTop = editor.scrollTop = 0;
   }
@@ -152,7 +198,15 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
     if (!manual && !form.reportValidity()) return;
     try {
       const text = editor.value;
-      reviewed = {text, name: validateBody(path, text, cluster)};
+      if (!manual && !text) return showError(error.textContent);
+      if (current) {
+        const draft = JSON.parse(text);
+        const changes = patchChanges(current.spec, draft);
+        if (path === "nodepools") validatePool(draft.spec, current.spec);
+        reviewed = {text, name: current.metadata.name, changes};
+      } else {
+        reviewed = {text, name: validateBody(path, text, cluster)};
+      }
       display();
       // A double-click on Review must not also press Create.
       send.disabled = true;
@@ -170,17 +224,25 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
     lookups.abort();
     form.reset();
     editor.value = original = "";
-    reviewed = null;
+    reviewed = current = readSettings = null;
+    $("#settings").replaceChildren();
+    $("#patch-review").replaceChildren();
     schedule();
   };
   success.querySelector("button").onclick = () => { success.hidden = true; };
   send.onclick = async () => {
     if (!reviewed || send.disabled) return;
     send.disabled = $("#revise").disabled = $("#cancel").disabled = true;
-    send.textContent = "Creating…";
+    send.textContent = "Sending…";
     let result;
     try {
-      result = await api(path, {body: reviewed.text});
+      if (current) {
+        const latest = await api(endpoint);
+        if (latest.metadata.uid !== current.metadata.uid || differences(current.spec, latest.spec).length) {
+          throw new Error("The resource changed while you were editing. Copy your draft, refresh and review the new values.");
+        }
+      }
+      result = await api(endpoint, {method: current ? "PATCH" : "POST", body: reviewed.text});
     } catch (e) {
       reviewed = null;
       display();
@@ -190,7 +252,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
       send.disabled = $("#revise").disabled = $("#cancel").disabled = false;
     }
     const message = success.querySelector("span");
-    message.textContent = "Created " + kinds[path] + " " + reviewed.name + ". ";
+    message.textContent = (current ? "Updated " : "Created ") + kinds[path] + " " + reviewed.name + ". ";
     if (path === "clusters") {
       const link = document.createElement("a");
       link.href = "#cluster/" + encodeURIComponent(reviewed.name);
@@ -206,17 +268,26 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
     if (path !== "oidc_configs") refresh();
   };
 
-  return (resource, parent) => {
+  return (resource, parent, existing) => {
     path = resource;
+    current = existing;
+    endpoint = current ? path + "/" + encodeURIComponent(current.metadata.name) : path;
+    readSettings = settings($("#settings"), path, current);
+    $("#name-field").hidden = form.elements.namedItem("name").disabled = !!current;
     cluster = parent;
     manual = false;
     reviewed = null;
-    $("#endpoint").textContent = "POST /api/v0/" + path;
+    $("#endpoint").textContent = (current ? "PATCH " : "POST ") + "/api/v0/" + endpoint;
     $("#name-label").textContent = parent ? "Pool name for " + parent.metadata.name : "Name";
-    group("cluster-fields", path === "clusters");
+    group("cluster-fields", !current && path === "clusters");
     group("pool-fields", path === "nodepools");
+    const np = current?.spec.nodePool;
+    form.elements.scaling.value = np?.autoScaling ? "auto" : "fixed";
+    form.elements.replicas.value = np?.replicas ?? 2;
+    form.elements.min.value = np?.autoScaling?.min ?? 0;
+    form.elements.max.value = np?.autoScaling?.max ?? 3;
     group("oidc-fields", path === "oidc_configs");
-    group("aws-fields", path !== "oidc_configs");
+    group("aws-fields", !current && path !== "oidc_configs");
     group("cluster-aws", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;
@@ -228,8 +299,8 @@ export function setupCreate({api, collection, copyButton, refresh, schedule}) {
       $("#lookup-status").textContent = "Loading channels and OIDC configs…";
       choices(lookups.signal);
     }
-    generate();
     display();
+    generate();
     dialog.showModal();
     schedule();
   };

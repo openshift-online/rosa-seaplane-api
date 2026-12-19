@@ -94,6 +94,7 @@
     </section>
     <section id="details" hidden>
       <nav id="tabs" aria-label="Cluster details"></nav>
+      <div id="edit-actions" hidden><button class="primary" id="edit-resource"></button></div>
       <div id="pool-actions" hidden><button class="primary" id="new-pool">Create node pool</button></div>
       <div id="content"></div>
     </section>
@@ -104,7 +105,7 @@
       </header>
       <div class="composer">
         <form id="fields" autocomplete="off">
-          <label><span id="name-label"></span><input name="name" required autofocus></label>
+          <label id="name-field"><span id="name-label"></span><input name="name" required autofocus></label>
           <fieldset id="cluster-fields">
             <label>Channel<input name="channel" list="channels" placeholder="Choose or enter a channel" required></label>
             <datalist id="channels"></datalist>
@@ -125,7 +126,12 @@
             </fieldset>
           </fieldset>
           <fieldset id="pool-fields">
-            <label>Replicas<input name="replicas" type="number" min="0" max="2147483647" value="2" required></label>
+            <label>Scaling<select name="scaling"><option value="fixed">Fixed replicas</option><option value="auto">Autoscaling</option></select></label>
+            <fieldset id="fixed"><label>Replicas<input name="replicas" type="number" min="0" max="2147483647" value="2" required></label></fieldset>
+            <fieldset id="auto">
+              <label>Minimum replicas<input name="min" type="number" min="0" value="0" required></label>
+              <label>Maximum replicas<input name="max" type="number" min="1" value="3" required></label>
+            </fieldset>
           </fieldset>
           <fieldset id="aws-fields">
             <label class="toggle"><input name="aws" type="checkbox"> Include existing AWS resources</label>
@@ -143,6 +149,7 @@
             </fieldset>
             <small>Provisioning requires AWS networking and IAM setup. This request does not create those prerequisites.</small>
           </fieldset>
+          <div id="settings"></div>
         </form>
         <section class="draft">
           <div class="draft-actions">
@@ -152,6 +159,7 @@
           <textarea id="body" aria-label="Request JSON" autocomplete="off" spellcheck="false" autocapitalize="off" readonly></textarea>
         </section>
       </div>
+      <div id="patch-review" class="compare" hidden></div>
       <div id="create-error" role="alert" hidden></div>
       <footer>
         <button id="cancel">Cancel</button>

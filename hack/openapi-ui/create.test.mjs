@@ -57,3 +57,16 @@ test("reject malformed JSON, invalid names and pasted server state before review
     assert.throws(() => validate(JSON.stringify({metadata, spec})));
   }
 });
+
+import {scaling, validatePool} from "./create.js";
+test("scale to zero and explicitly clear the previous mode only when switching", () => {
+  const auto = {scaling: "auto", min: "0", max: "3"};
+  const old = {replicas: 2};
+  const enabled = scaling(auto, old);
+  assert.deepEqual(enabled, {replicas: null, autoScaling: {min: 0, max: 3}});
+  assert.deepEqual(scaling(auto, enabled), {});
+  assert.deepEqual(scaling({replicas:"0"}, enabled), {replicas:0, autoScaling:null});
+  assert.throws(() => validatePool({nodePool:{replicas:1}}, {nodePool:enabled}));
+  assert.throws(() => validatePool({nodePool:{autoScaling:{min:2,max:1}}}));
+  assert.throws(() => validatePool({nodePool:{replicas:0}}, {maxUnavailable:1}));
+});
