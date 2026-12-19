@@ -20,6 +20,7 @@ require (
 	github.com/openshift-online/rosa-seaplane-api/seaplane-api v0.0.0
 	github.com/swaggest/swgui v1.8.9
 	github.com/vearutop/statigz v1.4.0
+	sigs.k8s.io/yaml v1.6.0
 )
 
 require (
@@ -33,5 +34,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.37.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.42.0 // indirect
 	github.com/aws/smithy-go v1.28.1 // indirect
+	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	golang.org/x/exp v0.0.0-20251219203646-944ab1f22d93 // indirect
 )
