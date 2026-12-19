@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else if eq .Path "/account"}}Account{{else if eq .Path "/access"}}Access{{else}}Clusters{{end}} · ROSA Seaplane</title>
-  <link rel="icon" href="/assets/favicon-32x32.png">
+  <link rel="icon" type="image/svg+xml" href="/seaplane.svg">
   {{if eq .Path "/swagger"}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
   <link rel="stylesheet" href="/console.css">
 </head>
@@ -12,9 +12,7 @@
   <header class="masthead">
     <div class="wrap bar">
       <a class="brand" href="/">
-        <svg width="32" height="32" viewBox="0 0 32 32" fill="#ff4343" aria-hidden="true">
-          <path d="M1 10 16 2l15 8-15 8zM1 16l4-2 11 6 11-6 4 2-15 8zM1 22l4-2 11 6 11-6 4 2-15 8z"/>
-        </svg>
+        <img width="32" height="32" alt="" src="/seaplane.svg">
         ROSA Seaplane
       </a>
       <nav aria-label="Main">

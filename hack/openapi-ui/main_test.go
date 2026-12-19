@@ -75,7 +75,7 @@ func TestLocalUI(t *testing.T) {
 	for path, want := range map[string]string{
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
 		"/features": "Search features", "/access": "policy-editor", "/access.js": "authz/policies", "/resources.js": "labelPatch",
-		"/aws.js": "suggestAWS", "/roles.json": "controlPlaneOperatorARN",
+		"/seaplane.svg": "#ff4343", "/aws.js": "suggestAWS", "/roles.json": "controlPlaneOperatorARN",
 		"/builder.js": "policyBuilder", "/cedar.js": "fromStatement",
 		"/account": "workspace", "/account.js": "oidc_configs", "/manage.js": "function mount",
 		"/ui.js": "X-OpenAPI-Token", "/console.js": "renderList", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
@@ -89,6 +89,9 @@ func TestLocalUI(t *testing.T) {
 		if path == "/" || path == "/account" || path == "/access" || path == "/swagger" || path == "/features" {
 			if !strings.Contains(w.Body.String(), `href="/features"`) || !strings.Contains(w.Body.String(), `href="`+path+`" aria-current="page"`) {
 				t.Errorf("%s is missing navigation or the active tab", path)
+			}
+			if !strings.Contains(w.Body.String(), `rel="icon" type="image/svg+xml" href="/seaplane.svg"`) {
+				t.Errorf("%s is missing the console favicon", path)
 			}
 			if !strings.Contains(w.Body.String(), s.Profile) {
 				t.Errorf("%s is missing the AWS profile", path)
