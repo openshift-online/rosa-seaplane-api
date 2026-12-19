@@ -20,7 +20,9 @@ You only need one checkout, [rosa-seaplane-api](https://github.com/openshift-onl
 aws sts get-caller-identity --profile default --region us-east-1
 ```
 
-Check both `Account` and `Arn`. The account must be enrolled in the target environment, and the IAM user or role must have a Cedar grant for the requested action. See [staging enrollment and authorization](https://github.com/openshift-online/rosa-seaplane/blob/main/docs/staging-hosted-cluster.md#allowlisting) if you need access.
+Check both `Account` and `Arn`. To manage Seaplane resources such as clusters and OIDC configs, the account must be enrolled in the target environment and the IAM user or role must have the relevant Cedar grants. See [staging enrollment and authorization](https://github.com/openshift-online/rosa-seaplane/blob/main/docs/staging-hosted-cluster.md#allowlisting) if you need access.
+
+Where AWS discovery is enabled, [Account → VPCs](http://127.0.0.1:8282/account#vpcs) uses IAM authentication without enrollment or Cedar grants. Listing VPCs requires a registered installer role.
 
 To start on **staging**, replace `123456789012` with the 12-digit account ID you expect to use. The server checks the profile against that ID at startup.
 
@@ -38,10 +40,12 @@ make int-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 
 ## Check your connection
 
-Open [Clusters](http://127.0.0.1:8282/) and expand the account in the header to verify the API endpoint and caller ARN. To list OIDC configs, open [API Explorer](http://127.0.0.1:8282/swagger), find `GET /oidc_configs` and select **Try it out** followed by **Execute**.
+Open [Account](http://127.0.0.1:8282/account) to list OIDC configs. Expand the account in the header to verify the API endpoint and caller ARN. You can open Account and Access directly, even without permission to list clusters.
 
-**Getting `AUTHZ-DENIED-001`?** STS confirms your identity. Cedar checks permissions for each action, including `ListClusters` for the Clusters tab and `ListOIDCConfigs` for the request above. Ask whoever enrolled the account to verify the grant for your caller in the selected environment. An IAM user does not inherit a role’s grant in the same account.
+**Getting `AUTHZ-DENIED-001`?** STS confirms your identity. Cedar checks each action separately, including `ListOIDCConfigs` and `ListClusters`. If you can list attachments, open [Access → Attachments](http://127.0.0.1:8282/access#attachments) and select **My caller**. Check both global and regional grants. A matching attachment alone does not establish effective permissions.
 
-Open [Features](http://127.0.0.1:8282/features) for the searchable list of console controls, instructions and known limits. The server listens on loopback. Set `SWAGGER_UI_PORT` to change the port. Stop with Ctrl+C and restart to switch accounts or environments.
+If you cannot inspect the grants or the action is still denied, ask whoever enrolled the account to check the caller ARN and the requested action in that environment. An IAM user does not inherit a role’s grant in the same account.
 
-**Writes affect the selected account.** In the console, use **Review request** to inspect the exact JSON, endpoint and changes before submitting. The console sends one write per confirmation. If the result is uncertain, check the resource before retrying. Provisioning requires existing AWS networking, an OIDC provider and IAM roles.
+Open [Features](http://127.0.0.1:8282/features) for the searchable list of console controls, instructions and known limits. Keep the signing server on your own machine and avoid forwarding its loopback port. Set `SWAGGER_UI_PORT` to change the port. Stop with Ctrl+C and restart to switch accounts or environments.
+
+**Writes affect the selected account.** Review the target and request before confirming. Access changes can revoke your own permissions. In [API Explorer](http://127.0.0.1:8282/swagger), **Execute** sends the request immediately. If the result is uncertain, check the resource before retrying. Provisioning requires existing AWS networking, an OIDC provider and IAM roles.

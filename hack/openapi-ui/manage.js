@@ -34,7 +34,7 @@ export function action({title, submit, fields = [], warning, current, build, che
   const dialog = $("#action");
   const heading = el("h2", "", title);
   heading.id = "action-title";
-  const destination = el("div", "destination", target.account + " · " + target.region + " · " + target.arn);
+  const destination = el("div", "destination", target.endpoint + " · " + target.region + " · " + target.arn);
   const form = el("form", "action-form");
   for (const {key, label, value = "", options, multiline, optional, hint} of fields) {
     const input = options ? select(label, options, value) : el(multiline ? "textarea" : "input", "");
@@ -92,7 +92,7 @@ export function action({title, submit, fields = [], warning, current, build, che
     send.disabled = cancel.disabled = back.disabled = true;
     send.textContent = "Sending…";
     try {
-      if (check) await check();
+      if (check) await check(draft);
       await api(draft.path, draft);
     } catch (e) {
       problem.textContent = e.message;
@@ -103,6 +103,7 @@ export function action({title, submit, fields = [], warning, current, build, che
         edit();
         problem.textContent = e.message;
       }
+      problem.scrollIntoView({block:"nearest"});
       return;
     }
     dialog.close();
@@ -134,6 +135,7 @@ export function inventory({tools, content}, columns, items, row, noun, matches =
     count.textContent = shown.length;
     content.replaceChildren(shown.length ? table(columns, shown.map(row)) :
       el("p", "empty", !items.length ? "No " + noun + " found." : "No results match the filters."));
+    content.querySelectorAll("td").forEach(cell => { cell.dataset.column = columns[cell.cellIndex]; });
   }
   search.oninput = filter;
   filter();
@@ -158,6 +160,7 @@ export async function reload() {
   const page = Object.hasOwn(sections, id) ? id : Object.keys(sections)[0];
   const [label, load] = sections[page];
   for (const a of $("#tabs").children) a.setAttribute("aria-current", a.hash === "#" + page ? "page" : "false");
+  $("#tabs [aria-current=page]").scrollIntoView({block:"nearest", inline:"nearest"});
   document.title = label + " · " + $("h1").textContent + " · ROSA Seaplane";
   const tools = el("div", "filters");
   const content = el("div", "", el("p", "notice", "Loading…"));

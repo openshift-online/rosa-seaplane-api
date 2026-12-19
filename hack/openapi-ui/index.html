@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else if eq .Path "/account"}}Account{{else}}Clusters{{end}} · ROSA Seaplane</title>
+  <title>{{if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else if eq .Path "/account"}}Account{{else if eq .Path "/access"}}Access{{else}}Clusters{{end}} · ROSA Seaplane</title>
   <link rel="icon" href="/assets/favicon-32x32.png">
   {{if eq .Path "/swagger"}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
   <link rel="stylesheet" href="/console.css">
@@ -20,6 +20,7 @@
       <nav aria-label="Main">
         <a href="/" {{if eq .Path "/"}}aria-current="page"{{end}}>Clusters</a>
         <a href="/account" {{if eq .Path "/account"}}aria-current="page"{{end}}>Account</a>
+        <a href="/access" {{if eq .Path "/access"}}aria-current="page"{{end}}>Access</a>
         <a href="/swagger" {{if eq .Path "/swagger"}}aria-current="page"{{end}}>API Explorer</a>
         <a href="/features" {{if eq .Path "/features"}}aria-current="page"{{end}}>Features</a>
       </nav>
@@ -59,7 +60,7 @@
     });
   </script>
   {{else}}
-  <main id="console" class="wrap" data-token="{{.Token}}" data-account="{{.Account}}" data-region="{{.Region}}" data-arn="{{.ARN}}">
+  <main id="console" class="wrap" data-token="{{.Token}}" data-account="{{.Account}}" data-region="{{.Region}}" data-arn="{{.ARN}}" data-endpoint="{{.Target}}">
     {{if eq .Path "/"}}
     <a id="back" href="#" hidden>← All clusters</a>
     <div class="toolbar">
@@ -115,10 +116,11 @@
     <section id="workspace" class="panel"></section>
     <dialog id="action" aria-labelledby="action-title"></dialog>
     {{end}}
+    {{if ne .Path "/access"}}
     <dialog id="create" aria-labelledby="create-title" data-account="{{.Account}}" data-region="{{.Region}}">
       <header>
         <h2 id="create-title"></h2>
-        <div class="destination"><code id="endpoint"></code> · {{.Profile}} · {{.Account}} · {{.Region}}</div>
+        <div class="destination"><code id="endpoint"></code> · {{.Profile}} · {{.Account}} · {{.Region}} · {{.Target}}</div>
       </header>
       <div class="composer">
         <form id="fields" autocomplete="off">
@@ -191,9 +193,12 @@
         <button id="send" class="primary" hidden></button>
       </footer>
     </dialog>
+    {{end}}
   </main>
   {{if eq .Path "/"}}
   <script type="module" src="/console.js" nonce="{{.Nonce}}"></script>
+  {{else if eq .Path "/access"}}
+  <script type="module" src="/access.js" nonce="{{.Nonce}}"></script>
   {{else}}
   <script type="module" src="/account.js" nonce="{{.Nonce}}"></script>
   {{end}}
