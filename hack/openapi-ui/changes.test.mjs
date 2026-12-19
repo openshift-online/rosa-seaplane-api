@@ -16,3 +16,17 @@ test("project root pool controls without mutating the API snapshot", () => {
   });
   assert.deepEqual(resource.spec.nodePool, {replicas: 2});
 });
+
+import {patchChanges} from "./changes.js";
+test("review only changes, including entries removed from replacement maps", () => {
+  const old = {tags: {a:"x", b:"y"}, labels: {n:"v"}, properties: {keep:"a"}, nodePool: {replicas:2}};
+  const next = {spec: {tags: {a:"x"}, labels: {}, properties: {add:"b"}, nodePool: {replicas:0}}};
+  const rows = patchChanges(old, next);
+  assert.deepEqual(rows.map(r => r.path), ["nodePool.replicas", "properties.add", "tags.b", "labels.n"]);
+  assert.throws(() => patchChanges(old, {spec: {nodePool: {replicas:2}}}));
+  assert.throws(() => patchChanges(old, {spec: {}, status: {}}));
+});
+test("unchanged empty objects and arrays do not signal concurrent edits", () => {
+  const spec = {hostedCluster: {networking: {}, platform: {roles: ["a"]}}};
+  assert.deepEqual(differences(spec, structuredClone(spec)), []);
+});

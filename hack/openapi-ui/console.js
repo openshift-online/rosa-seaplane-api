@@ -170,16 +170,15 @@ async function renderedView(resource, pool, signal) {
   return el("div", "compare", el("div", "panel", info, comparison(rows, ["Requested", "Rendered"])), columns);
 }
 
-async function api(path, {query = "", signal, body} = {}) {
-  const method = body === undefined ? "GET" : "POST";
+async function api(path, {query = "", signal, body, method = body === undefined ? "GET" : "POST"} = {}) {
   const headers = {"X-OpenAPI-Token": $("#console").dataset.token};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const uncertain = "Could not confirm creation. Check the resource before trying again.";
+  const uncertain = "Could not confirm the write. Check the resource before trying again.";
   let response;
   try {
     response = await fetch("/api/v0/" + path + query, {method, signal, headers, body, redirect: "error"});
   } catch (e) {
-    if (method === "POST") throw new Error(uncertain);
+    if (method !== "GET") throw new Error(uncertain);
     throw e;
   }
   if (!response.ok) {
@@ -189,11 +188,11 @@ async function api(path, {query = "", signal, body} = {}) {
       const causes = status.details?.causes?.map(c => [c.field, c.message].filter(Boolean).join(" · ")) || [];
       message = [status.message || message, ...causes].join("\n");
     } catch { /* Local proxy errors are text. */ }
-    if (method === "POST" && response.status >= 500) message += "\n" + uncertain;
+    if (method !== "GET" && response.status >= 500) message += "\n" + uncertain;
     throw Object.assign(new Error(method + " /" + path + " returned " + response.status + " · " + message), {status: response.status});
   }
   // An empty or truncated success response must not prompt a second create.
-  if (method === "POST") return response.json().catch(() => null);
+  if (method !== "GET") return response.json().catch(() => null);
   return response.json();
 }
 
@@ -224,7 +223,7 @@ async function render(signal) {
   const back = $("#back");
   back.href = pool ? base + "/pools" : "#";
   back.textContent = pool ? "← Node pools" : "← All clusters";
-  $("#pool-actions").hidden = true;
+  $("#edit-actions").hidden = $("#pool-actions").hidden = true;
   $("#inventory").hidden = !!name;
   $("#details").hidden = $("#back").hidden = !name;
   $("h1").textContent = name ? cluster?.metadata.name || "Cluster not found" : "Clusters";
@@ -290,7 +289,12 @@ async function render(signal) {
   } else {
     view = el("div", "panel", active === "conditions" ? conditions(status) : preflight(status));
   }
-  if (!signal.aborted) show(content, view);
+  if (signal.aborted) return;
+  show(content, view);
+  const edit = $("#edit-resource");
+  $("#edit-actions").hidden = active === "pools" || !!metadata.deletionTimestamp;
+  edit.textContent = pool ? "Edit node pool" : "Edit cluster";
+  edit.onclick = () => openCreate(pool ? "nodepools" : "clusters", pool ? cluster : null, resource);
 }
 
 async function refresh(navigating = false) {
@@ -313,7 +317,7 @@ async function refresh(navigating = false) {
     $("#error").hidden = true;
   } catch (error) {
     if (signal.aborted) return;
-    $("#pool-actions").hidden = true;
+    $("#edit-actions").hidden = $("#pool-actions").hidden = true;
     $("#error").textContent = error.message;
     $("#error").hidden = false;
     $("#content").replaceChildren();
@@ -342,7 +346,7 @@ function schedule() {
 for (const value of ["Ready", "Provisioning", "WaitingForPlacement", "Deleting", "Unknown"]) {
   $("#phase").add(new Option(words(value), value));
 }
-const openCreate = setupCreate({api, collection, copyButton, refresh, schedule});
+const openCreate = setupCreate({api, collection, copyButton, refresh, schedule, comparison});
 $("#new-cluster").onclick = () => openCreate("clusters");
 $("#new-oidc").onclick = () => openCreate("oidc_configs");
 $("#search").oninput = $("#phase").onchange = renderList;

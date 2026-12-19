@@ -4,8 +4,10 @@ export function differences(before, after, {partial = false} = {}) {
   const object = v => v && typeof v === "object" && !Array.isArray(v);
   function visit(a, b, path) {
     if (a === b) return;
+    if (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b)) return;
     if ((object(a) || a === undefined) && (object(b) || b === undefined)) {
       const keys = new Set([...Object.keys(b || {}), ...Object.keys(a || {})]);
+      if (!keys.size && object(a) && object(b)) return;
       if (keys.size) {
         for (const key of [...keys].sort()) {
           if (partial && !Object.hasOwn(b || {}, key)) continue;
@@ -39,4 +41,18 @@ export function requestedSpec(resource, rendered, pool) {
     }
   }
   return value;
+}
+
+// MergeSpecJSON replaces these two maps in full. Other objects merge by key.
+// Only compare supplied fields, including deletions in the replacement maps.
+export function patchChanges(existing, draft) {
+  if (!draft?.spec || typeof draft.spec !== "object" || Array.isArray(draft.spec) ||
+      Object.keys(draft).some(k => k !== "spec")) throw new Error("Send only a spec object when editing.");
+  const {tags, labels, ...fields} = draft.spec;
+  const rows = differences(existing, fields, {partial: true});
+  for (const [key, values] of Object.entries({tags, labels})) {
+    if (values !== undefined) rows.push(...differences({[key]: existing[key]}, {[key]: values}));
+  }
+  if (!rows.length) throw new Error("Change a setting before reviewing the request.");
+  return rows;
 }
