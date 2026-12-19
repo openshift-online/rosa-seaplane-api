@@ -1,4 +1,5 @@
 import {api, badge, el, link, table} from "./ui.js";
+import {policyBuilder} from "./builder.js";
 import {action, button, inspect, inventory, mount, select, target} from "./manage.js";
 import {attachmentWrite, detachRequest, forCaller, labelPatch, labelPath, policyPath, policyWrite, resourceKinds, scopes} from "./resources.js";
 
@@ -11,11 +12,11 @@ const policyQuery = ({type, id}) => new URLSearchParams({type, id}).toString();
 function policyEditor(policy, remove = false) {
   const fields = [];
   if (!policy) fields.push({key:"id", label:"Policy ID"});
-  if (!remove) fields.push({key:"content", label:"Cedar statement", multiline:true, value:policy?.content,
-    hint:"Enter one statement. The API validates the policy on submission."});
   const submit = remove ? "Delete policy" : policy ? "Update policy" : "Create policy";
   action({
     title:policy ? submit + " · " + policy.id : "Create custom policy", submit, fields, current:policy,
+    editor:remove ? undefined : (form, review) => policyBuilder(form, review, policy?.content),
+    afterSave:policy ? undefined : saved => button("Attach policy", () => attachSelected(saved)),
     warning:remove ? "Detach this policy in every region first. Deleting a policy leaves its attachments in place and can block access. Only global and current-region attachments can be checked here." :
       policy ? "This change affects every principal attached to this policy." : "",
     build:values => policyWrite(values, policy, remove),
@@ -35,7 +36,8 @@ function attach(policy, checkRevision) {
     {key:"id", label:"Policy ID"}
   ];
   fields.push({key:"principalArn", label:"Principal ARN", hint:"Enter the full IAM user, role or exact STS session ARN. A user and a role in the same account have separate grants."},
-    {key:"scope", label:"Scope", options:{regional:"Regional · " + target.region, global:"Global · all regions"}, value:"regional"});
+    {key:"scope", label:"Scope", options:{regional:"Regional · " + target.region, global:"Global · all regions"}, value:"regional",
+      hint:"Policy management and global attachment actions require global scope. A regional PolicyAdmin grant covers regional attachments only."});
   action({
     title:policy ? "Attach " + policy.type + " policy · " + policy.id : "Attach policy", submit:"Attach policy", fields,
     current:policy?.revision ? policy : undefined,
@@ -46,14 +48,29 @@ function attach(policy, checkRevision) {
   });
 }
 
-function policyActions(policy, loadPolicy) {
-  const verify = async () => {
-    const latest = await loadPolicy();
-    if (!policy.revision || latest?.revision !== policy.revision) {
+async function findPolicy(policy) {
+  return (await api("authz/policies")).items.find(p => samePolicy(p,policy));
+}
+
+async function readPolicy(policy) {
+  try { return await api(policyPath(policy.type, policy.id)); }
+  catch (e) {
+    if (e.status !== 403) throw e;
+    return findPolicy(policy);
+  }
+}
+
+function attachSelected(policy, loadPolicy = readPolicy) {
+  attach(policy, async () => {
+    const latest = await loadPolicy(policy);
+    if (!policy.revision || latest?.revision !== policy.revision || !samePolicy(latest, policy)) {
       throw new Error("The selected policy changed. Refresh and review it again before attaching.");
     }
-  };
-  const actions = el("div", "actions", button("Attach", () => attach(policy, verify)),
+  });
+}
+
+function policyActions(policy, loadPolicy) {
+  const actions = el("div", "actions", button("Attach", () => attachSelected(policy, loadPolicy)),
     link("Attachments", "#attachments?" + policyQuery(policy)));
   if (policy.type === "custom") {
     actions.append(button("Edit", () => policyEditor(policy)), button("Delete", () => policyEditor(policy, true), "danger"));
@@ -100,7 +117,7 @@ async function policies(ctx) {
   filter.onchange = inventory(ctx, ["Policy ID", "Type", "Owner account", "Actions"], items, p => [
     button(p.id, () => inspect(p.id, p, el("pre", "cedar", p.content)), "as-link"),
     badge(types[p.type], p.type === "managed" ? "blue" : "gray"), p.ownerAccountId,
-    policyActions(p, async () => (await api("authz/policies")).items.find(candidate => samePolicy(candidate,p)))
+    policyActions(p, findPolicy)
   ], "policies", p => !filter.value || p.type === filter.value);
 }
 

@@ -198,6 +198,38 @@
   {{if eq .Path "/"}}
   <script type="module" src="/console.js" nonce="{{.Nonce}}"></script>
   {{else if eq .Path "/access"}}
+  <template id="policy-editor">
+    <div class="policy-mode" role="group" aria-label="Statement editor">
+      <button type="button" data-mode="builder">Builder</button>
+      <button type="button" data-mode="cedar">Cedar</button>
+    </div>
+    <div class="policy-layout">
+      <fieldset class="policy-controls">
+        <div class="policy-row">
+          <label>Start from recipe<select id="recipe"><option value="">Custom statement</option></select></label>
+          <label>Effect<select id="effect"><option value="permit">Permit</option><option value="forbid">Forbid</option></select></label>
+        </div>
+        <div class="heading"><strong>Actions</strong><span class="count"></span></div>
+        <div id="picked" class="actions"></div>
+        <input type="search" aria-label="Search actions" placeholder="Search actions or groups">
+        <div id="action-list" tabindex="0" role="group" aria-label="Actions and groups"></div>
+        <strong>Conditions <small>All selected conditions must match</small></strong>
+        <div id="conditions"></div>
+      </fieldset>
+      <div class="policy-preview">
+        <div class="heading">
+          <strong id="statement-title">Cedar preview</strong>
+          <button type="button" id="copy-cedar">Copy Cedar</button>
+        </div>
+        <p id="draft-note" class="warning" hidden></p>
+        <p id="policy-summary"></p>
+        <textarea name="content" aria-label="Cedar statement" spellcheck="false" autocomplete="off"></textarea>
+        <div id="validation" role="status"></div>
+        <div id="policy-hints"></div>
+        <small>One statement per policy. Attach the policy separately to choose a principal and scope.</small>
+      </div>
+    </div>
+  </template>
   <script type="module" src="/access.js" nonce="{{.Nonce}}"></script>
   {{else}}
   <script type="module" src="/account.js" nonce="{{.Nonce}}"></script>
