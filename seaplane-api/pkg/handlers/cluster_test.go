@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1160,6 +1161,8 @@ func TestClusterHandler_Get_Success(t *testing.T) {
 		Phase:              "Ready",
 		Conditions: []metav1.Condition{
 			{Type: "Available", Status: metav1.ConditionTrue, Reason: "AsExpected"},
+			{Type: "ValidConfiguration", Status: metav1.ConditionTrue, Reason: "AsExpected", Message: "Configuration passes validation"},
+			{Type: "SupportedHostedCluster", Status: metav1.ConditionTrue, Reason: "AsExpected"},
 		},
 	}
 	scheme := newTestScheme()
@@ -1179,19 +1182,24 @@ func TestClusterHandler_Get_Success(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var result map[string]any
-	_ = json.NewDecoder(w.Body).Decode(&result)
-
-	if uid := metaField(result, "uid"); uid != "cluster-123" {
-		t.Errorf("expected metadata.uid=cluster-123, got %v", uid)
+	var result public.Cluster
+	if err := json.NewDecoder(w.Body).Decode(&result); err != nil {
+		t.Fatal(err)
 	}
-	if name := metaField(result, "name"); name != "test-cluster" {
-		t.Errorf("expected metadata.name=test-cluster, got %v", name)
+	if result.UID != "cluster-123" {
+		t.Errorf("expected metadata.uid=cluster-123, got %v", result.UID)
+	}
+	if result.Name != "test-cluster" {
+		t.Errorf("expected metadata.name=test-cluster, got %v", result.Name)
 	}
 	// Status is included in GET — no separate /statuses endpoint.
-	status, _ := result["status"].(map[string]any)
-	if status["phase"] != "Ready" {
-		t.Errorf("expected status.phase=Ready, got %v", status["phase"])
+	if result.Status.Phase != "Ready" {
+		t.Errorf("expected status.phase=Ready, got %v", result.Status.Phase)
+	}
+	for _, want := range cr.Status.Conditions {
+		if !slices.Contains(result.Status.Conditions, want) {
+			t.Errorf("missing condition %+v in %+v", want, result.Status.Conditions)
+		}
 	}
 }
 
