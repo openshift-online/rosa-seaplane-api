@@ -76,7 +76,7 @@ export function suggestAWS(form, parent, signal, regenerate) {
   options("role-prefixes", signal, prefixStatus, "role prefixes").then(items => {
     if (!items || signal.aborted) return;
     prefix.list.replaceChildren(...items.map(p => new Option(p, p)));
-    if (!items.length) prefixStatus.textContent = "No prefix matched all seven operator roles. Enter a prefix and verify the generated ARNs.";
+    if (!items.length) prefixStatus.textContent = "No prefix matched all seven operator roles. Typing a prefix only fills in ARNs. If you need roles for your OIDC config, use rosa create operator-roles.";
   });
   options("vpcs", signal, form.querySelector("#vpc-status"), "VPCs").then(items => {
     if (items && !signal.aborted) vpc.list.replaceChildren(...items.map(networkOption));

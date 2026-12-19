@@ -91,7 +91,7 @@ var featureGroups = []featureGroup{
 			"Where AWS discovery is enabled, Account → VPCs uses IAM authentication without enrollment or Cedar grants. After IAM setup, choose Register role and enter the prefix, path and configuration revision. Registration records the association needed to list VPCs without creating or validating AWS resources.",
 			"default/listCustomerVPCs"},
 		{"aws-provisioning", "AWS resource provisioning", missing, "Supply the required AWS resources yourself.",
-			"Prepare networking, IAM roles, AWS OIDC providers and any interruption queue before provisioning. The forms reference existing resources. Creating a Seaplane OIDC config is a separate operation.",
+			"The console suggests existing resources. It cannot create the network, IAM roles, AWS OIDC provider or interruption queue. Registering the installer role for Account → VPCs is separate from creating the cluster’s operator roles.",
 			""},
 	}},
 	{"Access", []feature{

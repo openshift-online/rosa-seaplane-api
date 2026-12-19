@@ -100,6 +100,13 @@ func TestLocalUI(t *testing.T) {
 		if path == "/" && !strings.Contains(w.Body.String(), `data-token="local"`) {
 			t.Error("console is missing the session token")
 		}
+		if path == "/" {
+			for _, text := range []string{"Temporary workaround", `href="/features#aws-suggestions"`, `href="/features#aws-provisioning"`} {
+				if !strings.Contains(w.Body.String(), text) {
+					t.Errorf("AWS form is missing %q", text)
+				}
+			}
+		}
 	}
 	for _, tc := range []struct{ method, host, origin, token string }{
 		{"GET", s.Host, "", ""},
