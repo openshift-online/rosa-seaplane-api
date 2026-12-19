@@ -1,8 +1,13 @@
 // Field paths are relative to spec. Only paths from this catalog become controls.
+const clusterAWS = "hostedCluster.platform.aws.";
+const poolAWS = "nodePool.platform.aws.";
 const tags = ["tags", "AWS tags", "map", "One key=value per line. Replaces the full tag map."];
 
 const clusterGroups = {
   "AWS tags": [tags],
+  "AWS connectivity": [
+    [clusterAWS + "terminationHandlerQueueURL", "Spot interruption queue URL", "string", "Optional existing SQS queue in the cluster region."]
+  ],
   "Release stream": [
     ["channel", "Channel", "text", "Use an eligible regional channel.", "edit"]
   ]
@@ -20,6 +25,20 @@ const poolGroups = {
     ["maxSurge", "Max surge", "budget", "For replacement upgrades only."],
     ["nodePool.nodeDrainTimeout", "Node drain timeout", "duration", "For example, 30m or 1h30m"],
     ["nodePool.nodeVolumeDetachTimeout", "Volume detach timeout", "duration", "For example, 5m"]
+  ],
+  "Images and storage": [
+    ["ec2InstanceMetadataHttpTokens", "IMDS tokens", ["required", "optional"], "Defaults to required.", "create"],
+    [poolAWS + "imageType", "Worker OS", ["Linux","Windows"], "Windows requires amd64.", "create"],
+    [poolAWS + "rootVolume.size", "Root volume (GiB)", "integer", "Minimum 8 GiB. Type and encryption are service managed.", "create"],
+    [poolAWS + "ami", "Custom AMI", "string", "Overrides automatic image selection."],
+    [poolAWS + "securityGroups", "Extra security group IDs", "ids", "Comma-separated group IDs."]
+  ],
+  "Placement and Spot": [
+    [poolAWS + "placement.marketType", "Market", ["OnDemand","Spot","CapacityBlocks"]],
+    [poolAWS + "placement.spot.maxPrice", "Spot maximum price", "price", "Optional hourly price in USD."],
+    [poolAWS + "placement.tenancy", "Tenancy", ["default","dedicated","host"]],
+    [poolAWS + "placement.capacityReservation.id", "Capacity reservation ID", "text"],
+    [poolAWS + "placement.capacityReservation.preference", "Reservation preference", ["Open","None","CapacityReservationsOnly"]]
   ],
   "Worker instances": [
     ["nodePool.platform.aws.instanceType", "Instance type", "text", "", "edit"],
@@ -41,6 +60,7 @@ function set(object, key, value) {
 
 export function format(value, type) {
   if (value == null) return "";
+  if (type === "ids") return value.every(v => v.id && !v.filters) ? value.map(v => v.id).join(", ") : JSON.stringify(value);
   if (type === "map") return Object.entries(value).map(([k, v]) => k + "=" + v).join("\n");
   if (type === "taints") return value.map(t => t.key + "=" + (t.value || "") + ":" + t.effect).join("\n");
   return String(value);
@@ -48,6 +68,15 @@ export function format(value, type) {
 
 export function parse(value, type) {
   const lines = value.split("\n").map(v => v.trim()).filter(Boolean);
+  if (type === "string" || Array.isArray(type)) return value;
+  if (type === "ids") {
+    if (value.startsWith("[")) return JSON.parse(value);
+    return value.split(",").map(v => v.trim()).filter(Boolean).map(id => ({id}));
+  }
+  if (type === "price") {
+    if (value && (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) < 0.001)) throw new Error("Use a decimal price of at least 0.001.");
+    return value;
+  }
   if (type === "map") {
     const pairs = lines.map(line => {
       const i = line.indexOf("=");

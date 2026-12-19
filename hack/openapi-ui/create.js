@@ -65,6 +65,18 @@ export function validatePool(spec, existing = {}) {
     const {min, max} = autoScaling;
     if (!valid(min) || !valid(max) || max < 1 || min > max) throw new Error("Use 0 ≤ minimum ≤ maximum and a maximum of at least 1.");
   }
+  const aws = pool?.platform?.aws;
+  if (aws?.rootVolume && (!valid(aws.rootVolume.size) || aws.rootVolume.size < 8)) throw new Error("Use at least 8 GiB for the root volume.");
+  if (aws?.placement) {
+    const placement = {...existing.nodePool?.platform?.aws?.placement, ...aws.placement};
+    const {marketType, tenancy, spot, capacityReservation} = placement;
+    if (spot?.maxPrice && marketType !== "Spot") throw new Error("A Spot price requires Spot placement.");
+    if (marketType === "Spot" && (capacityReservation || (tenancy && tenancy !== "default"))) {
+      throw new Error("Spot requires default tenancy and no capacity reservation.");
+    }
+    if (marketType === "CapacityBlocks" && !capacityReservation?.id) throw new Error("Capacity blocks require a reservation ID.");
+    if (capacityReservation && tenancy === "host") throw new Error("Host tenancy cannot use a capacity reservation.");
+  }
   const budget = {...existing, ...spec}.maxUnavailable;
   if (replicas != null && typeof budget === "number" && budget > replicas) throw new Error("Max unavailable exceeds replicas.");
 }
@@ -81,6 +93,12 @@ export function validateBody(path, text, cluster) {
     throw new Error("Remove status, metadata.uid and metadata.resourceVersion from the create request.");
   }
   const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (spec.hostedCluster?.platform?.aws && !spec.hostedCluster.platform.aws.region) {
+    throw new Error("Include existing AWS resources to supply a region and roles.");
+  }
+  if (spec.nodePool?.platform?.aws && !spec.nodePool.platform.aws.instanceType) {
+    throw new Error("Include existing AWS resources to supply worker instance settings.");
+  }
   if (path === "clusters") {
     if (!label.test(name)) throw new Error("Use a DNS label for the cluster name.");
     if (!spec.dnsReservationId && name.length > 18) throw new Error("Names longer than 18 characters require a DNS reservation.");

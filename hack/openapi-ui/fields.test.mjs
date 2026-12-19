@@ -21,3 +21,9 @@ test("preserve types for node pool management settings", () => {
   assert.equal(parse("1h30m", "duration"), "1h30m");
   assert.throws(() => parse("5", "duration"));
 });
+
+test("AWS IDs are objects and Spot prices stay decimal strings", () => {
+  assert.deepEqual(parse("sg-a, sg-b", "ids"), [{id:"sg-a"}, {id:"sg-b"}]);
+  assert.equal(parse("0.50", "price"), "0.50");
+  assert.throws(() => parse("-0.01", "price"));
+});
