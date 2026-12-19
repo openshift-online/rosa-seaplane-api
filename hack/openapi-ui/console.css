@@ -287,3 +287,57 @@ h2 { font-size: 18px; color: var(--ink); }
   #workspace td[data-column] > * { justify-self: start; }
   #workspace td:not([data-column]) { min-width: 0; }
 }
+
+/* The policy editor keeps the generated statement visible while choosing actions. */
+#action:has(.policy-layout) { width: min(1050px,96vw); }
+#action:has(.policy-layout) .action-body { max-height: 67dvh; }
+.action-form:has(.policy-layout) { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+.action-form:has(.policy-layout) > label { max-width: 430px; }
+.policy-mode { grid-column: 2; display: flex; padding: 3px; border-radius: 8px; background: #e9eef5; }
+.policy-mode button { background: transparent; border: 0; height: 32px; color: var(--muted); }
+.policy-mode [aria-pressed=true] { background: white; box-shadow: 0 1px 3px #15243b26; color: var(--blue); font-weight: 600; }
+.policy-layout { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 22px; align-items: start; }
+.policy-layout:has(fieldset[hidden]) { display: block; }
+.policy-controls, .policy-preview { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.policy-controls { border: none; margin: 0; padding: 0; }
+.policy-row { display: grid; grid-template-columns: minmax(0,1fr) 118px; gap: 10px; margin-bottom: 4px; }
+.policy-layout :is(label, strong) { font-size: 13px; }
+.policy-layout :is(input, select) { margin-top: 0; min-width: 0; font-size: 13px; }
+.policy-row select { margin-top: 5px; }
+.policy-layout .heading { gap: 8px; }
+.policy-layout .toggle { display: flex; gap: 8px; align-items: center; padding: 4px 0; cursor: pointer; font-weight: 400; overflow-wrap: anywhere; }
+.policy-layout input[type=checkbox] { width: 16px; height: 16px; flex: none; }
+.policy-layout label:has(input:disabled) { color: #78889a; cursor: default; }
+.policy-layout small { font-size: 12px; }
+.policy-controls strong small { margin-left: 6px; }
+#action-list { overflow: auto; height: clamp(135px,23dvh,240px); border: 1px solid var(--line); padding: 0 12px 10px; border-radius: 6px; }
+#action-list section { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(204px,100%),1fr)); gap: 0 8px; }
+#action-list [hidden] { display: none; }
+#action-list strong { grid-column: 1/-1; position: sticky; top: 0; background: white; padding: 8px 0 5px; color: var(--muted); }
+#action-list .toggle:has(:checked) { color: var(--blue); font-weight: 550; }
+#picked { gap: 5px; }
+#picked:empty, .policy-preview :empty:not(textarea) { display: none; }
+#picked button { font-size: 12px; padding: 0 9px; height: 26px; border-color: #b6d6f7; border-radius: 14px; color: #034f99; background: #eef6ff; }
+.condition-fields { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px 24px; }
+.condition-fields:has(datalist) { flex-direction: column; align-items: start; gap: 2px; }
+.policy-preview { position: sticky; top: 0; background: #f5f7fb; padding: 16px; border-radius: 8px; overflow-wrap: anywhere; }
+.policy-preview button { font-size: 12px; height: 30px; }
+#copy-cedar { margin-left: auto; }
+#policy-summary { margin: 0; }
+.policy-preview textarea { display: block; margin: 0; height: 28dvh; min-height: 160px; }
+.policy-preview textarea:read-only { color: #edf4ff; background: #172433; border-color: #172433; }
+#validation, #policy-hints, #draft-note { font-size: 13px; }
+#validation.valid { color: #12663f; font-weight: 550; }
+#validation.pending { color: var(--muted); }
+#policy-hints { display: grid; gap: 8px; }
+#policy-hints summary { cursor: pointer; color: var(--blue); }
+#policy-hints .warning { padding: 7px 10px; }
+@media (max-width: 820px) {
+  .action-form:has(.policy-layout), .policy-layout { grid-template-columns: minmax(0,1fr); }
+  .policy-controls { gap: 8px; }
+  .policy-mode { grid-column: 1; justify-self: start; }
+  .policy-row { grid-template-columns: minmax(0,1fr); }
+  .policy-preview { position: static; padding: 12px; }
+  .condition-fields { margin-left: 0; gap: 4px; }
+  .policy-layout select { padding-inline: 5px; }
+}

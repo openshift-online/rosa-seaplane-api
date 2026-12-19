@@ -30,7 +30,7 @@ export function inspect(title, data, ...details) {
 }
 
 // Build a fixed request from the form. Review and execution use the same bytes.
-export function action({title, submit, fields = [], warning, current, build, check, success}) {
+export function action({title, submit, fields = [], warning, current, build, check, success, editor, afterSave}) {
   const dialog = $("#action");
   const heading = el("h2", "", title);
   heading.id = "action-title";
@@ -53,6 +53,8 @@ export function action({title, submit, fields = [], warning, current, build, che
   const cancel = button("Cancel", () => dialog.close());
   const back = button("Back", edit);
   const review = button("Review request →", reviewDraft, "primary");
+  const control = editor?.(form, review);
+  const editable = fields.length > 0 || !!control;
   const send = button(submit, sendDraft, warning ? "danger" : "primary");
   let draft, timer;
   function edit() {
@@ -67,6 +69,7 @@ export function action({title, submit, fields = [], warning, current, build, che
     if (!form.reportValidity()) return;
     try {
       const values = Object.fromEntries(new FormData(form));
+      if (control) values.content = control.validated();
       const {path, method, body, revision} = build(values);
       draft = {path, method, body:JSON.stringify(body, null, 2), revision};
       heading.textContent = "Review · " + title;
@@ -78,28 +81,31 @@ export function action({title, submit, fields = [], warning, current, build, che
       if (body?.content) preview.append(el("strong", "", "Cedar"), el("pre", "cedar", body.content));
       form.hidden = review.hidden = true;
       preview.hidden = send.hidden = false;
-      back.hidden = !fields.length;
+      back.hidden = !editable;
       problem.textContent = "";
       send.disabled = true;
       timer = setTimeout(() => { send.disabled = false; }, 600);
       cancel.focus();
+      preview.parentElement.scrollTop = 0;
     } catch (e) {
       problem.textContent = e.message;
+      problem.scrollIntoView({block:"nearest"});
     }
   }
   async function sendDraft() {
     if (!draft || send.disabled) return;
     send.disabled = cancel.disabled = back.disabled = true;
     send.textContent = "Sending…";
+    let result;
     try {
       if (check) await check(draft);
-      await api(draft.path, draft);
+      result = await api(draft.path, draft);
     } catch (e) {
       problem.textContent = e.message;
       send.textContent = submit;
       cancel.disabled = back.disabled = false;
       // A stale decision requires a fresh read. Other failures allow correction.
-      if (fields.length && e.status !== 409) {
+      if (editable && e.status !== 409) {
         edit();
         problem.textContent = e.message;
       }
@@ -107,17 +113,24 @@ export function action({title, submit, fields = [], warning, current, build, che
       return;
     }
     dialog.close();
-    $("#created span").textContent = success;
+    const message = $("#created span");
+    message.textContent = success;
+    if (afterSave && result) message.append(" ", afterSave(result));
     $("#created").hidden = false;
     reload();
   }
   form.onsubmit = e => { e.preventDefault(); reviewDraft(); };
   dialog.oncancel = e => { if (cancel.disabled) e.preventDefault(); };
-  dialog.onclose = () => { clearTimeout(timer); dialog.oncancel = dialog.onclose = null; dialog.replaceChildren(); };
+  dialog.onclose = () => {
+    clearTimeout(timer);
+    control?.close();
+    dialog.oncancel = dialog.onclose = null;
+    dialog.replaceChildren();
+  };
   dialog.replaceChildren(el("header", "", heading, destination), el("div", "action-body", form, preview, problem),
     el("footer", "", cancel, back, review, send));
   edit();
-  if (!fields.length) reviewDraft();
+  if (!editable) reviewDraft();
   dialog.showModal();
 }
 
