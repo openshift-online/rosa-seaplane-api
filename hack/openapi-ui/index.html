@@ -166,8 +166,9 @@
               <label class="toggle"><input name="aws" type="checkbox"> Include existing AWS resources</label>
             </fieldset>
             <fieldset id="network">
+              <legend>Existing AWS resources</legend>
+              <p class="warning" role="note"><strong>Temporary workaround</strong> The console reads suggestions directly from AWS using your selected profile. <a href="/features#aws-suggestions" target="_blank" rel="noopener">How it works</a></p>
               <fieldset id="cluster-aws">
-                <legend>Existing AWS resources</legend>
                 <label>Region <small class="field-note">From target</small><input value="{{.Region}}" readonly></label>
                 <label>ROSA role prefix<input name="prefix" list="aws-prefixes" placeholder="Choose or enter a prefix" pattern="\S+" autocomplete="off" aria-describedby="prefix-status" required></label>
                 <small id="prefix-status" role="status"></small>
@@ -180,6 +181,7 @@
               </fieldset>
               <label>Subnet ID<input name="subnet" list="aws-subnets" placeholder="Choose or enter a subnet ID" autocomplete="off" aria-describedby="subnet-status" required></label>
               <small id="subnet-status" role="status"></small>
+              <small>Choose a private subnet. Suggestions can include public subnets.</small>
               <fieldset id="cluster-zone">
                 <label>Availability zone <small class="field-note">From subnet</small><input name="zone" list="aws-zones" placeholder="e.g. {{.Region}}a" autocomplete="off" required></label>
               </fieldset>
@@ -188,7 +190,7 @@
               <datalist id="aws-subnets"></datalist>
               <datalist id="aws-zones"></datalist>
             </fieldset>
-            <small>Use existing AWS networking and IAM roles. This request won’t create them.</small>
+            <small>This request won’t create networking or IAM roles. <a href="/features#aws-provisioning" target="_blank" rel="noopener">AWS setup steps</a></small>
           </fieldset>
           <datalist id="channels"></datalist>
           <small id="lookup-status" role="status"></small>

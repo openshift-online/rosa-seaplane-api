@@ -130,7 +130,10 @@ h2 { font-size: 18px; color: var(--ink); }
 #fields { width: 40%; padding: 22px 24px; overflow: auto; max-height: 55dvh; }
 #fields, #fields fieldset { display: grid; align-content: start; gap: 14px; min-width: 0; }
 #fields fieldset { margin: 0; padding: 0; border: 0; }
-#cluster-aws legend { padding: 0 0 12px; font-weight: 650; }
+#network legend { padding: 0 0 12px; font-weight: 650; }
+#network .warning { padding: 8px 12px; font-size: 13px; }
+#network .warning strong { display: block; }
+#aws-fields a { text-decoration: underline; }
 #fields input[readonly] { background: #f5f7fa; color: var(--muted); }
 #fields select { min-width: 0; max-width: 100%; }
 #fields fieldset[hidden], #fields[hidden], #lookup-status:empty { display: none; }
@@ -233,7 +236,9 @@ h2 { font-size: 18px; color: var(--ink); }
 #guide article { padding: 22px 26px; }
 #guide article + article { border-top: 1px solid var(--line); }
 #guide article:target { background: #f2f8ff; box-shadow: inset 4px 0 var(--blue); }
-#guide article p { max-width: 88ch; margin: 10px 0 14px; line-height: 1.65; overflow-wrap: anywhere; }
+#guide article :is(p, ol) { max-width: 88ch; margin: 10px 0 14px; line-height: 1.65; overflow-wrap: anywhere; }
+#guide article ol { padding-left: 22px; }
+#guide article li + li { margin-top: 8px; }
 #guide .links { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; }
 @media (max-width: 960px) {
   #guide tr > :last-child { display: none; }

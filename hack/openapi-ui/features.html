@@ -43,6 +43,14 @@
       <article id="{{.ID}}" tabindex="-1">
         <div class="heading"><h3>{{.Title}}</h3>{{template "status" .Status}}</div>
         <p>{{.Details}}</p>
+        {{if eq .ID "aws-provisioning"}}
+        <ol>
+          <li>Use the <code>seaplane-v2</code> ROSA CLI with the same customer account and region as the console. Check <code>aws sts get-caller-identity</code> and log in with <code>rosa login --seaplane-url="$API_URL"</code> using the endpoint in the header.</li>
+          <li>Under Account, choose your own unclaimed OIDC config or create one. Use its name with <code>--oidc-config-id</code> for both <code>rosa create oidc-provider</code> and <code>rosa create operator-roles</code>. Set <code>--prefix</code> on the second command. The roles must trust the same issuer.</li>
+          <li>For a new network, create a DNS reservation under Account. Once it’s Ready, use its <strong>Internal name</strong> as the <code>ClusterName</code> parameter for <code>rosa create network rosa-quickstart-hcp-vpc</code>. AWS charges may apply.</li>
+          <li>Reopen Create cluster. Select the matching OIDC config, DNS reservation, role prefix, VPC and a private subnet. The form fills in the zone and sends the selected UIDs.</li>
+        </ol>
+        {{end}}
         <div class="links">
           <a href="#feature-index">↑ Back to index</a>
           {{if .Operation}}<a href="{{printf "/swagger#/%s" .Operation}}">View in API Explorer →</a>{{end}}
@@ -61,7 +69,8 @@
   const clear = filters.querySelector("button");
   const rows = [...index.querySelectorAll("tbody tr")].map(row => {
     const article = document.getElementById(row.querySelector("a").hash.slice(1));
-    return {row, text: (row.textContent + " " + article.querySelector("p").textContent).toLowerCase()};
+    const details = [...article.querySelectorAll("p, li")].map(node => node.textContent);
+    return {row, text: [row.textContent, ...details].join(" ").toLowerCase()};
   });
 
   // Keep the full reference below the index so saved links always work.
