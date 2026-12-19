@@ -1,6 +1,8 @@
 import {age, api, badge, collection, comparison, copyButton, el, facts, link, phase, phaseOf, rawJSON, table, words} from "./ui.js";
 import {renderedChanges} from "./changes.js";
-import {setupCreate} from "./create.js";
+import {setupCreate, verifyClusterDeletion} from "./create.js";
+import {action, target} from "./manage.js";
+import {clusterDeletionBlock, deleteClusterRequest} from "./resources.js";
 
 const $ = selector => document.querySelector(selector);
 const commonTabs = {configuration: "Configuration", conditions: "Conditions", json: "Raw JSON", rendered: "Rendered HyperShift"};
@@ -35,6 +37,33 @@ function renderList() {
     ]));
   }
   show($("#list"), view);
+}
+
+function deleteCluster(cluster) {
+  const {name, uid} = cluster.metadata;
+  const route = location.hash;
+  action({
+    title:"Delete cluster · " + name, submit:"Delete cluster",
+    fields:[{key:"confirmation", label:"Type " + name + " to confirm deletion",
+      hint:"This permanently deletes the cluster in account " + target.account + " (" + target.region + ")."}],
+    warning:"Deleting this cluster is permanent. Check the account, region and cluster UID before proceeding.",
+    current:{account:target.account, region:target.region, name, uid, phase:phaseOf(cluster)},
+    build:({confirmation}) => deleteClusterRequest(cluster, confirmation),
+    check:async ({path}) => {
+      await verifyClusterDeletion(api, path, cluster);
+      if (location.hash !== route) throw new Error("The selected cluster changed. Cancel and review it again.");
+    },
+    success:"Deletion requested for " + name + ". Cleanup runs in the background.",
+    refresh:() => {
+      if (location.hash === route) {
+        history.replaceState(null, "", location.pathname + location.search);
+        $("#details").hidden = true;
+        window.scrollTo(0, 0);
+      }
+      refresh();
+    }
+  });
+  schedule();
 }
 
 function overview(c) {
@@ -210,7 +239,7 @@ async function render(signal) {
   let view;
   if (active === "pools") {
     $("#new-pool").onclick = () => openCreate("nodepools", cluster);
-    $("#pool-actions").hidden = false;
+    $("#pool-actions").hidden = phaseOf(cluster) === "Deleting";
     view = el("div", "panel", nodePools(pools, base));
   } else if (active === "overview" && pool) {
     const np = spec.nodePool || {};
@@ -236,7 +265,12 @@ async function render(signal) {
   if (active === "mirrors") content.replaceChildren(view);
   else show(content, view);
   const edit = $("#edit-resource");
-  $("#edit-actions").hidden = ["pools", "mirrors"].includes(active) || !!metadata.deletionTimestamp;
+  $("#edit-actions").hidden = ["pools", "mirrors"].includes(active) ||
+    phaseOf(cluster) === "Deleting" || phaseOf(resource) === "Deleting";
+  const blocked = pool ? "" : clusterDeletionBlock(cluster);
+  $("#delete-note").textContent = blocked;
+  $("#delete-cluster").hidden = pool || !!blocked;
+  $("#delete-cluster").onclick = pool || blocked ? null : () => deleteCluster(cluster);
   edit.textContent = pool ? "Edit node pool" : "Edit cluster";
   edit.onclick = () => openCreate(pool ? "nodepools" : "clusters", pool ? cluster : null, resource);
 }
@@ -284,7 +318,7 @@ async function refresh(navigating = false) {
 function schedule() {
   clearTimeout(timer);
   const seconds = Number($("#interval").value);
-  if (seconds && !document.hidden && !$("#create").open) timer = setTimeout(refresh, seconds * 1000);
+  if (seconds && !document.hidden && !$("#create").open && !$("#action").open) timer = setTimeout(refresh, seconds * 1000);
 }
 
 for (const value of ["Ready", "Provisioning", "WaitingForPlacement", "Deleting", "Unknown"]) {
@@ -296,7 +330,12 @@ $("#new-oidc").onclick = () => openCreate("oidc_configs");
 $("#search").oninput = $("#phase").onchange = renderList;
 $("#refresh").onclick = () => refresh();
 $("#interval").onchange = schedule;
+$("#action").addEventListener("close", schedule);
 document.addEventListener("visibilitychange", schedule);
-window.onhashchange = () => { window.scrollTo(0, 0); refresh(true); };
+window.onhashchange = () => {
+  if ($("#action").open) $("#action").requestClose();
+  window.scrollTo(0, 0);
+  refresh(true);
+};
 if (location.hash.startsWith("#/")) location.replace("/swagger" + location.hash);
 else refresh();

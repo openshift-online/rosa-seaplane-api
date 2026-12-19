@@ -165,7 +165,9 @@ h2 { font-size: 18px; color: var(--ink); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px; margin-top: 24px; }
 .pair h2 { margin-bottom: 12px; }
 .pair .raw pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-#edit-actions { text-align: right; margin-bottom: 14px; }
+#edit-actions:not([hidden]) { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+#delete-note { color: var(--muted); font-size: 14px; }
+#delete-note:empty { display: none; }
 #settings details { border-top: 1px solid var(--line); padding-block: 12px; }
 #settings summary { font-weight: 600; cursor: pointer; color: var(--blue); }
 #settings label:not([hidden]) { display: block; margin-top: 12px; }

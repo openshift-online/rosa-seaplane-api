@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {deletable, registerRole, segment} from "./resources.js";
+import {deletable, deleteClusterRequest, registerRole, segment} from "./resources.js";
 
 test("only identifiable unclaimed resources can be deleted", () => {
   const metadata = {name:"dev", uid:"current"};
@@ -17,4 +17,26 @@ test("installer association only sends the selection and revision", () => {
   assert.deepEqual(registerRole({...spec, accountId:"untrusted"}).body, {metadata:{name:"installer"}, spec});
   assert.throws(() => registerRole({...spec, configurationRevision:"bad"}));
   assert.throws(() => registerRole({...spec, path:"no-slash"}));
+});
+
+test("cluster deletion uses the confirmed name, with no request body or readiness requirement", () => {
+  const metadata = {name:"dev", uid:"cluster-uid"};
+  for (const phase of ["Provisioning", "Failed", "Ready", undefined]) {
+    const cluster = {metadata, status:{phase}};
+    assert.deepEqual(deleteClusterRequest(cluster, "dev"), {method:"DELETE", path:"clusters/dev"});
+  }
+  for (const value of ["", "dev ", "DEV", "cluster-uid", "other"]) {
+    assert.throws(() => deleteClusterRequest({metadata}, value), /exact cluster name/);
+  }
+  assert.throws(() => deleteClusterRequest({metadata:{...metadata, name:"../other"}}, "../other"));
+});
+
+test("cluster deletion fails closed for missing identity, pending deletion or protection", () => {
+  const metadata = {name:"dev", uid:"cluster-uid"};
+  for (const cluster of [
+    {metadata:{name:"dev"}}, {metadata:{...metadata, deletionTimestamp:"now"}},
+    {metadata, status:{phase:"Deleting"}}, {metadata, spec:{deleteProtection:true}}
+  ]) {
+    assert.throws(() => deleteClusterRequest(cluster, "dev"));
+  }
 });

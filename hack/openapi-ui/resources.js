@@ -12,6 +12,20 @@ export function deletable(resource) {
   return !!resource.metadata.uid && !claim(resource) && !resource.metadata.deletionTimestamp;
 }
 
+export function clusterDeletionBlock(cluster) {
+  if (!cluster.metadata?.uid) return "Cannot delete a cluster without a UID. Refresh the cluster list.";
+  if (cluster.metadata.deletionTimestamp || cluster.status?.phase === "Deleting") return "Deletion is already in progress.";
+  if (cluster.spec?.deleteProtection) return "Delete protection is on. Turn it off in Edit cluster → Lifecycle and upgrades first.";
+  return "";
+}
+
+export function deleteClusterRequest(cluster, confirmation) {
+  const blocked = clusterDeletionBlock(cluster);
+  if (blocked) throw new Error(blocked);
+  if (confirmation !== cluster.metadata.name) throw new Error("Type the exact cluster name to continue.");
+  return {method:"DELETE", path:"clusters/" + segment(cluster.metadata.name)};
+}
+
 export function registerRole({prefix, path, configurationRevision}) {
   if (!/^[A-Za-z0-9_+=,.@-]+$/.test(prefix) || (prefix + "-HCP-ROSA-Installer-Role").length > 64) {
     throw new Error("Enter a valid installer role prefix.");
