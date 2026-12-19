@@ -8,7 +8,7 @@
 	codegen-passthrough codegen-registry codegen-verify codegen verify-codegen \
     codegen-passthrough-clobber \
 	codegen-conversion verify-conversion \
-	generate-openapi verify-openapi swagger-ui openapi-ui \
+	generate-openapi verify-openapi swagger-ui openapi-ui openapi-ui-rosa \
 	image-api image-operator image-push-api image-push-operator
 
 helm-lint: ## Lint the platform-api Helm chart
@@ -153,6 +153,7 @@ help:
 	@echo "  verify-conversion    Fail if conversion outputs are out of date"
 	@echo "  generate-openapi     Generate and merge typed schemas into OpenAPI spec"
 	@echo "  verify-openapi       Fail if OpenAPI spec is out of date with codegen"
+	@echo "  openapi-ui-rosa      Build the Seaplane CLI for Guided Create"
 	@echo "  openapi-ui           Try signed requests locally (API_URL, AWS_REGION and AWS_PROFILE required)"
 	@echo "  swagger-ui           Run Swagger UI locally (default port 8282)"
 	@echo "  setup-envtest        Install envtest binaries (etcd, kube-apiserver)"
@@ -534,6 +535,16 @@ generate-openapi: codegen-conversion
 
 verify-openapi: generate-openapi
 	git diff --exit-code $(OPENAPI_SPEC)
+
+# Build a known Seaplane CLI separately so the API console stays usable without it.
+OPENAPI_UI_ROSA_REV := a40c26287514e8bfbb8d557162fbe5f329d64475
+openapi-ui-rosa:
+	@set -e; src=$$(mktemp -d); trap 'rm -rf "$$src"' EXIT; \
+	git -C "$$src" init -q; \
+	git -C "$$src" fetch -q --depth=1 https://github.com/openshift/rosa.git $(OPENAPI_UI_ROSA_REV); \
+	git -C "$$src" checkout -q --detach FETCH_HEAD; \
+	$(MAKE) -C "$$src" rosa; \
+	mkdir -p bin; mv "$$src/rosa" bin/rosa-seaplane-v2
 
 openapi-ui:
 	go -C hack/openapi-ui run . -port "$(SWAGGER_UI_PORT)" -spec "$(abspath $(OPENAPI_SPEC))"
