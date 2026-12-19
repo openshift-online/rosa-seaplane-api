@@ -24,7 +24,7 @@ import (
 	"github.com/vearutop/statigz"
 )
 
-//go:embed index.html features.html console.css console.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
+//go:embed index.html features.html console.css console.js shell.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
 var ui embed.FS
 
 type session struct {
@@ -102,7 +102,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	mux.HandleFunc("GET /access", render)
 	mux.HandleFunc("GET /features", render)
 	mux.HandleFunc("GET /swagger", render)
-	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {
+	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "shell.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {
 		mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, ui, file)
 		})

@@ -102,6 +102,9 @@ func (s *clusterShell) platformRequest(ctx context.Context, method, path string,
 	req.Header.Set("Accept", "application/json")
 	data, code, err := send(s.signer, req)
 	if err != nil {
+		if method == http.MethodGet && code == 403 {
+			return fmt.Errorf("cannot read the cluster. Check your DescribeCluster grant: %w", err)
+		}
 		if method == http.MethodPost && code == 403 {
 			return fmt.Errorf("cluster login denied. Check the IAM identity and ClusterAuthenticate grant: %w", err)
 		}
