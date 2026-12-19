@@ -100,6 +100,13 @@ export function validateBody(path, text, cluster) {
     throw new Error("Include existing AWS resources to supply worker instance settings.");
   }
   if (path === "clusters") {
+    const {networking, capabilities} = spec.hostedCluster || {};
+    if (networking?.allocateNodeCIDRs === "Enabled" && networking.networkType !== "Other") {
+      throw new Error("Node CIDR allocation requires network type Other.");
+    }
+    const {enabled = [], disabled = []} = capabilities || {};
+    if (enabled.some(c => disabled.includes(c))) throw new Error("A capability cannot be both enabled and disabled.");
+    if (disabled.includes("Ingress") && !disabled.includes("Console")) throw new Error("Disable Console when disabling Ingress.");
     if (!label.test(name)) throw new Error("Use a DNS label for the cluster name.");
     if (!spec.dnsReservationId && name.length > 18) throw new Error("Names longer than 18 characters require a DNS reservation.");
     if (typeof spec.channel !== "string" || !spec.channel.trim()) throw new Error("Choose a release channel.");
@@ -183,7 +190,9 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   }
 
   async function choices(signal) {
-    const [channels, configs] = await Promise.allSettled([api("channels", {signal}), collection("oidc_configs", signal)]);
+    const [channels, configs, reservations] = await Promise.allSettled([
+      api("channels", {signal}), collection("oidc_configs", signal), collection("dns_reservations", signal)
+    ]);
     if (signal.aborted) return;
     const hints = [];
     if (channels.status === "fulfilled") {
@@ -197,6 +206,13 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
         $("#issuers").append(new Option(metadata.name, metadata.uid));
       }
     } else hints.push("Could not load OIDC configs. You can enter a UID.");
+    if (reservations.status === "fulfilled") {
+      for (const {metadata, status} of reservations.value) {
+        if (metadata.deletionTimestamp || metadata.labels?.["seaplane.io/claimed-by-cluster-uid"]) continue;
+        if (status?.phase !== "Ready" || !status.baseDomain || !status.internalHostedClusterName) continue;
+        $("#reservations").append(new Option(status.baseDomain, metadata.uid));
+      }
+    } else hints.push("Could not load DNS reservations. You can enter a UID.");
     $("#lookup-status").textContent = hints.join(" ");
   }
 
@@ -314,6 +330,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     if (path === "clusters") {
       $("#channels").replaceChildren();
       $("#issuers").replaceChildren();
+      $("#reservations").replaceChildren();
       $("#lookup-status").textContent = "Loading channels and OIDC configs…";
       choices(lookups.signal);
     }
