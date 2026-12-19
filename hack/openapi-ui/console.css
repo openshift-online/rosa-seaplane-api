@@ -153,3 +153,15 @@ h2 { font-size: 18px; color: var(--ink); }
   #create header, #create footer, #fields, .draft { padding: 14px; }
   #create footer { flex-wrap: wrap; }
 }
+
+#tabs a { flex-shrink: 0; }
+.compare .aggregate { color: var(--muted); }
+.compare .scroll { max-height: 45vh; }
+.compare th { position: sticky; top: 0; }
+.compare table { table-layout: fixed; }
+.compare td { vertical-align: top; overflow-wrap: anywhere; }
+.compare td:nth-child(2) { background: #fff9ee; }
+.compare td:nth-child(3) { background: #f0faf5; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px; margin-top: 24px; }
+.pair h2 { margin-bottom: 12px; }
+.pair .raw pre { white-space: pre-wrap; overflow-wrap: anywhere; }
