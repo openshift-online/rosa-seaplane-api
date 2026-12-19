@@ -1,11 +1,26 @@
 // Field paths are relative to spec. Only paths from this catalog become controls.
+const tags = ["tags", "AWS tags", "map", "One key=value per line. Replaces the full tag map."];
+
 const clusterGroups = {
+  "AWS tags": [tags],
   "Release stream": [
     ["channel", "Channel", "text", "Use an eligible regional channel.", "edit"]
   ]
 };
 
 const poolGroups = {
+  "Labels, taints and tags": [
+    ["labels", "Node labels", "map", "One key=value per line. Clear all lines to remove labels."],
+    ["nodePool.taints", "Taints", "taints", "One per line, e.g. dedicated=gpu:NoSchedule"],
+    tags
+  ],
+  "Repair and upgrades": [
+    ["autoRepair", "Auto-repair", "bool", "Defaults to enabled."],
+    ["maxUnavailable", "Max unavailable", "budget", "Node count or percentage, e.g. 25%"],
+    ["maxSurge", "Max surge", "budget", "For replacement upgrades only."],
+    ["nodePool.nodeDrainTimeout", "Node drain timeout", "duration", "For example, 30m or 1h30m"],
+    ["nodePool.nodeVolumeDetachTimeout", "Volume detach timeout", "duration", "For example, 5m"]
+  ],
   "Worker instances": [
     ["nodePool.platform.aws.instanceType", "Instance type", "text", "", "edit"],
     ["nodePool.platform.aws.instanceProfile", "Instance profile", "text", "", "edit"],
@@ -24,12 +39,40 @@ function set(object, key, value) {
   object[leaf] = value;
 }
 
-function format(value, type) {
+export function format(value, type) {
   if (value == null) return "";
+  if (type === "map") return Object.entries(value).map(([k, v]) => k + "=" + v).join("\n");
+  if (type === "taints") return value.map(t => t.key + "=" + (t.value || "") + ":" + t.effect).join("\n");
   return String(value);
 }
 
-function parse(value, type) {
+export function parse(value, type) {
+  const lines = value.split("\n").map(v => v.trim()).filter(Boolean);
+  if (type === "map") {
+    const pairs = lines.map(line => {
+      const i = line.indexOf("=");
+      if (i <= 0) throw new Error("Use one key=value pair per line.");
+      return [line.slice(0, i), line.slice(i + 1)];
+    });
+    const map = Object.fromEntries(pairs);
+    if (Object.keys(map).length !== pairs.length) throw new Error("Duplicate key.");
+    return map;
+  }
+  if (type === "taints") return lines.map(line => {
+    const parts = /^([^:=\s]+)(?:=([^:\s]*))?:(NoSchedule|NoExecute|PreferNoSchedule)$/.exec(line);
+    if (!parts) throw new Error("Use key=value:NoSchedule, NoExecute or PreferNoSchedule.");
+    return {key: parts[1], value: parts[2] || "", effect: parts[3]};
+  });
+  if (type === "bool") return value ? value === "true" : null;
+  if (type === "duration") {
+    if (!value) return null;
+    if (!/^(?:\d+(?:ms|s|m|h))+$/.test(value)) throw new Error("Enter a duration such as 15m.");
+  }
+  if (type === "budget") {
+    if (!value) return null;
+    if (/^(?:100|[1-9]?\d)%$/.test(value)) return value;
+    return parse(value, "integer");
+  }
   if (type === "integer") {
     if (!/^\d+$/.test(value) || Number(value) > 2147483647) throw new Error("Enter a non-negative integer.");
     return Number(value);
@@ -50,11 +93,19 @@ export function settings(container, path, current) {
     for (const [key, label, type, hint, mode] of fields) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
       const wrap = document.createElement("label");
-      const input = document.createElement("input");
+      const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
+      const multiline = ["map","taints"].includes(type);
+      const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
+      if (options) {
+        input.add(new Option("Default", ""));
+        for (const v of options) input.add(new Option(type === "bool" ? (v === "true" ? "Enabled" : "Disabled") : v, v));
+      }
+      input.spellcheck = false;
       input.dataset.field = key;
       input.autocomplete = "off";
       const stored = at(current?.spec, key);
       const initial = format(stored, type);
+      if (options && initial && !options.includes(initial)) input.add(new Option(initial, initial));
       input.value = initial;
       if (key === "channel") input.setAttribute("list", "channels");
       wrap.append(label, input);
@@ -68,7 +119,7 @@ export function settings(container, path, current) {
     }
     if (section.childElementCount > 1) container.append(section);
   }
-  if (current && container.firstChild) container.firstChild.open = true;
+  if (current && path === "clusters") container.lastChild.open = true;
 
   return spec => {
     for (const {key, label, type, initial, input} of controls) {
