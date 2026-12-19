@@ -1,4 +1,4 @@
-package authz
+package schema
 
 import (
 	"fmt"
@@ -7,29 +7,34 @@ import (
 	"text/scanner"
 
 	cedar "github.com/cedar-policy/cedar-go"
+	"github.com/cedar-policy/cedar-go/x/exp/schema/validate"
 )
 
-// bindPolicy validates a Cedar policy and binds any ?principal template slot to the supplied principal.
-func (s *Store) bindPolicy(content, id string, principal principalARN) (*cedar.Policy, error) {
-	if len(content) > maxPolicyBytes {
-		return nil, fmt.Errorf("policy exceeds %d bytes", maxPolicyBytes)
+// MaxPolicyBytes is the storage limit for one Cedar statement.
+const MaxPolicyBytes = 64 * 1024
+
+// Check validates a draft exactly as a policy create or update would, before attachment.
+func Check(v *validate.Validator, content, id string) error {
+	_, err := Bind(v, content, id, cedar.NewEntityUID("Seaplane::Principal", "template-validation"))
+	return err
+}
+
+// Bind validates a Cedar policy and binds any ?principal template slot to the supplied principal.
+func Bind(v *validate.Validator, content, id string, target cedar.EntityUID) (*cedar.Policy, error) {
+	if len(content) > MaxPolicyBytes {
+		return nil, fmt.Errorf("policy exceeds %d bytes", MaxPolicyBytes)
 	}
 	start, end, operator, err := templateScope(content)
 	if err != nil {
 		return nil, err
 	}
 	if operator == "" {
-		return checkedPolicy(content, id, s.validator)
+		return checkedPolicy(content, id, v)
 	}
-	policy, err := checkedPolicy(content[:start]+"principal"+content[end:], id, s.validator)
+	policy, err := checkedPolicy(content[:start]+"principal"+content[end:], id, v)
 	if err != nil {
 		return nil, err
 	}
-	kind := "Principal"
-	if principal.kind == "role" {
-		kind = "Role"
-	}
-	target := entityUID(kind, principal.original)
 	ast := policy.AST()
 	if operator == "in" {
 		ast.PrincipalIn(target)
@@ -37,7 +42,7 @@ func (s *Store) bindPolicy(content, id string, principal principalARN) (*cedar.P
 		ast.PrincipalEq(target)
 	}
 	bound := cedar.NewPolicyFromAST(ast)
-	if err := s.validator.Policy(id, expPolicy(bound)); err != nil {
+	if err := v.Policy(id, expPolicy(bound)); err != nil {
 		return nil, err
 	}
 	return bound, nil

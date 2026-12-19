@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/google/uuid"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz/schema"
 )
 
 // policyOwner returns the account ID or managed catalog owner for a valid policy reference.
@@ -27,7 +28,7 @@ func (s *Store) policyOwner(ref PolicyRef) (string, error) {
 
 // checkContent checks that a policy or template fits the size limit and passes schema validation.
 func (s *Store) checkContent(content, id string) error {
-	_, err := s.bindPolicy(content, id, principalARN{kind: "user", original: "template-validation"})
+	err := schema.Check(s.validator, content, id)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrValidation, err)
 	}

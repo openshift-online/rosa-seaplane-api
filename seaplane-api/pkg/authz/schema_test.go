@@ -8,6 +8,7 @@ import (
 	cedar "github.com/cedar-policy/cedar-go"
 	expast "github.com/cedar-policy/cedar-go/x/exp/ast"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/authz/schema"
 )
 
 func parsePolicy(t *testing.T, content string) *cedar.Policy {
@@ -66,7 +67,7 @@ func TestSchemaValidation(t *testing.T) {
 
 	t.Run("implemented actions and groups", func(t *testing.T) {
 		for _, action := range []string{"ListLabelsForResource", "LabelResource", "UnlabelResource", "LabelAdmin", "ListClusters", "DescribeCluster", "ClusterAuthenticate", "CreateCluster", "UpdateCluster", "UpdateClusterConfig", "UpdateClusterVersion", "DeleteCluster", "ListNodePools", "DescribeNodePool", "CreateNodePool", "UpdateNodePool", "ScaleNodePool", "UpdateNodePoolVersion", "DeleteNodePool", "ListOIDCConfigs", "DescribeOIDCConfig", "CreateOIDCConfig", "DeleteOIDCConfig", "ListDNSReservations", "DescribeDNSReservation", "CreateDNSReservation", "DeleteDNSReservation", "DescribeRoleDiscovery", "ManageAccountFeatureGate", "AllActions", "ReadOnly", "ClusterAdmin", "NodePoolAdmin", "OIDCConfigAdmin", "DNSReservationAdmin"} {
-			if _, err := checkedPolicy(`permit(principal, action in Seaplane::Action::"`+action+`", resource);`, action, v); err != nil {
+			if err := schema.Check(v, `permit(principal, action in Seaplane::Action::"`+action+`", resource);`, action); err != nil {
 				t.Errorf("%s: %v", action, err)
 			}
 		}
