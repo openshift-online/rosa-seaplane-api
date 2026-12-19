@@ -26,6 +26,23 @@ import (
 // synchronous OidcConfig<->Cluster binding in seaplane-api and the operator's real reconciliation
 // against real AWS (CloudFront TLS reachability, and for unmanaged, real Secrets Manager).
 
+// These placeholder roles are only for tests that exercise the API without provisioning.
+const testPlatform = `{
+	"type": "AWS",
+	"aws": {
+		"region": "us-east-1",
+		"rolesRef": {
+			"controlPlaneOperatorARN": "arn:aws:iam::123456789012:role/test-controlPlaneOperator",
+			"imageRegistryARN": "arn:aws:iam::123456789012:role/test-imageRegistry",
+			"ingressARN": "arn:aws:iam::123456789012:role/test-ingress",
+			"kubeCloudControllerARN": "arn:aws:iam::123456789012:role/test-kubeCloudController",
+			"networkARN": "arn:aws:iam::123456789012:role/test-network",
+			"nodePoolManagementARN": "arn:aws:iam::123456789012:role/test-nodePoolManagement",
+			"storageARN": "arn:aws:iam::123456789012:role/test-storage"
+		}
+	}
+}`
+
 // minClusterSpec is the same minimal, VPC-free HostedCluster spec seaplane-api's own unit tests use
 // (see seaplane-api/pkg/handlers/cluster_test.go's minSpec) — enough to pass Create validation
 // without needing real VPC/IAM infra we don't need for OidcConfig-binding coverage.
@@ -39,7 +56,7 @@ func minClusterSpec(oidcConfigID string) map[string]any {
 		"channel":      channel,
 		"hostedCluster": map[string]any{
 			"networking": map[string]any{},
-			"platform":   map[string]any{"type": "AWS"},
+			"platform":   json.RawMessage(testPlatform),
 		},
 	}
 }

@@ -36,7 +36,7 @@ func clusterDNSRequestBody(dns map[string]any, reservationID string) []byte {
 		"hostedCluster": map[string]any{
 			"release":    map[string]any{"image": ""},
 			"networking": map[string]any{},
-			"platform":   map[string]any{"type": "AWS"},
+			"platform":   testAWSPlatform(),
 			"dns":        dns,
 		},
 	}

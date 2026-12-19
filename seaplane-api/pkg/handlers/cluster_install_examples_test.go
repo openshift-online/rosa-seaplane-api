@@ -73,7 +73,7 @@ func runInstallExample(t *testing.T, cells []string) {
 	release := make(map[string]any)
 	spec := map[string]any{
 		"channel": channel.Name, "dnsReservationId": testDNSReservationUID,
-		"hostedCluster": map[string]any{"release": release, "networking": map[string]any{}},
+		"hostedCluster": map[string]any{"release": release, "networking": map[string]any{}, "platform": testAWSPlatform()},
 	}
 	grants := make(map[string]bool)
 	patch := ""
