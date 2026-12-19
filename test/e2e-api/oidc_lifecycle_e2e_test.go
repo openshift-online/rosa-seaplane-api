@@ -120,8 +120,7 @@ func waitForClusterFinalized(apiClient *APIClient, accountID, clusterName string
 
 // deleteClusterAndWait deletes a cluster and polls until it 404s; a 404 on delete itself also counts as done.
 func deleteClusterAndWait(apiClient *APIClient, accountID, clusterName string) {
-	resp, err := apiClient.Delete("/api/v0/clusters/"+clusterName, accountID)
-	Expect(err).NotTo(HaveOccurred())
+	resp := deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/clusters/"+clusterName, accountID)
 	if resp.StatusCode == http.StatusNotFound {
 		return
 	}
@@ -135,8 +134,7 @@ func deleteClusterAndWait(apiClient *APIClient, accountID, clusterName string) {
 
 // deleteOidcConfigAndWait deletes an OIDC config and polls until it 404s; already-404 also counts as done.
 func deleteOidcConfigAndWait(apiClient *APIClient, accountID, configName string) {
-	resp, err := apiClient.Delete("/api/v0/oidc_configs/"+configName, accountID)
-	Expect(err).NotTo(HaveOccurred())
+	resp := deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/oidc_configs/"+configName, accountID)
 	if resp.StatusCode == http.StatusNotFound {
 		return
 	}
