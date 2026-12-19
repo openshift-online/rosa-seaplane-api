@@ -590,14 +590,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ClusterStatusView"
+              $ref: "#/components/schemas/Cluster"
       responses:
         "201":
           description: Cluster created successfully
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClusterStatusView"
+                $ref: "#/components/schemas/Cluster"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -686,7 +686,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClusterStatusView"
+                $ref: "#/components/schemas/Cluster"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -709,14 +709,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ClusterStatusView"
+              $ref: "#/components/schemas/ClusterUpdate"
       responses:
         "200":
           description: Cluster updated successfully
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClusterStatusView"
+                $ref: "#/components/schemas/Cluster"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -739,14 +739,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ClusterStatusView"
+              $ref: "#/components/schemas/ClusterUpdate"
       responses:
         "200":
           description: Cluster updated successfully
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClusterStatusView"
+                $ref: "#/components/schemas/Cluster"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1155,6 +1155,42 @@ paths:
 
 components:
   responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     AccountAccessError:
       description: |
         Kubernetes Status error. 400 malformed/unknown input or unsupported query;
@@ -1507,6 +1543,24 @@ components:
           description: Health status
 
     # Cluster Schemas
+    ClusterUpdate:
+      type: object
+      required: [spec]
+      properties:
+        metadata:
+          type: object
+          properties:
+            namespace:
+              type: string
+        spec:
+          type: object
+          minProperties: 1
+          description: |
+            Include only the fields of Cluster.spec to update. PATCH and PUT
+            both accept partial updates. Supplying tags replaces the entire tag map.
+          example:
+            tags:
+              owner: team-a
     ClusterSpec:
       description: |-
           ClusterSpec defines the desired state of a ROSA HCP cluster.
@@ -7836,42 +7890,6 @@ components:
       required:
           - type
       type: object
-    BadRequest:
-      description: Bad request
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    Unauthorized:
-      description: Unauthorized
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    Forbidden:
-      description: Forbidden
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    NotFound:
-      description: Not found
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    Conflict:
-      description: Conflict
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    InternalError:
-      description: Internal server error
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
 
     ClusterStatus:
       description: ClusterStatus defines the observed state of a Cluster.

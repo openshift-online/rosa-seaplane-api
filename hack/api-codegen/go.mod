@@ -3,6 +3,7 @@ module github.com/openshift-online/rosa-seaplane-api/hack/api-codegen
 go 1.26.3
 
 require (
+	github.com/go-openapi/jsonpointer v1.0.0
 	github.com/openshift-online/rosa-seaplane-api/api v0.0.0-00010101000000-000000000000
 	github.com/openshift-online/rosa-seaplane-api/featuregate v0.0.0
 	github.com/openshift/hypershift/api v0.0.0-20261114214040-8401e2dc80dc
@@ -30,7 +31,6 @@ require (
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/go-openapi/jsonpointer v1.0.0 // indirect
 	github.com/go-openapi/jsonreference v1.0.0 // indirect
 	github.com/go-openapi/swag v0.27.1 // indirect
 	github.com/go-openapi/swag/cmdutils v0.27.1 // indirect
