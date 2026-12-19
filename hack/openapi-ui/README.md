@@ -82,6 +82,14 @@ As a temporary workaround, [AWS resource suggestions](http://127.0.0.1:8282/feat
 
 For **Create cluster** (the advanced API form), prepare the VPC, subnet, AWS IAM OIDC provider and operator roles in the target account. Select the matching unclaimed Seaplane OIDC config by name. If you cannot list configs, use **Edit JSON** to enter a known UID in `spec.oidcConfigId`.
 
+## Query the hosted cluster
+
+Open **Clusters → your cluster → Shell** and try `whoami`, `get nodes` or `get pods -A`. Type `help` for the supported read-only commands. You can use the `oc` or `kubectl` prefix without installing either CLI. The shell uses the current AWS profile and keeps the short-lived cluster token in the local server’s memory. No kubeconfig is needed.
+
+Your machine must be able to reach the cluster API over HTTPS. The region needs an IAM login issuer. The console uses `ListClusters` to show the cluster, `DescribeCluster` to check its identity and endpoint before each query, and `ClusterAuthenticate` to obtain a login token. Your IAM user or role needs the corresponding Cedar grants. If `whoami` succeeds but a query is forbidden, check Kubernetes RBAC for the reported identity.
+
+The browser tab remembers successful commands and your namespace per cluster. `clear` removes the displayed output. Avoid entering credentials or sharing sensitive object data and logs.
+
 ## Test the console
 
 From the root of `rosa-seaplane-api`, run `make test-openapi-ui` for the Go tests and `make test-openapi-ui-js` for the JavaScript tests. Both run locally without AWS credentials. CI uses Node.js 24 for the JavaScript tests. Running the console itself requires no Node.js installation.

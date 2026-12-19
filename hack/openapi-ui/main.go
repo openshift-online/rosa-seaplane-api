@@ -26,7 +26,7 @@ import (
 
 //go:embed guided.html guided.js guided.css
 //go:embed seaplane.svg
-//go:embed index.html features.html console.css console.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
+//go:embed index.html features.html console.css console.js shell.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
 var ui embed.FS
 
 type session struct {
@@ -110,7 +110,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	mux.HandleFunc("GET /guided", render)
 	mux.HandleFunc("GET /guided.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "guided.js") })
 	mux.HandleFunc("GET /guided.css", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "guided.css") })
-	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {
+	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "shell.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {
 		mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, ui, file)
 		})
@@ -152,6 +152,8 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 		mux.HandleFunc("GET /local/aws/subnets", protected(s.discovery.suggestions))
 		mux.HandleFunc("GET /local/aws/role-prefixes", protected(s.discovery.suggestions))
 	}
+	shell := &clusterShell{platform: s.Target, signer: signer}
+	mux.HandleFunc("POST /local/shell", protected(shell.serve))
 	cedar := newCedarEditor()
 	mux.HandleFunc("GET /local/cedar/actions", protected(cedar.actions))
 	mux.HandleFunc("POST /local/cedar/validate", protected(cedar.validate))

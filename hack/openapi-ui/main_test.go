@@ -79,7 +79,7 @@ func TestLocalUI(t *testing.T) {
 		"/guided": "Guided Create", "/guided.js": "guided/check", "/guided.css": "#steps",
 		"/builder.js": "policyBuilder", "/cedar.js": "fromStatement",
 		"/account": "workspace", "/account.js": "oidc_configs", "/manage.js": "function mount",
-		"/ui.js": "X-OpenAPI-Token", "/console.js": "renderList", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
+		"/ui.js": "X-OpenAPI-Token", "/console.js": "renderList", "/shell.js": "/local/shell", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",
 		"/assets/swagger-ui-bundle.js": "SwaggerUIBundle", "/assets/swagger-ui.css": ".swagger-ui",
 	} {
 		w := httptest.NewRecorder()
