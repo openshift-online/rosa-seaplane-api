@@ -230,3 +230,45 @@ h2 { font-size: 18px; color: var(--ink); }
   #guide tr > :nth-child(3) { min-width: 0; text-align: right; padding-left: 0; }
   #guide article { padding: 18px; }
 }
+
+/* Account and access share the cluster console's inventory and review styles. */
+.bar nav { overflow-x: auto; }
+.bar nav a { white-space: nowrap; }
+.target, .section-note, .action-form small { color: var(--muted); font-weight: 400; }
+#workspace .filters { border-bottom: 1px solid var(--line); }
+#workspace .filters > :last-child:is(.primary, .actions) { margin-left: auto; }
+#workspace .filters input[type=search] { width: min(270px, 100%); }
+#workspace td { overflow-wrap: anywhere; }
+#workspace td:last-child { white-space: nowrap; }
+#workspace .raw { margin: 20px; }
+#workspace .count { font-size: 13px; }
+#workspace .as-link { text-align: left; padding: 0; border: 0; color: var(--blue); background: transparent; height: auto; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+#workspace .as-link:hover { text-decoration: underline; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.section-note { padding: 14px 22px; background: #f7f9fc; overflow-wrap: anywhere; }
+.section-note:empty, .problem:empty { display: none; }
+.problem, .warning { background: #fff3d4; color: #724300; padding: 12px 16px; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; border-left: 3px solid #d99028; }
+.problem { background: #fff0ef; border-color: #cb2828; color: #8e1c1c; }
+#action { padding: 0; border: 0; border-radius: 12px; color: var(--ink); width: min(720px, 96vw); max-height: 92dvh; }
+#action::backdrop { background: #101d2f80; }
+#action header, #action footer { padding: 18px 22px; }
+#action .action-body { padding: 20px 22px; border-block: 1px solid var(--line); overflow: auto; max-height: 58dvh; }
+.action-form, .action-review, .action-body { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.action-form label { font-weight: 550; }
+.action-form :is(input, select, textarea) { width: 100%; margin-top: 6px; font-weight: 400; }
+.action-form textarea, .cedar { border: 1px solid #bfcad6; padding: 12px; border-radius: 6px; font: 13px/1.6 ui-monospace, monospace; }
+.action-form textarea { min-height: 180px; resize: vertical; }
+.cedar { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; background: #f7f9fc; }
+#action .raw pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 34dvh; }
+#action footer { display: flex; flex-wrap: wrap; gap: 10px; }
+#action footer button:first-child { margin-right: auto; }
+#action .danger { background: #ad2626; color: white; }
+@media (max-width: 1180px) {
+  .bar { flex-wrap: wrap; gap: 0; padding-top: 14px; }
+  .bar nav { order: 3; width: 100%; height: 46px; }
+}
+@media (max-width: 660px) {
+  #workspace .filters > :last-child:is(.primary, .actions) { margin-left: 0; }
+  #workspace .filters > :is(input, select) { max-width: 100%; }
+  #action .action-body, #action header, #action footer { padding: 14px; }
+}
