@@ -3,13 +3,15 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/go-openapi/jsonpointer"
 	"gopkg.in/yaml.v3"
 )
 
-// Label-read references must resolve to a response, not a schema with response-only fields.
-func TestLabelResponseRefs(t *testing.T) {
+func readSpec(t *testing.T) map[string]any {
+	t.Helper()
 	content, err := os.ReadFile("../../../../api/v1alpha1/public/openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -18,6 +20,40 @@ func TestLabelResponseRefs(t *testing.T) {
 	if err := yaml.Unmarshal(content, &spec); err != nil {
 		t.Fatal(err)
 	}
+	return spec
+}
+
+// Swagger UI resolves references lazily as each operation is expanded.
+func TestLocalReferences(t *testing.T) {
+	spec := readSpec(t)
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			if ref, ok := v["$ref"].(string); ok && strings.HasPrefix(ref, "#/") {
+				pointer, err := jsonpointer.New(ref[1:])
+				if err != nil {
+					t.Fatalf("invalid reference %q: %v", ref, err)
+				}
+				if _, _, err := pointer.Get(spec); err != nil {
+					t.Errorf("unresolved reference %q: %v", ref, err)
+				}
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(spec)
+}
+
+// Label-read references must resolve to a response, not a schema with response-only fields.
+func TestLabelResponseRefs(t *testing.T) {
+	spec := readSpec(t)
 	components := spec["components"].(map[string]any)
 	responses, ok := components["responses"].(map[string]any)
 	if !ok {
