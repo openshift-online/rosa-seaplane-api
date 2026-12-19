@@ -1,5 +1,5 @@
 import {patchChanges, differences} from "./changes.js";
-import {settings} from "./fields.js";
+import {settings, validateRegistries} from "./fields.js";
 
 // Start with the small API test payloads. The optional AWS resources follow
 // test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
@@ -100,6 +100,7 @@ export function validateBody(path, text, cluster) {
     throw new Error("Include existing AWS resources to supply worker instance settings.");
   }
   if (path === "clusters") {
+    validateRegistries(spec);
     const {networking, capabilities} = spec.hostedCluster || {};
     if (networking?.allocateNodeCIDRs === "Enabled" && networking.networkType !== "Other") {
       throw new Error("Node CIDR allocation requires network type Other.");
@@ -128,6 +129,26 @@ export function validateBody(path, text, cluster) {
   return name;
 }
 
+export function mirrorDraft(fields, existing) {
+  const mirrors = fields.mirrors.split("\n").map(v => v.trim()).filter(Boolean);
+  return existing ? {mirrors} : {id: fields.name, type: "digest", source: fields.source, mirrors};
+}
+
+export function reviewMirror(text, current) {
+  const body = JSON.parse(text);
+  if (!Array.isArray(body?.mirrors) || !body.mirrors.length || body.mirrors.some(m => typeof m !== "string" || !m.trim())) {
+    throw new Error("Provide at least one mirror repository.");
+  }
+  if (!current) {
+    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(body.id || "") || !body.source) throw new Error("Provide a valid mirror ID and source.");
+    return {text, name: body.id};
+  }
+  if (Object.keys(body).some(k => k !== "mirrors")) throw new Error("Only the mirrors list can be changed.");
+  const changes = differences({mirrors: current.mirrors}, body);
+  if (!changes.length) throw new Error("Change the mirror list before reviewing.");
+  return {text, changes, name: current.id};
+}
+
 export function setupCreate({api, collection, copyButton, refresh, schedule, comparison}) {
   const dialog = document.querySelector("#create");
   const $ = selector => dialog.querySelector(selector);
@@ -136,8 +157,8 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   const error = $("#create-error");
   const send = $("#send");
   const success = document.querySelector("#created");
-  const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config"};
-  let path, cluster, current, endpoint, readSettings, lookups, manual, original, reviewed, armTimer;
+  const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config", image_mirrors: "image mirror"};
+  let path, cluster, current, endpoint, method, readSettings, lookups, manual, original, reviewed, armTimer;
 
   function group(id, enabled) {
     const fieldset = $("#" + id);
@@ -151,6 +172,11 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     group("unmanaged", form.elements.mode.value === "unmanaged");
     const fields = Object.fromEntries(Array.from(new FormData(form), ([k, v]) => [k, v.trim()]));
     try {
+      if (path === "image_mirrors") {
+        editor.value = JSON.stringify(method === "DELETE" ? current : mirrorDraft(fields, current), null, 2);
+        error.hidden = true;
+        return;
+      }
       const draft = current ? {spec: {}} : buildBody(path, fields, dialog.dataset, cluster);
       if (current && path === "nodepools") {
         const changes = scaling(fields, current.spec.nodePool);
@@ -168,17 +194,21 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
 
   function display() {
     clearTimeout(armTimer);
-    const action = current ? "Edit " : "Create ";
+    const deleting = method === "DELETE";
+    const action = deleting ? "Delete " : current ? "Edit " : "Create ";
     $("#create-title").textContent = reviewed ? "Review " + kinds[path] + " · " + reviewed.name :
-      action + kinds[path] + (current ? " · " + current.metadata.name : "");
+      action + kinds[path] + (current ? " · " + (current.id || current.metadata.name) : "");
     $("#patch-review").hidden = !reviewed?.changes;
     if (reviewed?.changes) $("#patch-review").replaceChildren(comparison(reviewed.changes, ["Current", "Patch"]));
-    form.hidden = manual || !!reviewed;
+    form.hidden = deleting || manual || !!reviewed;
+    $(".draft-actions strong").textContent = deleting ? "Mirror to delete · no request body" : "Request JSON";
     editor.readOnly = !manual || !!reviewed;
     $("#edit-json").textContent = manual ? "Reset from form" : "Edit JSON";
-    $("#edit-json").hidden = $("#review").hidden = !!reviewed;
+    $("#review").hidden = !!reviewed;
+    $("#edit-json").hidden = deleting || !!reviewed;
+    send.className = deleting ? "danger" : "primary";
     $("#revise").hidden = send.hidden = !reviewed;
-    send.textContent = current ? "Apply changes" : "Create " + kinds[path];
+    send.textContent = deleting ? "Delete mirror" : current ? "Apply changes" : "Create " + kinds[path];
     error.hidden = true;
     dialog.scrollTop = editor.scrollTop = 0;
   }
@@ -229,14 +259,17 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     if (manual) editor.focus();
   };
   $("#review").onclick = () => {
-    if (!manual && !form.reportValidity()) return;
+    if (!manual && method !== "DELETE" && !form.reportValidity()) return;
     try {
       const text = editor.value;
       if (!manual && !text) return showError(error.textContent);
-      if (current) {
+      if (path === "image_mirrors") {
+        reviewed = method === "DELETE" ? {name: current.id} : reviewMirror(text, current);
+      } else if (current) {
         const draft = JSON.parse(text);
         const changes = patchChanges(current.spec, draft);
         if (path === "nodepools") validatePool(draft.spec, current.spec);
+        if (path === "clusters") validateRegistries(draft.spec, current.spec);
         reviewed = {text, name: current.metadata.name, changes};
       } else {
         reviewed = {text, name: validateBody(path, text, cluster)};
@@ -272,11 +305,14 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     try {
       if (current) {
         const latest = await api(endpoint);
-        if (latest.metadata.uid !== current.metadata.uid || differences(current.spec, latest.spec).length) {
+        const changed = path === "image_mirrors" ? differences(current, latest).length :
+          !current.metadata.uid || latest.metadata.deletionTimestamp ||
+          latest.metadata.uid !== current.metadata.uid || differences(current.spec, latest.spec).length;
+        if (changed) {
           throw new Error("The resource changed while you were editing. Copy your draft, refresh and review the new values.");
         }
       }
-      result = await api(endpoint, {method: current ? "PATCH" : "POST", body: reviewed.text});
+      result = await api(endpoint, {method, body: reviewed.text});
     } catch (e) {
       reviewed = null;
       display();
@@ -286,7 +322,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
       send.disabled = $("#revise").disabled = $("#cancel").disabled = false;
     }
     const message = success.querySelector("span");
-    message.textContent = (current ? "Updated " : "Created ") + kinds[path] + " " + reviewed.name + ". ";
+    message.textContent = (method === "DELETE" ? "Deleted " : current ? "Updated " : "Created ") + kinds[path] + " " + reviewed.name + ". ";
     if (path === "clusters") {
       const link = document.createElement("a");
       link.href = "#cluster/" + encodeURIComponent(reviewed.name);
@@ -302,26 +338,33 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     if (path !== "oidc_configs") refresh();
   };
 
-  return (resource, parent, existing) => {
+  return (resource, parent, existing, remove = false) => {
     path = resource;
     current = existing;
-    endpoint = current ? path + "/" + encodeURIComponent(current.metadata.name) : path;
+    const mirror = path === "image_mirrors";
+    method = mirror && remove ? "DELETE" : current ? "PATCH" : "POST";
+    endpoint = mirror ? "clusters/" + encodeURIComponent(parent.metadata.name) + "/" + path : path;
+    if (current) endpoint += "/" + encodeURIComponent(mirror ? current.id : current.metadata.name);
     readSettings = settings($("#settings"), path, current);
     $("#name-field").hidden = form.elements.namedItem("name").disabled = !!current;
     cluster = parent;
     manual = false;
     reviewed = null;
-    $("#endpoint").textContent = (current ? "PATCH " : "POST ") + "/api/v0/" + endpoint;
-    $("#name-label").textContent = parent ? "Pool name for " + parent.metadata.name : "Name";
+    $("#endpoint").textContent = method + " /api/v0/" + endpoint;
+    $("#name-label").textContent = mirror ? "Mirror ID" : parent ? "Pool name for " + parent.metadata.name : "Name";
     group("cluster-fields", !current && path === "clusters");
     group("pool-fields", path === "nodepools");
-    const np = current?.spec.nodePool;
+    group("mirror-fields", mirror);
+    form.elements.source.disabled = !!current;
+    form.elements.source.value = mirror && current ? current.source : "";
+    form.elements.mirrors.value = mirror && current ? current.mirrors.join("\n") : "";
+    const np = current?.spec?.nodePool;
     form.elements.scaling.value = np?.autoScaling ? "auto" : "fixed";
     form.elements.replicas.value = np?.replicas ?? 2;
     form.elements.min.value = np?.autoScaling?.min ?? 0;
     form.elements.max.value = np?.autoScaling?.max ?? 3;
     group("oidc-fields", path === "oidc_configs");
-    group("aws-fields", !current && path !== "oidc_configs");
+    group("aws-fields", !current && !mirror && path !== "oidc_configs");
     group("cluster-aws", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;

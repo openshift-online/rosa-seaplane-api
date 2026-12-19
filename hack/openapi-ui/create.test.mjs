@@ -78,3 +78,15 @@ test("guard worker disk size and conflicting placement requests", () => {
   assert.throws(() => check({placement: {marketType: "CapacityBlocks"}}));
   check({placement: {marketType: "Spot", spot: {maxPrice: "0.30"}}});
 });
+
+import {mirrorDraft, reviewMirror} from "./create.js";
+test("image mirrors create, then PATCH only the replaceable destinations", () => {
+  const fields = {name:"corp", source:"corp.test/base", mirrors:"mirror.test/base"};
+  const created = mirrorDraft(fields);
+  assert.equal(reviewMirror(JSON.stringify(created)).name, "corp");
+  const edit = mirrorDraft({...fields, mirrors:"a.test/repo\nb.test/repo"}, created);
+  assert.deepEqual(edit, {mirrors:["a.test/repo","b.test/repo"]});
+  assert.equal(reviewMirror(JSON.stringify(edit), created).changes[0].path, "mirrors");
+  assert.throws(() => reviewMirror(JSON.stringify(created), created));
+  assert.throws(() => reviewMirror('{"mirrors":[]}', created));
+});

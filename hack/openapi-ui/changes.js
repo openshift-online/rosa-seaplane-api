@@ -10,7 +10,7 @@ export function differences(before, after, {partial = false} = {}) {
       if (!keys.size && object(a) && object(b)) return;
       if (keys.size) {
         for (const key of [...keys].sort()) {
-          if (partial && !Object.hasOwn(b || {}, key)) continue;
+          if (partial && path !== "nodePool.nodeLabels" && !Object.hasOwn(b || {}, key)) continue;
           const read = value => Object.hasOwn(value || {}, key) ? value[key] : undefined;
           visit(read(a), read(b), path ? path + "." + key : key);
         }
