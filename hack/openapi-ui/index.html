@@ -131,8 +131,10 @@
           <label id="name-field"><span id="name-label"></span><input name="name" required autofocus></label>
           <fieldset id="cluster-fields">
             <label>Channel<input name="channel" list="channels" placeholder="Choose or enter a channel" required></label>
-            <label>OIDC config UID <small>Optional</small><input name="oidc" list="issuers" placeholder="Automatic issuer"></label>
-            <datalist id="issuers"></datalist>
+            <label>OIDC config
+              <select name="oidc" id="issuers" required aria-describedby="issuer-status"></select>
+              <small id="issuer-status" role="status"></small>
+            </label>
             <label>DNS reservation UID <small>Optional</small><input name="dns" list="reservations" placeholder="Automatic reservation"></label>
             <datalist id="reservations"></datalist>
           </fieldset>
@@ -160,10 +162,14 @@
             </fieldset>
           </fieldset>
           <fieldset id="aws-fields">
-            <label class="toggle"><input name="aws" type="checkbox"> Include existing AWS resources</label>
+            <fieldset id="pool-toggle">
+              <label class="toggle"><input name="aws" type="checkbox"> Include existing AWS resources</label>
+            </fieldset>
             <fieldset id="network">
               <fieldset id="cluster-aws">
-                <label>ROSA role prefix<input name="prefix" required></label>
+                <legend>Existing AWS resources</legend>
+                <label>Region<input value="{{.Region}}" readonly></label>
+                <label>ROSA role prefix<input name="prefix" pattern="\S+" required></label>
                 <label>VPC ID<input name="vpc" required></label>
                 <label>Availability zone<input name="zone" required></label>
               </fieldset>
@@ -173,7 +179,7 @@
               </fieldset>
               <label>Subnet ID<input name="subnet" required></label>
             </fieldset>
-            <small>Provisioning requires AWS networking and IAM setup. This request does not create those prerequisites.</small>
+            <small>Use existing AWS networking and IAM roles. This request won’t create them.</small>
           </fieldset>
           <datalist id="channels"></datalist>
           <small id="lookup-status" role="status"></small>

@@ -1,10 +1,22 @@
 import {patchChanges, differences} from "./changes.js";
 import {settings, validateRegistries} from "./fields.js";
-import {clusterDeletionBlock} from "./resources.js";
+import {claim, clusterDeletionBlock} from "./resources.js";
 import {phaseOf} from "./ui.js";
 
-// Start with the small API test payloads. The optional AWS resources follow
-// test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
+// The role names follow test/e2e-lifecycle/infra_test.go. Advanced AWS can
+// override individual ARNs before the same checks run on the final JSON.
+const roleSuffixes = {
+  ingressARN: "ingress", imageRegistryARN: "image-registry", storageARN: "ebs-csi",
+  networkARN: "network-config", kubeCloudControllerARN: "cloud-controller-manager",
+  nodePoolManagementARN: "node-pool-management", controlPlaneOperatorARN: "control-plane-operator"
+};
+
+export function availableIssuer(config) {
+  const {metadata, spec, status} = config;
+  if (!metadata?.uid || metadata.deletionTimestamp || claim(config) || status?.phase === "Error") return false;
+  return spec?.type === "managed" || (spec?.type === "unmanaged" && status?.phase === "Ready");
+}
+
 export function buildBody(path, fields, target, cluster) {
   const {name, aws, subnet} = fields;
   if (path === "dns_reservations") return {metadata:{name}, spec:{}};
@@ -23,24 +35,17 @@ export function buildBody(path, fields, target, cluster) {
     }
     return {metadata: {name: cluster.metadata.name + "." + name}, spec: {nodePool}};
   }
-  const platform = {type: "AWS"};
-  if (aws) {
-    const {vpc, zone, prefix} = fields;
-    const arn = suffix => "arn:aws:iam::" + target.account + ":role/" + prefix + "-" + suffix;
-    platform.aws = {
-      region: target.region,
-      cloudProviderConfig: {vpc, zone, subnet: {id: subnet}},
-      rolesRef: {
-        ingressARN: arn("ingress"), imageRegistryARN: arn("image-registry"),
-        storageARN: arn("ebs-csi"), networkARN: arn("network-config"),
-        kubeCloudControllerARN: arn("cloud-controller-manager"),
-        nodePoolManagementARN: arn("node-pool-management"),
-        controlPlaneOperatorARN: arn("control-plane-operator")
-      }
-    };
+  const {vpc, zone, prefix} = fields;
+  const rolesRef = {};
+  if (prefix?.trim()) {
+    for (const [field, suffix] of Object.entries(roleSuffixes)) {
+      rolesRef[field] = "arn:aws:iam::" + target.account + ":role/" + prefix + "-" + suffix;
+    }
   }
-  const spec = {channel: fields.channel, hostedCluster: {networking: {}, platform}};
-  if (fields.oidc) spec.oidcConfigId = fields.oidc;
+  const platform = {type: "AWS", aws: {
+    region: target.region, cloudProviderConfig: {vpc, zone, subnet: {id: subnet}}, rolesRef
+  }};
+  const spec = {channel: fields.channel, oidcConfigId: fields.oidc, hostedCluster: {networking: {}, platform}};
   if (fields.dns) spec.dnsReservationId = fields.dns;
   return {metadata: {name}, spec};
 }
@@ -84,6 +89,27 @@ export function validatePool(spec, existing = {}) {
   if (replicas != null && typeof budget === "number" && budget > replicas) throw new Error("Max unavailable exceeds replicas.");
 }
 
+function validateClusterInputs(spec) {
+  const platform = spec.hostedCluster?.platform;
+  const aws = platform?.aws;
+  if (platform?.type !== "AWS" || !aws) throw new Error("Provide an AWS platform with spec.hostedCluster.platform.aws.");
+  const required = (value, field) => {
+    if (typeof value !== "string" || !value.trim()) throw new Error("Provide " + field + ".");
+  };
+  required(aws.region, "spec.hostedCluster.platform.aws.region");
+  const network = aws.cloudProviderConfig;
+  required(network?.vpc, "a VPC ID in cloudProviderConfig.vpc");
+  required(network?.zone, "an availability zone in cloudProviderConfig.zone");
+  required(network?.subnet?.id, "a subnet ID in cloudProviderConfig.subnet.id");
+  for (const field of Object.keys(roleSuffixes)) {
+    const arn = aws.rolesRef?.[field];
+    if (typeof arn !== "string" || !/^arn:[\w-]+:iam::\d{12}:role\/\S+$/.test(arn)) {
+      throw new Error("Provide a role ARN for rolesRef." + field + ".");
+    }
+  }
+  required(spec.oidcConfigId, "an OIDC config UID in spec.oidcConfigId");
+}
+
 // Validate the draft without rewriting pasted JSON. The API validates the full spec.
 export function validateBody(path, text, cluster) {
   const body = JSON.parse(text);
@@ -96,9 +122,6 @@ export function validateBody(path, text, cluster) {
     throw new Error("Remove status, metadata.uid and metadata.resourceVersion from the create request.");
   }
   const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-  if (spec.hostedCluster?.platform?.aws && !spec.hostedCluster.platform.aws.region) {
-    throw new Error("Include existing AWS resources to supply a region and roles.");
-  }
   if (spec.nodePool?.platform?.aws && !spec.nodePool.platform.aws.instanceType) {
     throw new Error("Include existing AWS resources to supply worker instance settings.");
   }
@@ -115,6 +138,7 @@ export function validateBody(path, text, cluster) {
     if (!label.test(name)) throw new Error("Use a DNS label for the cluster name.");
     if (!spec.dnsReservationId && name.length > 18) throw new Error("Names longer than 18 characters require a DNS reservation.");
     if (typeof spec.channel !== "string" || !spec.channel.trim()) throw new Error("Choose a release channel.");
+    validateClusterInputs(spec);
   }
   if (path === "nodepools") {
     const prefix = cluster.metadata.name + ".";
@@ -204,7 +228,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   function generate() {
     group("fixed", form.elements.scaling.value === "fixed");
     group("auto", form.elements.scaling.value === "auto");
-    group("network", form.elements.aws.checked);
+    group("network", path === "clusters" || form.elements.aws.checked);
     group("unmanaged", form.elements.mode.value === "unmanaged");
     const fields = Object.fromEntries(Array.from(new FormData(form), ([k, v]) => [k, v.trim()]));
     try {
@@ -295,13 +319,18 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
       for (const c of channels.value.items) $("#channels").append(new Option(c.default?.version || "", c.name));
       if (!channels.value.items.length) hints.push("No channels available.");
     } else hints.push("Could not load channels. Enter a channel name.");
+    const issuers = $("#issuers");
+    issuers.replaceChildren(new Option("Choose an OIDC config", ""));
     if (configs.status === "fulfilled") {
-      for (const {metadata, spec, status} of configs.value) {
-        if (metadata.deletionTimestamp || metadata.labels?.["seaplane.io/claimed-by-cluster-uid"] || status?.phase === "Error") continue;
-        if (spec.type === "unmanaged" && status?.phase !== "Ready") continue;
-        $("#issuers").append(new Option(metadata.name, metadata.uid));
+      for (const {metadata, spec} of configs.value.filter(availableIssuer)) {
+        issuers.add(new Option(metadata.name + " · " + spec.type, metadata.uid));
       }
-    } else hints.push("Could not load OIDC configs. You can enter a UID.");
+      if (issuers.length === 1) {
+        $("#issuer-status").textContent = "No available configs. Create an OIDC config in Account, then reopen this form.";
+      }
+    } else {
+      $("#issuer-status").textContent = "Could not list OIDC configs. Check ListOIDCConfigs access or enter a known UID in Edit JSON.";
+    }
     if (reservations.status === "fulfilled") {
       for (const {metadata, status} of reservations.value) {
         if (metadata.deletionTimestamp || metadata.labels?.["seaplane.io/claimed-by-cluster-uid"]) continue;
@@ -434,6 +463,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     form.elements.max.value = np?.autoScaling?.max ?? 3;
     group("oidc-fields", path === "oidc_configs");
     group("aws-fields", !current && ["clusters", "nodepools"].includes(path));
+    group("pool-toggle", path === "nodepools");
     group("cluster-aws", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;
@@ -442,7 +472,8 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     $("#lookup-status").textContent = $("#gate-status").textContent = "";
     if (path === "clusters") {
       $("#channels").replaceChildren();
-      $("#issuers").replaceChildren();
+      $("#issuers").replaceChildren(new Option("Loading OIDC configs…", ""));
+      $("#issuer-status").textContent = "";
       $("#reservations").replaceChildren();
       $("#lookup-status").textContent = current ? "Loading eligible channels…" : "Loading channels, OIDC configs and DNS reservations…";
       grants(lookups.signal);

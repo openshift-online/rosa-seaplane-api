@@ -1,28 +1,78 @@
 // Run with node --test *.test.mjs (Node 22.7+).
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyClusterDeletion, verifyIdentity} from "./create.js";
+import {availableIssuer, buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyClusterDeletion, verifyIdentity} from "./create.js";
 
 const target = {account: "123456789012", region: "us-east-1"};
 const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
 
-test("a cluster uses the channel and omits blank optional references", () => {
-  const fields = {name: "dev", channel: "stable", oidc: "", dns: ""};
-  const request = buildBody("clusters", fields, target);
-  assert.deepEqual(request, {
-    metadata: {name: "dev"},
-    spec: {channel: "stable", hostedCluster: {networking: {}, platform: {type: "AWS"}}}
-  });
-  assert.equal(validateBody("clusters", JSON.stringify(request)), "dev");
+const clusterFields = {name: "dev", channel: "candidate-5.1", oidc: "oidc-uid", prefix: "dev",
+  vpc: "vpc-1", subnet: "subnet-1", zone: "us-east-1a"};
+const reviewCluster = body => validateBody("clusters", JSON.stringify(body));
 
-  const {spec} = buildBody("clusters", {...fields, aws: true, prefix: "dev", vpc: "vpc-1",
-    subnet: "subnet-1", zone: "us-east-1a", oidc: "oidc-uid", dns: "dns-uid"}, target);
+test("cluster creation always includes existing AWS resources and the chosen OIDC UID", () => {
+  const request = buildBody("clusters", clusterFields, target);
+  const {spec} = request;
+  assert.equal(reviewCluster(request), "dev");
+  assert.equal(spec.channel, clusterFields.channel);
   assert.equal(spec.oidcConfigId, "oidc-uid");
-  assert.equal(spec.dnsReservationId, "dns-uid");
+  assert.equal(spec.dnsReservationId, undefined);
+  assert.equal(buildBody("clusters", {...clusterFields, dns:"dns-uid"}, target).spec.dnsReservationId, "dns-uid");
   const {aws} = spec.hostedCluster.platform;
   assert.equal(aws.region, target.region);
   assert.equal(aws.rolesRef.storageARN, "arn:aws:iam::123456789012:role/dev-ebs-csi");
   assert.deepEqual(aws.cloudProviderConfig, {vpc: "vpc-1", zone: "us-east-1a", subnet: {id: "subnet-1"}});
+});
+
+test("reject a type-only platform and incomplete AWS or OIDC fields before review", () => {
+  const missingAWS = {metadata:{name:"demo"}, spec:{channel:"candidate-5.1", hostedCluster:{networking:{}, platform:{type:"AWS"}}}};
+  assert.throws(() => reviewCluster(missingAWS), /platform.aws/);
+  for (const field of ["prefix", "vpc", "subnet", "zone", "oidc"]) {
+    assert.throws(() => reviewCluster(buildBody("clusters", {...clusterFields, [field]:"  "}, target)), field);
+  }
+  const draft = buildBody("clusters", clusterFields, target);
+  const missingIssuer = structuredClone(draft);
+  delete missingIssuer.spec.oidcConfigId;
+  assert.throws(() => reviewCluster(missingIssuer), /oidcConfigId/);
+  for (const platform of [null, {type:"AWS", aws:{}}, {type:"Other", aws:draft.spec.hostedCluster.platform.aws}]) {
+    const body = structuredClone(draft);
+    body.spec.hostedCluster.platform = platform;
+    assert.throws(() => reviewCluster(body), /platform/);
+  }
+  for (const region of ["", " ", null, 42]) {
+    draft.spec.hostedCluster.platform.aws.region = region;
+    assert.throws(() => reviewCluster(draft), /region/);
+  }
+});
+
+test("require every role in edited JSON and accept an individual ARN override", () => {
+  const draft = buildBody("clusters", clusterFields, target);
+  const aws = draft.spec.hostedCluster.platform.aws;
+  aws.rolesRef.storageARN = "arn:aws:iam::123456789012:role/ops/custom-storage";
+  assert.equal(reviewCluster(draft), "dev");
+  for (const key of ["ingressARN", "imageRegistryARN", "storageARN", "networkARN",
+    "kubeCloudControllerARN", "nodePoolManagementARN", "controlPlaneOperatorARN"]) {
+    const original = aws.rolesRef[key];
+    for (const value of [undefined, "  ", 42, "arn:aws:iam::123456789012:user/dev"]) {
+      aws.rolesRef[key] = value;
+      assert.throws(() => reviewCluster(draft), new RegExp(key));
+    }
+    aws.rolesRef[key] = original;
+  }
+  delete aws.rolesRef;
+  assert.throws(() => reviewCluster(draft), /rolesRef/);
+});
+
+test("offer pending managed issuers and ready unmanaged issuers only when available", () => {
+  const config = (type, phase, metadata) => ({metadata:{uid:"uid", ...metadata}, spec:{type}, status:{phase}});
+  assert.ok(availableIssuer(config("managed", "Pending")));
+  assert.ok(availableIssuer(config("managed", "Ready")));
+  assert.ok(availableIssuer(config("unmanaged", "Ready")));
+  assert.equal(availableIssuer(config("unmanaged", "Pending")), false);
+  assert.equal(availableIssuer(config("managed", "Error")), false);
+  for (const metadata of [{uid:""}, {deletionTimestamp:"now"}, {labels:{"seaplane.io/claimed-by-cluster-uid":"used"}}]) {
+    assert.equal(availableIssuer(config("managed", "Ready", metadata)), false);
+  }
 });
 
 test("node pools bind to the selected cluster and preserve zero replicas", () => {
