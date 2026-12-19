@@ -355,10 +355,10 @@ type PlatformSpec struct {
 	// +required
 	Type hypershiftv1beta1.PlatformType `json:"type"`
 
-	// aws specifies AWS-specific configuration for the cluster.
+	// aws supplies the region and IAM role references required to provision the cluster.
 	// +k8s:openapi-gen=true
 	// +seaplane:write-mode=mutable
-	// +optional
+	// +required
 	AWS *AWSPlatformSpec `json:"aws,omitempty"`
 }
 

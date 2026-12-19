@@ -363,6 +363,7 @@ func (h *ClusterHandler) decodeClusterCreateRequest(accountID string, body []byt
 		return nil, &ErrClusterCreateNamespaceMismatch
 	}
 	errs := h.validator.ValidateCreate(&req.Spec, featureGateContext)
+	errs = append(errs, validation.ValidateClusterPlatformCreate(req.Spec.HostedCluster.Platform)...)
 	// The public type omits platform-managed authentication. Check the raw
 	// request so an explicit setting gets the same validation error as a PATCH
 	// rather than being dropped silently.

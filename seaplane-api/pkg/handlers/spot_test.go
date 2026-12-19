@@ -75,25 +75,7 @@ func TestSpotUnit_CreateRejectsDuplicateTerminationQueueURL(t *testing.T) {
 	existing := spotUnitTestCluster("existing")
 	existing.Spec.HostedCluster.Platform.AWS.TerminationHandlerQueueURL = queueURL
 	handler := newSpotUnitTestHandler(t, existing)
-	body, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"name": "new-cluster"},
-		"spec": map[string]any{
-			"hostedCluster": map[string]any{
-				"release":    map[string]any{"image": ""},
-				"networking": map[string]any{},
-				"platform": map[string]any{
-					"type": "AWS",
-					"aws": map[string]any{
-						"region":                     "us-east-1",
-						"terminationHandlerQueueURL": queueURL,
-					},
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshaling create request: %v", err)
-	}
+	body := spotQueueClusterBody("new-cluster", "us-east-1", queueURL)
 	request := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body))
 	request = request.WithContext(spotUnitTestContext())
 	response := httptest.NewRecorder()
@@ -190,26 +172,7 @@ func TestSpotUnit_UpdateSkipsQueueLookupWhenUnchanged(t *testing.T) {
 func TestSpotUnit_CreateClaimsTerminationQueue(t *testing.T) {
 	const queueURL = "https://sqs.us-east-1.amazonaws.com/123456789012/spot-termination"
 	handler := newSpotUnitTestHandler(t)
-	body, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"name": "spot-cluster"},
-		"spec": map[string]any{
-			"channel": testDefaultChannel,
-			"hostedCluster": map[string]any{
-				"release":    map[string]any{"image": ""},
-				"networking": map[string]any{},
-				"platform": map[string]any{
-					"type": "AWS",
-					"aws": map[string]any{
-						"region":                     "us-east-1",
-						"terminationHandlerQueueURL": queueURL,
-					},
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshaling create request: %v", err)
-	}
+	body := spotQueueClusterBody("spot-cluster", "us-east-1", queueURL)
 	request := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body))
 	request = request.WithContext(spotUnitTestContext())
 	response := httptest.NewRecorder()
@@ -251,23 +214,7 @@ func TestSpotUnit_CreateMapsQueueClaimConflictToValidation(t *testing.T) {
 		},
 	}
 	handler := newSpotUnitTestHandler(t, reservation)
-	body, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"name": "spot-cluster"},
-		"spec": map[string]any{
-			"channel": testDefaultChannel,
-			"hostedCluster": map[string]any{
-				"release":    map[string]any{"image": ""},
-				"networking": map[string]any{},
-				"platform": map[string]any{
-					"type": "AWS",
-					"aws":  map[string]any{"region": "us-east-1", "terminationHandlerQueueURL": queueURL},
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshaling create request: %v", err)
-	}
+	body := spotQueueClusterBody("spot-cluster", "us-east-1", queueURL)
 	request := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(body))
 	request = request.WithContext(spotUnitTestContext())
 	response := httptest.NewRecorder()
