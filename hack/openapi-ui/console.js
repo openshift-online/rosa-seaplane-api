@@ -1,4 +1,5 @@
 import {age, api, badge, collection, comparison, copyButton, el, facts, link, phase, phaseOf, rawJSON, table, words} from "./ui.js";
+import {shell} from "./shell.js";
 import {renderedChanges} from "./changes.js";
 import {setupCreate, verifyClusterDeletion} from "./create.js";
 import {action, target} from "./manage.js";
@@ -6,7 +7,7 @@ import {clusterDeletionBlock, deleteClusterRequest} from "./resources.js";
 
 const $ = selector => document.querySelector(selector);
 const commonTabs = {configuration: "Configuration", conditions: "Conditions", json: "Raw JSON", rendered: "Rendered HyperShift"};
-const clusterTabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", mirrors: "Image mirrors", ...commonTabs};
+const clusterTabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", mirrors: "Image mirrors", shell: "Shell", ...commonTabs};
 const poolTabs = {overview: "Overview", ...commonTabs};
 let clusters, request, timer;
 
@@ -204,6 +205,7 @@ async function render(signal) {
   }
   const content = $("#content");
   if (!cluster) {
+    $("#content .shell")?.dispose();
     $("#tabs").replaceChildren();
     content.replaceChildren(el("p", "notice", "This cluster is no longer in the list for this account."));
     return;
@@ -237,6 +239,13 @@ async function render(signal) {
   for (const a of nav.children) a.setAttribute("aria-current", a.hash.endsWith("/" + active) ? "page" : "false");
   const {metadata, spec = {}, status = {}} = resource;
   let view;
+  if (active === "shell") {
+    const current = content.querySelector(".shell");
+    if (current && current.dataset.uid === metadata.uid && !metadata.deletionTimestamp) return;
+    current?.dispose();
+    content.replaceChildren(shell(cluster));
+    return;
+  }
   if (active === "pools") {
     $("#new-pool").onclick = () => openCreate("nodepools", cluster);
     $("#pool-actions").hidden = phaseOf(cluster) === "Deleting";
@@ -281,7 +290,10 @@ async function refresh(navigating = false) {
   request = new AbortController();
   const {signal} = request;
   $("#refresh").disabled = true;
-  if (navigating) $("#content").replaceChildren(el("p", "notice", "Loading…"));
+  if (navigating) {
+    $("#content .shell")?.dispose();
+    $("#content").replaceChildren(el("p", "notice", "Loading…"));
+  }
   try {
     if (!navigating || !clusters) {
       clusters = undefined;
@@ -298,6 +310,10 @@ async function refresh(navigating = false) {
     $("#edit-actions").hidden = $("#pool-actions").hidden = true;
     $("#error").textContent = error.message;
     $("#error").hidden = false;
+    // A failed inventory poll doesn't invalidate a shell. Its next command
+    // verifies the selected cluster UID on the server before doing any work.
+    if (!navigating && !clusters && $("#content .shell")) return;
+    $("#content .shell")?.dispose();
     $("#content").replaceChildren();
     if (!clusters) {
       $("#list").replaceChildren();

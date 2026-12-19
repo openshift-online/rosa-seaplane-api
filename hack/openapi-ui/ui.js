@@ -51,8 +51,8 @@ function facts(fields) {
 }
 
 
-function copyButton(getText) {
-  const copy = el("button", "", "Copy JSON");
+function copyButton(getText, label = "Copy JSON") {
+  const copy = el("button", "", label);
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(getText());
@@ -60,7 +60,7 @@ function copyButton(getText) {
     } catch {
       copy.textContent = "Copy unavailable";
     }
-    setTimeout(() => { copy.textContent = "Copy JSON"; }, 1800);
+    setTimeout(() => { copy.textContent = label; }, 1800);
   };
   return copy;
 }
