@@ -2,15 +2,19 @@
 
 The local console requires Go and Make. It signs requests with AWS SigV4. You can use it without the ROSA CLI or `rosa login`.
 
-## Shared development account on integration
+## Shared development accounts
 
-Check out [rosa-seaplane](https://github.com/openshift-online/rosa-seaplane), `rosa-seaplane-api` and `rosa-seaplane-internal` side by side. Install `jq` and `uv`, then run this command from the root of `rosa-seaplane`.
+Check out [rosa-seaplane](https://github.com/openshift-online/rosa-seaplane), `rosa-seaplane-api` and `rosa-seaplane-internal` side by side. Install `jq` and `uv`, then choose a command from the root of `rosa-seaplane`.
 
-```sh
-make int-openapi-ui
-```
+| Environment | Command                             | Shared AWS profile       |
+| ----------- | ----------------------------------- | ------------------------ |
+| Integration | `make int-openapi-ui`               | `rrp-int-customer`       |
+| Staging     | `make stage-openapi-ui`             | `rrp-stage-customer`     |
+| Ephemeral   | `make ephemeral-openapi-ui ID=1234` | `rrp-ephemeral-customer` |
 
-The launcher selects `rrp-int-customer` in `us-east-1` and reads its account ID from the internal checkout. It refreshes cached SAML credentials using your Kerberos ticket. Set `SEAPLANE_API_DIR` if your API checkout is elsewhere.
+Replace `1234` with a ready environment ID from `make ephemeral-list`. Omitting `ID` requires `fzf`, even with one ready environment. The launcher signs requests for the recorded region and Platform API Gateway URL. Staging and integration use `us-east-1`.
+
+The launcher reads the shared account ID from the internal checkout and refreshes cached SAML credentials using your Kerberos ticket. Ephemeral environments share the `eph-dev` customer across regions. With `RRP_AWS_PROFILES_PRESET`, use the personal profile options below. Set `SEAPLANE_API_DIR` if your API checkout is elsewhere.
 
 ## Your own AWS account on staging or integration
 
@@ -32,10 +36,16 @@ AWS_PROFILE=default EXPECTED_ACCOUNT_ID=123456789012 \
   make openapi-ui
 ```
 
-For **integration**, use the same command with `API_URL=https://api.us-east-1.int0.rosa.devshift.org`. Alternatively, run this shortcut from the root of `rosa-seaplane` with your profile and account ID. It skips the internal checkout and SAML setup.
+For **integration**, use the same command with `API_URL=https://api.us-east-1.int0.rosa.devshift.org`.
+
+## Your own AWS account with the environment shortcuts
+
+If you also have `rosa-seaplane`, all three shortcuts above accept your profile and account ID. Providing both skips the internal checkout and shared SAML setup. For example, run one of these from `rosa-seaplane` after replacing the sample values.
 
 ```sh
 make int-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
+make stage-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
+make ephemeral-openapi-ui ID=1234 CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 ```
 
 ## Check your connection

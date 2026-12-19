@@ -58,10 +58,10 @@ var featureGroups = []featureGroup{
 	}},
 	{"Account", []feature{
 		{"target-selection", "Target selection", implemented, "Verify the endpoint, account and caller ARN.",
-			"Expand the account in the header to check the endpoint and AWS caller ARN. The integration launcher defaults to the shared customer. For your own profile, set AWS_PROFILE, EXPECTED_ACCOUNT_ID, AWS_REGION and API_URL before running make openapi-ui in the API checkout.",
+			"Expand the account in the header to check the endpoint and AWS caller ARN. The rosa-seaplane launchers default to the shared customer. Supply CUSTOMER_PROFILE and CUSTOMER_ACCOUNT_ID together to use your own profile. From the API checkout, set AWS_PROFILE, EXPECTED_ACCOUNT_ID, AWS_REGION and API_URL before running make openapi-ui.",
 			""},
-		{"environment-shortcuts", "Staging and ephemeral shortcuts", missing, "Choose an explicit API endpoint at startup.",
-			"Only integration has a shortcut. The make int-openapi-ui launcher always selects integration. Use make openapi-ui with the environment’s HTTPS API URL and matching AWS region for other targets.",
+		{"environment-shortcuts", "Environment shortcuts", implemented, "Start the console for integration, staging or a ready ephemeral environment.",
+			"From rosa-seaplane, run make int-openapi-ui, make stage-openapi-ui or make ephemeral-openapi-ui ID=1234. Replace 1234 with the environment ID or omit ID to use the picker. The ephemeral launcher reads the region and API Gateway URL from .ephemeral-envs.",
 			""},
 		{"account-switching", "In-browser account switching", missing, "Restart the server to change profiles.",
 			"One local server uses one profile and endpoint. Stop it with Ctrl+C, restart with the new profile and expected account ID, then reload the browser and verify the caller in the header.",
