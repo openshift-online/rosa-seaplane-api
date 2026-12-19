@@ -17,6 +17,7 @@ func TestSignedRequest(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"PUT", "/api/v0/authz/policies/abc?type=custom", `{"name":"example"}`},
 		{"POST", "/api/v0/clusters", `{"metadata":{"name":"dev"},"spec":{"channel":"stable"}}`},
+		{"PATCH", "/api/v0/nodepools/dev.workers", `{"spec":{"nodePool":{"replicas":0}}}`},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			testSignedRequest(t, tc.method, tc.path, tc.body)

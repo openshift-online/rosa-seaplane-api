@@ -108,12 +108,10 @@
           <label id="name-field"><span id="name-label"></span><input name="name" required autofocus></label>
           <fieldset id="cluster-fields">
             <label>Channel<input name="channel" list="channels" placeholder="Choose or enter a channel" required></label>
-            <datalist id="channels"></datalist>
             <label>OIDC config UID <small>Optional</small><input name="oidc" list="issuers" placeholder="Automatic issuer"></label>
             <datalist id="issuers"></datalist>
             <label>DNS reservation UID <small>Optional</small><input name="dns" list="reservations" placeholder="Automatic reservation"></label>
             <datalist id="reservations"></datalist>
-            <small id="lookup-status" role="status"></small>
           </fieldset>
           <fieldset id="oidc-fields">
             <label>Configuration type<select name="mode">
@@ -154,6 +152,9 @@
             </fieldset>
             <small>Provisioning requires AWS networking and IAM setup. This request does not create those prerequisites.</small>
           </fieldset>
+          <datalist id="channels"></datalist>
+          <small id="lookup-status" role="status"></small>
+          <small id="gate-status"></small>
           <div id="settings"></div>
         </form>
         <section class="draft">
