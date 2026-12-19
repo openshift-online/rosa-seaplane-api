@@ -136,6 +136,17 @@ h2 { font-size: 18px; color: var(--ink); }
 #fields fieldset[hidden], #fields[hidden], #lookup-status:empty { display: none; }
 #fields label { min-width: 0; font-weight: 550; font-size: 13px; overflow-wrap: anywhere; }
 #fields small { font-size: 12px; font-weight: 400; color: var(--muted); }
+#fields .field-note, :is(#fields, .action-form) label:has(> :enabled:required)::before {
+  float: right;
+  margin-left: 8px;
+  font-size: 12px;
+}
+:is(#fields, .action-form) label:has(> :enabled:required)::before {
+  content: "Required" / "";
+  color: var(--blue);
+  font-weight: 550;
+}
+#fields label:has(> :required) .field-note { display: none; }
 #fields :is(input:not([type=checkbox]), select) { display: block; width: 100%; margin-top: 5px; font-size: 14px; font-weight: 400; }
 #fields .toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .toggle input { margin: 0; height: 16px; width: 16px; accent-color: var(--blue); }

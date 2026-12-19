@@ -24,6 +24,18 @@ test("cluster creation always includes existing AWS resources and the chosen OID
   assert.deepEqual(aws.cloudProviderConfig, {vpc: "vpc-1", zone: "us-east-1a", subnet: {id: "subnet-1"}});
 });
 
+test("DNS reservation is optional through 18 characters and required for longer cluster names", () => {
+  const draft = buildBody("clusters", {...clusterFields, name:"a".repeat(18)}, target);
+  assert.equal(reviewCluster(draft), draft.metadata.name);
+  draft.metadata.name += "b";
+  for (const id of [undefined, "  ", 42]) {
+    draft.spec.dnsReservationId = id;
+    assert.throws(() => reviewCluster(draft), /DNS reservation/);
+  }
+  draft.spec.dnsReservationId = "dns-uid";
+  assert.equal(reviewCluster(draft), draft.metadata.name);
+});
+
 test("reject a type-only platform and incomplete AWS or OIDC fields before review", () => {
   const missingAWS = {metadata:{name:"demo"}, spec:{channel:"candidate-5.1", hostedCluster:{networking:{}, platform:{type:"AWS"}}}};
   assert.throws(() => reviewCluster(missingAWS), /platform.aws/);
