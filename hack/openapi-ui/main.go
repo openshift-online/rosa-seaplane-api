@@ -123,15 +123,23 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 		},
 		Transport: signer,
 	}
-	mux.HandleFunc("/api/v0/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-OpenAPI-Token") != s.Token {
-			http.Error(w, "Reload the local OpenAPI UI", http.StatusForbidden)
-			return
+	protected := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.Token == "" || r.Header.Get("X-OpenAPI-Token") != s.Token {
+				http.Error(w, "Reload the local OpenAPI UI", http.StatusForbidden)
+				return
+			}
+			next(w, r)
 		}
+	}
+	cedar := newCedarEditor()
+	mux.HandleFunc("GET /local/cedar/actions", protected(cedar.actions))
+	mux.HandleFunc("POST /local/cedar/validate", protected(cedar.validate))
+	mux.HandleFunc("/api/v0/", protected(func(w http.ResponseWriter, r *http.Request) {
 		// The signer buffers the request body to hash it.
 		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 		proxy.ServeHTTP(w, r)
-	})
+	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); r.Host != s.Host || (origin != "" && origin != "http://"+s.Host) {
 			http.Error(w, "Local requests only", http.StatusForbidden)
