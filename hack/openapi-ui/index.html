@@ -169,15 +169,24 @@
               <fieldset id="cluster-aws">
                 <legend>Existing AWS resources</legend>
                 <label>Region <small class="field-note">From target</small><input value="{{.Region}}" readonly></label>
-                <label>ROSA role prefix<input name="prefix" pattern="\S+" required></label>
-                <label>VPC ID<input name="vpc" placeholder="vpc-…" required></label>
-                <label>Availability zone<input name="zone" placeholder="e.g. {{.Region}}a" required></label>
+                <label>ROSA role prefix<input name="prefix" list="aws-prefixes" placeholder="Choose or enter a prefix" pattern="\S+" autocomplete="off" aria-describedby="prefix-status" required></label>
+                <small id="prefix-status" role="status"></small>
+                <label>VPC ID<input name="vpc" list="aws-vpcs" placeholder="Choose or enter a VPC ID" autocomplete="off" aria-describedby="vpc-status" required></label>
+                <small id="vpc-status" role="status"></small>
               </fieldset>
               <fieldset id="pool-aws">
                 <label>Instance type<input name="instanceType" required></label>
                 <label>Worker instance profile<input name="instanceProfile" required></label>
               </fieldset>
-              <label>Subnet ID<input name="subnet" placeholder="subnet-…" required></label>
+              <label>Subnet ID<input name="subnet" list="aws-subnets" placeholder="Choose or enter a subnet ID" autocomplete="off" aria-describedby="subnet-status" required></label>
+              <small id="subnet-status" role="status"></small>
+              <fieldset id="cluster-zone">
+                <label>Availability zone <small class="field-note">From subnet</small><input name="zone" list="aws-zones" placeholder="e.g. {{.Region}}a" autocomplete="off" required></label>
+              </fieldset>
+              <datalist id="aws-prefixes"></datalist>
+              <datalist id="aws-vpcs"></datalist>
+              <datalist id="aws-subnets"></datalist>
+              <datalist id="aws-zones"></datalist>
             </fieldset>
             <small>Use existing AWS networking and IAM roles. This request won’t create them.</small>
           </fieldset>

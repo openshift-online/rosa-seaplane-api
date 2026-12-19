@@ -58,6 +58,8 @@ If you cannot inspect the grants or the action is still denied, ask whoever enro
 
 Open [Features](http://127.0.0.1:8282/features) for the searchable list of console controls, instructions and known limits. Keep the signing server on your own machine and avoid forwarding its loopback port. Set `SWAGGER_UI_PORT` to change the port. Stop with Ctrl+C and restart to switch accounts or environments.
 
+As a temporary workaround, [AWS resource suggestions](http://127.0.0.1:8282/features#aws-suggestions) in creation forms use your selected profile directly. The forms automatically request suggestions with `ec2:DescribeVpcs`, `ec2:DescribeSubnets` and `iam:ListRoles`. If a lookup fails or you lack permission, type your own values. Account → VPCs still uses Platform API discovery and requires a registered installer role.
+
 **Writes affect the selected account.** Review the target and request before confirming. Access changes can revoke your own permissions. In [API Explorer](http://127.0.0.1:8282/swagger), **Execute** sends the request immediately. If the result is uncertain, check the resource before retrying.
 
 **Before creating a cluster**, prepare the VPC, subnet, AWS IAM OIDC provider and operator roles in the target account. Select the matching unclaimed Seaplane OIDC config by name. If you cannot list configs, use **Edit JSON** to enter a known UID in `spec.oidcConfigId`.

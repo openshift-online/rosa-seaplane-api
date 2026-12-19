@@ -24,6 +24,14 @@ test("cluster creation always includes existing AWS resources and the chosen OID
   assert.deepEqual(aws.cloudProviderConfig, {vpc: "vpc-1", zone: "us-east-1a", subnet: {id: "subnet-1"}});
 });
 
+test("a suggested role prefix keeps its IAM path in every generated ARN", () => {
+  const request = buildBody("clusters", {...clusterFields, prefix: "teams/rosa/dev"}, target);
+  assert.equal(reviewCluster(request), "dev");
+  const roles = Object.values(request.spec.hostedCluster.platform.aws.rolesRef);
+  assert.equal(roles.length, 7);
+  for (const arn of roles) assert.ok(arn.startsWith("arn:aws:iam::123456789012:role/teams/rosa/dev-"));
+});
+
 test("DNS reservation is optional through 18 characters and required for longer cluster names", () => {
   const draft = buildBody("clusters", {...clusterFields, name:"a".repeat(18)}, target);
   assert.equal(reviewCluster(draft), draft.metadata.name);
