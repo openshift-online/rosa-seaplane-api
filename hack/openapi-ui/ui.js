@@ -1,5 +1,5 @@
 const phases = {Ready: "green", Provisioning: "blue", WaitingForPlacement: "amber", WaitingForCluster: "amber", Deleting: "gray"};
-const phaseOf = resource => resource.status?.phase || "Unknown";
+const phaseOf = resource => resource.metadata?.deletionTimestamp ? "Deleting" : resource.status?.phase || "Unknown";
 const words = text => text.replace(/([a-z])([A-Z])/g, (_, a, b) => a + " " + b.toLowerCase());
 
 // Append API values as text, including error messages and raw JSON.

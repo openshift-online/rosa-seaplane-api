@@ -1,4 +1,4 @@
-// Local account and access pages share navigation, review and request handling.
+// Shared request review and navigation for the local console.
 import {api, el, link, rawJSON, table} from "./ui.js";
 
 const $ = selector => document.querySelector(selector);
@@ -30,7 +30,7 @@ export function inspect(title, data, ...details) {
 }
 
 // Build a fixed request from the form. Review and execution use the same bytes.
-export function action({title, submit, fields = [], warning, current, build, check, success, editor, afterSave}) {
+export function action({title, submit, fields = [], warning, current, build, check, success, editor, afterSave, refresh = reload}) {
   const dialog = $("#action");
   const heading = el("h2", "", title);
   heading.id = "action-title";
@@ -117,7 +117,7 @@ export function action({title, submit, fields = [], warning, current, build, che
     message.textContent = success;
     if (afterSave && result) message.append(" ", afterSave(result));
     $("#created").hidden = false;
-    reload();
+    refresh();
   }
   form.onsubmit = e => { e.preventDefault(); reviewDraft(); };
   dialog.oncancel = e => { if (cancel.disabled) e.preventDefault(); };

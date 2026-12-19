@@ -15,7 +15,7 @@ export const clusterGroups = {
     ["channel", "Channel", "text", "Eligible channels are suggested when available.", "edit"],
     ["upgradeAcknowledgements", "Upgrade acknowledgements", "list", "Provide the exact IDs requested by the API."],
     ["expirationTimestamp", "Expiration (UTC)", "date", "Automatically deletes the cluster. Clear to remove expiration."],
-    ["deleteProtection", "Request delete protection", "bool", "API setting only. Enforcement has not been verified."],
+    ["deleteProtection", "Delete protection", "bool", "Blocks Delete cluster in this console. Other clients and expiration may still delete the cluster."],
     ["properties", "Cluster properties", "properties", "One key=value per line. Updates merge by key. Set zero_egress separately at creation."],
     ["pinVersion", "Pin OpenShift version", "string", "Clear the version to resume automatic selection.", "", "ClusterUpgradeVersionPin"],
     ["disableUpgrades", "Suspend automatic upgrades", "bool", "", "", "DisableAutomaticUpgrades"],

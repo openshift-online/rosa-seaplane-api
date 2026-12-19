@@ -108,14 +108,18 @@
     </section>
     <section id="details" hidden>
       <nav id="tabs" aria-label="Cluster details"></nav>
-      <div id="edit-actions" hidden><button class="primary" id="edit-resource"></button></div>
+      <div id="edit-actions" hidden>
+        <span id="delete-note"></span>
+        <button class="danger" id="delete-cluster" hidden>Delete cluster</button>
+        <button class="primary" id="edit-resource"></button>
+      </div>
       <div id="pool-actions" hidden><button class="primary" id="new-pool">Create node pool</button></div>
       <div id="content"></div>
     </section>
     {{else}}
     <section id="workspace" class="panel"></section>
-    <dialog id="action" aria-labelledby="action-title"></dialog>
     {{end}}
+    <dialog id="action" aria-labelledby="action-title"></dialog>
     {{if ne .Path "/access"}}
     <dialog id="create" aria-labelledby="create-title" data-account="{{.Account}}" data-region="{{.Region}}">
       <header>

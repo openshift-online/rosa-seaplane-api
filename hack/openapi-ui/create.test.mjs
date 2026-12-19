@@ -1,7 +1,7 @@
 // Run with node --test *.test.mjs (Node 22.7+).
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyIdentity} from "./create.js";
+import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyClusterDeletion, verifyIdentity} from "./create.js";
 
 const target = {account: "123456789012", region: "us-east-1"};
 const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
@@ -121,4 +121,21 @@ test("DNS creation supplies only a name and empty reservation spec", () => {
   assert.equal(validateBody("dns_reservations", JSON.stringify(draft)), "dev.dns");
   draft.metadata.name = "bad/path";
   assert.throws(() => validateBody("dns_reservations", JSON.stringify(draft)));
+});
+
+test("cluster deletion rechecks the reviewed identity, phase and protection before sending", async () => {
+  const metadata = {name:"dev", uid:"old"};
+  const original = {metadata, status:{phase:"Provisioning"}};
+  const path = "clusters/dev";
+  for (const change of [
+    {metadata:{...metadata, uid:"new"}}, {metadata:{...metadata, name:"other"}},
+    {metadata:{...metadata, deletionTimestamp:"now"}}, {status:{phase:"Deleting"}},
+    {status:{phase:"Ready"}}, {spec:{deleteProtection:true}}
+  ]) {
+    const calls = [];
+    const api = async (...args) => { calls.push(args); return {...original, ...change}; };
+    await assert.rejects(verifyClusterDeletion(api, path, original));
+    assert.deepEqual(calls, [[path]]);
+  }
+  await verifyClusterDeletion(async () => original, path, original);
 });

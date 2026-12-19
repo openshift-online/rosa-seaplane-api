@@ -1,5 +1,7 @@
 import {patchChanges, differences} from "./changes.js";
 import {settings, validateRegistries} from "./fields.js";
+import {clusterDeletionBlock} from "./resources.js";
+import {phaseOf} from "./ui.js";
 
 // Start with the small API test payloads. The optional AWS resources follow
 // test/e2e-lifecycle/infra_test.go and refer to an existing ROSA installation.
@@ -172,6 +174,15 @@ export async function verifyIdentity(api, path, original) {
     throw new Error("The resource was replaced or is being deleted. Refresh before continuing.");
   }
   return latest;
+}
+
+export async function verifyClusterDeletion(api, path, original) {
+  const latest = await verifyIdentity(api, path, original);
+  const blocked = clusterDeletionBlock(latest);
+  if (blocked) throw new Error(blocked);
+  if (latest.metadata.name !== original.metadata.name || phaseOf(latest) !== phaseOf(original)) {
+    throw new Error("The cluster name or phase changed. Refresh and review it again.");
+  }
 }
 
 export function setupCreate({api, collection, copyButton, refresh, schedule, comparison}) {
