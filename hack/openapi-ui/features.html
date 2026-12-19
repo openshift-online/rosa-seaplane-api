@@ -43,7 +43,11 @@
       <article id="{{.ID}}" tabindex="-1">
         <div class="heading"><h3>{{.Title}}</h3>{{template "status" .Status}}</div>
         <p>{{.Details}}</p>
+        {{if or (eq .ID "guided-create") (eq .ID "aws-provisioning")}}
+        <p><a href="/guided">Open Guided Create →</a></p>
+        {{end}}
         {{if eq .ID "aws-provisioning"}}
+        <p>For manual setup with the advanced form, follow these steps.</p>
         <ol>
           <li>Use the <code>seaplane-v2</code> ROSA CLI with the same customer account and region as the console. Check <code>aws sts get-caller-identity</code> and log in with <code>rosa login --seaplane-url="$API_URL"</code> using the endpoint in the header.</li>
           <li>Under Account, choose your own unclaimed OIDC config or create one. Use its name with <code>--oidc-config-id</code> for both <code>rosa create oidc-provider</code> and <code>rosa create operator-roles</code>. Set <code>--prefix</code> on the second command. The roles must trust the same issuer.</li>

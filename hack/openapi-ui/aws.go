@@ -122,14 +122,20 @@ func (d *awsDiscovery) subnets(ctx context.Context, vpc string) ([]networkOption
 	return out, nil
 }
 
-func (d *awsDiscovery) rolePrefixes(ctx context.Context) ([]string, error) {
-	// Share the form's naming convention. Matching names do not prove OIDC trust.
+func roleSuffixes() (map[string]string, error) {
 	data, err := ui.ReadFile("roles.json")
 	if err != nil {
 		return nil, err
 	}
-	var suffixes map[string]string
-	if err := json.Unmarshal(data, &suffixes); err != nil {
+	var expected map[string]string
+	err = json.Unmarshal(data, &expected)
+	return expected, err
+}
+
+func (d *awsDiscovery) rolePrefixes(ctx context.Context) ([]string, error) {
+	// Share the form's naming convention. Matching names do not prove OIDC trust.
+	suffixes, err := roleSuffixes()
+	if err != nil {
 		return nil, err
 	}
 

@@ -22,6 +22,9 @@ const (
 
 var featureGroups = []featureGroup{
 	{"Workflows", []feature{
+		{"guided-create", "Guided Create", implemented, "Review and run one ROSA command at a time.",
+			"Build the pinned Seaplane CLI with make openapi-ui-rosa in rosa-seaplane-api. From Clusters, open Guided Create and check the account and channel. Create or reuse a managed OIDC issuer, IAM roles and a private network. Review the cluster and machine pool separately. Refresh after failures to find partially created resources. Reopen Guided Create in the same browser to resume. Resource history helps with manual cleanup.",
+			""},
 		{"cluster-inventory", "Cluster inventory", implemented, "Search by name, filter by phase and refresh.",
 			"Open Clusters to see versions, release channels, preflight results and ages. Use the phase filter together with a name search. Refresh manually or choose a 15, 30 or 60 second interval. The list requires ListClusters.",
 			"Clusters/listUserClusters"},
@@ -90,8 +93,8 @@ var featureGroups = []featureGroup{
 		{"aws-discovery", "AWS account association and VPCs", implemented, "Register an installer role and list regional VPCs.",
 			"Where AWS discovery is enabled, Account → VPCs uses IAM authentication without enrollment or Cedar grants. After IAM setup, choose Register role and enter the prefix, path and configuration revision. Registration records the association needed to list VPCs without creating or validating AWS resources.",
 			"default/listCustomerVPCs"},
-		{"aws-provisioning", "AWS resource provisioning", missing, "Supply the required AWS resources yourself.",
-			"The console suggests existing resources. It cannot create the network, IAM roles, AWS OIDC provider or interruption queue. Registering the installer role for Account → VPCs is separate from creating the cluster’s operator roles.",
+		{"aws-provisioning", "AWS resource provisioning", partial, "Create prerequisites with ROSA or supply existing resources.",
+			"Guided Create can create the AWS OIDC provider, operator and worker roles, worker instance profile and an HCP network. It checks AWS directly with the selected profile. Installer role setup, Spot interruption queues and AWS cleanup remain separate. The advanced Create cluster form uses existing AWS resources.",
 			""},
 	}},
 	{"Access", []feature{
@@ -131,7 +134,7 @@ var featureGroups = []featureGroup{
 			"Choose an unclaimed OIDC config that matches your IAM roles. Managed configs can be Pending while they wait for a cluster. Unmanaged configs must be Ready. If listing is unavailable, supply a known UID in spec.oidcConfigId using Edit JSON. Leave DNS blank for automatic allocation. A cluster name longer than 18 characters requires a DNS reservation.",
 			""},
 		{"aws-suggestions", "AWS resource suggestions", "Temporary workaround", "The local server reads VPCs, subnets and role prefixes directly from AWS.",
-			"Temporary workaround for creation forms while installer role setup and Platform API discovery are incomplete. Account → VPCs still requires a registered installer role. The forms automatically query AWS using the selected profile and ec2:DescribeVpcs, ec2:DescribeSubnets and iam:ListRoles. Choose a suggestion or type a custom value, even if a lookup fails or you lack permission. Prefixes include the IAM path and require all seven operator role names. Verify OIDC trust separately. These lookups do not register roles or create resources.",
+			"Temporary workaround for creation forms while installer role setup and Platform API discovery are incomplete. Account → VPCs still requires a registered installer role. The forms automatically query AWS using the selected profile and ec2:DescribeVpcs, ec2:DescribeSubnets and iam:ListRoles. Choose a suggestion or type a custom value, even if a lookup fails or you lack permission. Advanced forms include the IAM path and require all seven operator role names. Verify OIDC trust separately. Guided Create only accepts roles at the root IAM path and checks trust principals, attachments and the worker profile. These lookups do not register roles or create resources.",
 			""},
 		{"aws-infrastructure", "AWS infrastructure", implemented, "Connect the cluster to your network and roles.",
 			"Choose or enter a ROSA role prefix and VPC ID in the target region. Selecting a subnet fills in its availability zone. For a custom subnet, supply the zone yourself. Changing the VPC clears the subnet and zone. Override individual role ARNs under Advanced AWS. Review checks for required fields and the format of all seven role ARNs, including in edited JSON. You still need to verify that the AWS resources exist and match your target.",

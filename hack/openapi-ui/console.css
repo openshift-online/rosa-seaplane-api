@@ -116,6 +116,8 @@ h2 { font-size: 18px; color: var(--ink); }
 
 .wrap .primary { color: white; font-weight: 550; background: var(--blue); border-color: var(--blue); }
 .wrap .primary:hover { background: #004891; border-color: #004891; }
+.wrap .guided-link { background: var(--blue); color: white; font-weight: 550; border-radius: 6px; padding: 8px 13px; line-height: 20px; }
+.wrap .guided-link:hover { background: #004891; text-decoration: none; }
 #pool-actions { text-align: right; margin-bottom: 14px; }
 #created:not([hidden]), .draft-actions, #create footer { display: flex; align-items: center; gap: 10px; }
 #created { margin-bottom: 16px; padding: 12px 18px; background: #e4f6ed; border-left: 3px solid #19754e; overflow-wrap: anywhere; }
