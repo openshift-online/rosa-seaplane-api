@@ -161,6 +161,15 @@ export function reviewMirror(text, current) {
   return {text, changes, name: current.id};
 }
 
+// A name can be reused after deletion. Check the original UID immediately before writing.
+export async function verifyIdentity(api, path, original) {
+  const latest = await api(path);
+  if (!original.metadata.uid || latest.metadata?.uid !== original.metadata.uid || latest.metadata.deletionTimestamp) {
+    throw new Error("The resource was replaced or is being deleted. Refresh before continuing.");
+  }
+  return latest;
+}
+
 export function setupCreate({api, collection, copyButton, refresh, schedule, comparison}) {
   const dialog = document.querySelector("#create");
   const $ = selector => dialog.querySelector(selector);
@@ -346,11 +355,13 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     send.textContent = "Sending…";
     let result;
     try {
+      if (path === "image_mirrors" || (path === "nodepools" && !current)) {
+        await verifyIdentity(api, "clusters/" + encodeURIComponent(cluster.metadata.name), cluster);
+      }
       if (current) {
-        const latest = await api(endpoint);
-        const changed = path === "image_mirrors" ? differences(current, latest).length :
-          !current.metadata.uid || latest.metadata.deletionTimestamp ||
-          latest.metadata.uid !== current.metadata.uid || differences(current.spec, latest.spec).length;
+        const mirror = path === "image_mirrors";
+        const latest = mirror ? await api(endpoint) : await verifyIdentity(api, endpoint, current);
+        const changed = mirror ? differences(current, latest).length : differences(current.spec, latest.spec).length;
         if (changed) {
           throw new Error("The resource changed while you were editing. Copy your draft, refresh and review the new values.");
         }

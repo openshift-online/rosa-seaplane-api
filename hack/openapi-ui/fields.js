@@ -1,7 +1,7 @@
 // Field paths are relative to spec. Only paths from this catalog become controls.
 const clusterAWS = "hostedCluster.platform.aws.";
 const poolAWS = "nodePool.platform.aws.";
-const tags = ["tags", "AWS tags", "map", "One key=value per line. Replaces the full tag map."];
+const tags = ["tags", "AWS tags", "tags", "One key=value per line or a JSON object for keys containing = or significant spaces. Replaces the full tag map."];
 
 const networking = "hostedCluster.networking.";
 const capabilities = "ImageRegistry, openshift-samples, Insights, baremetal, Console, NodeTuning, Ingress";
@@ -24,7 +24,7 @@ export const clusterGroups = {
   "Cluster autoscaler": [
     [autoscaler + "scaling", "Scaling policy", ["ScaleUpOnly", "ScaleUpAndScaleDown"]],
     [autoscaler + "maxNodesTotal", "Maximum nodes", "integer"],
-    [autoscaler + "maxNodeProvisionTime", "Node provision timeout", "duration"],
+    [autoscaler + "maxNodeProvisionTime", "Node provision timeout", "timeout"],
     [autoscaler + "maxPodGracePeriod", "Pod grace period (seconds)", "integer"],
     [autoscaler + "podPriorityThreshold", "Pod priority threshold", "signed"],
     [autoscaler + "balancingIgnoredLabels", "Labels ignored for balancing", "list"],
@@ -155,6 +155,10 @@ export function format(value, type) {
   if (type === "imports") return value.map(v => v.domainName + (v.insecure ? " insecure" : "")).join("\n");
   if (type === "list") return value.join(", ");
   if (type === "ids") return value.every(v => v.id && !v.filters) ? value.map(v => v.id).join(", ") : JSON.stringify(value);
+  if (type === "tags") {
+    const ambiguous = Object.entries(value).some(([k,v]) => k.includes("=") || k.trim() !== k || v.trim() !== v);
+    return ambiguous ? JSON.stringify(value, null, 2) : format(value, "map");
+  }
   if (type === "map") return Object.entries(value).map(([k, v]) => k + "=" + v).join("\n");
   if (type === "taints") return value.map(t => t.key + "=" + (t.value || "") + ":" + t.effect).join("\n");
   return String(value);
@@ -182,9 +186,8 @@ export function parse(value, type) {
   if (type === "routes") return lines.map(line => {
     const [name, hostname, secret, extra] = line.split(/\s+/);
     if (!["console","downloads"].includes(name) || !hostname || extra) throw new Error("Enter a component, hostname and optional Secret name.");
-    const route = {name, hostname, namespace: "openshift-console"};
-    if (secret) route.servingCertKeyPairSecret = {name:secret};
-    return route;
+    // The API merges into the old slice by index. Explicitly clear any old reference.
+    return {name, hostname, namespace: "openshift-console", servingCertKeyPairSecret:{name:secret || ""}};
   });
   if (type === "array" || type === "object") {
     const parsed = JSON.parse(value);
@@ -234,7 +237,12 @@ export function parse(value, type) {
     if (value && (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) < 0.001)) throw new Error("Use a decimal price of at least 0.001.");
     return value;
   }
-  if (type === "map") {
+  if (type === "tags" && value.startsWith("{")) {
+    const tags = parse(value, "object");
+    if (Object.values(tags).some(v => typeof v !== "string")) throw new Error("Tag values must be strings.");
+    return tags;
+  }
+  if (type === "map" || type === "tags") {
     const pairs = lines.map(line => {
       const i = line.indexOf("=");
       if (i <= 0) throw new Error("Use one key=value pair per line.");
@@ -250,8 +258,9 @@ export function parse(value, type) {
     return {key: parts[1], value: parts[2] || "", effect: parts[3]};
   });
   if (type === "bool") return value ? value === "true" : null;
-  if (type === "duration") {
-    if (!value) return null;
+  if (type === "duration" || type === "timeout") {
+    // The cluster timeout is a string. Node pool durations are pointers.
+    if (!value) return type === "timeout" ? "" : null;
     if (!/^(?:\d+(?:ms|s|m|h))+$/.test(value)) throw new Error("Enter a duration such as 15m.");
   }
   if (type === "budget") {
@@ -287,7 +296,7 @@ export function settings(container, path, current) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
       const wrap = document.createElement("label");
       const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
-      const multiline = ["map","taints","list","imports","pem","certificates","routes","properties","array","object"].includes(type);
+      const multiline = ["map","tags","taints","list","imports","pem","certificates","routes","properties","array","object"].includes(type);
       const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
       if (options) {
         // JSON null cannot reset a non-pointer Go boolean.

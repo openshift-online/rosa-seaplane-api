@@ -1,7 +1,7 @@
 // Run with node --test *.test.mjs (Node 22.7+).
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool} from "./create.js";
+import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyIdentity} from "./create.js";
 
 const target = {account: "123456789012", region: "us-east-1"};
 const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
@@ -100,4 +100,17 @@ test("validate autoscaling patches against unchanged bounds", () => {
   const current = {nodePool: {autoScaling:{min:1, max:5}}};
   validatePool({nodePool:{autoScaling:{max:7}}}, current);
   assert.throws(() => validatePool({nodePool:{autoScaling:{min:6}}}, current));
+});
+
+test("parent preflight rejects a missing, reused or deleting cluster before a child write", async () => {
+  const parent = {metadata:{name:"dev", uid:"old"}};
+  const get = async path => {
+    assert.equal(path, "clusters/dev");
+    return parent;
+  };
+  assert.equal(await verifyIdentity(get, "clusters/dev", parent), parent);
+  for (const metadata of [{}, {uid:"new"}, {uid:"old", deletionTimestamp:"now"}]) {
+    await assert.rejects(verifyIdentity(async () => ({metadata}), "clusters/dev", parent));
+  }
+  await assert.rejects(verifyIdentity(get, "clusters/dev", {metadata:{}}));
 });
