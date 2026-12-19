@@ -1,0 +1,59 @@
+// Run with node --test create.test.mjs (Node 22.7+).
+import test from "node:test";
+import assert from "node:assert/strict";
+import {buildBody, validateBody} from "./create.js";
+
+const target = {account: "123456789012", region: "us-east-1"};
+const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
+
+test("a cluster uses the channel and omits blank optional references", () => {
+  const fields = {name: "dev", channel: "stable", oidc: "", dns: ""};
+  const request = buildBody("clusters", fields, target);
+  assert.deepEqual(request, {
+    metadata: {name: "dev"},
+    spec: {channel: "stable", hostedCluster: {networking: {}, platform: {type: "AWS"}}}
+  });
+  assert.equal(validateBody("clusters", JSON.stringify(request)), "dev");
+
+  const {spec} = buildBody("clusters", {...fields, aws: true, prefix: "dev", vpc: "vpc-1",
+    subnet: "subnet-1", zone: "us-east-1a", oidc: "oidc-uid", dns: "dns-uid"}, target);
+  assert.equal(spec.oidcConfigId, "oidc-uid");
+  assert.equal(spec.dnsReservationId, "dns-uid");
+  const {aws} = spec.hostedCluster.platform;
+  assert.equal(aws.region, target.region);
+  assert.equal(aws.rolesRef.storageARN, "arn:aws:iam::123456789012:role/dev-ebs-csi");
+  assert.deepEqual(aws.cloudProviderConfig, {vpc: "vpc-1", zone: "us-east-1a", subnet: {id: "subnet-1"}});
+});
+
+test("node pools bind to the selected cluster and preserve zero replicas", () => {
+  const fields = {name: "workers", replicas: "0"};
+  const request = buildBody("nodepools", fields, target, cluster);
+  assert.deepEqual(request, {metadata: {name: "dev.workers"}, spec: {nodePool: {replicas: 0}}});
+  assert.equal(validateBody("nodepools", JSON.stringify(request), cluster), "dev.workers");
+  const {spec} = buildBody("nodepools", {...fields, aws: true, instanceType: "m5.large",
+    instanceProfile: "worker", subnet: "subnet-1"}, target, cluster);
+  assert.deepEqual(spec.nodePool.release, {image: "example/image"});
+  assert.equal(spec.nodePool.platform.aws.subnet.id, "subnet-1");
+  for (const name of ["elsewhere.workers", "dev.", "dev.extra.part"]) {
+    request.metadata.name = name;
+    assert.throws(() => validateBody("nodepools", JSON.stringify(request), cluster));
+  }
+});
+
+test("managed OIDC omits values from the unmanaged form", () => {
+  const details = {issuerUrl: "https://example.invalid", secretArn: "secret", installerRoleArn: "installer"};
+  const create = mode => buildBody("oidc_configs", {name: "dev", mode, ...details}).spec;
+  assert.deepEqual(create("managed"), {type: "managed"});
+  assert.deepEqual(create("unmanaged"), {type: "unmanaged", ...details});
+});
+
+test("reject malformed JSON, invalid names and pasted server state before review", () => {
+  const validate = body => validateBody("clusters", body);
+  for (const body of ["{", "null", "[]", "{}", '{"metadata":{"name":"dev"},"spec":{}}']) {
+    assert.throws(() => validate(body));
+  }
+  const spec = {channel: "stable"};
+  for (const metadata of [{name: "dev", uid: "old"}, {name: "bad.name"}, {name: "a".repeat(19)}]) {
+    assert.throws(() => validate(JSON.stringify({metadata, spec})));
+  }
+});

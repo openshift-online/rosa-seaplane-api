@@ -1,3 +1,5 @@
+import {setupCreate} from "./create.js";
+
 const $ = selector => document.querySelector(selector);
 const tabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", conditions: "Conditions", json: "Raw JSON"};
 const phases = {Ready: "green", Provisioning: "blue", WaitingForPlacement: "amber", WaitingForCluster: "amber", Deleting: "gray"};
@@ -116,36 +118,58 @@ function nodePools(pools) {
   }));
 }
 
-function rawJSON(cluster) {
-  const text = JSON.stringify(cluster, null, 2);
+function copyButton(getText) {
   const copy = el("button", "", "Copy JSON");
   copy.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(getText());
       copy.textContent = "Copied";
     } catch {
       copy.textContent = "Copy unavailable";
     }
     setTimeout(() => { copy.textContent = "Copy JSON"; }, 1800);
   };
-  return el("div", "raw", copy, el("pre", "", text));
+  return copy;
 }
 
-// The list API returns full objects. Only node pools require another collection.
+function rawJSON(cluster) {
+  const text = JSON.stringify(cluster, null, 2);
+  return el("div", "raw", copyButton(() => text), el("pre", "", text));
+}
+
+async function api(path, {query = "", signal, body} = {}) {
+  const method = body === undefined ? "GET" : "POST";
+  const headers = {"X-OpenAPI-Token": $("#console").dataset.token};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const uncertain = "Could not confirm creation. Check the resource before trying again.";
+  let response;
+  try {
+    response = await fetch("/api/v0/" + path + query, {method, signal, headers, body, redirect: "error"});
+  } catch (e) {
+    if (method === "POST") throw new Error(uncertain);
+    throw e;
+  }
+  if (!response.ok) {
+    let message = await response.text();
+    try {
+      const status = JSON.parse(message);
+      const causes = status.details?.causes?.map(c => [c.field, c.message].filter(Boolean).join(" · ")) || [];
+      message = [status.message || message, ...causes].join("\n");
+    } catch { /* Local proxy errors are text. */ }
+    if (method === "POST" && response.status >= 500) message += "\n" + uncertain;
+    throw new Error(method + " /" + path + " returned " + response.status + " · " + message);
+  }
+  // An empty or truncated success response must not prompt a second create.
+  if (method === "POST") return response.json().catch(() => null);
+  return response.json();
+}
+
+// The list APIs return full objects, sorted here across all pages.
 async function collection(path, signal, params = {}) {
   const items = [];
   while (true) {
     const query = new URLSearchParams({...params, limit: 100, offset: items.length});
-    const response = await fetch("/api/v0/" + path + "?" + query, {
-      signal, headers: {"X-OpenAPI-Token": $("#console").dataset.token}
-    });
-    if (!response.ok) {
-      const body = await response.text();
-      let message = body;
-      try { message = JSON.parse(body).message || body; } catch { /* Local proxy errors are text. */ }
-      throw new Error("GET /" + path + " returned " + response.status + " · " + message);
-    }
-    const page = await response.json();
+    const page = await api(path, {signal, query: "?" + query});
     if (!page.items?.length) break;
     items.push(...page.items);
     if (items.length >= (page.total ?? 0)) break;
@@ -160,6 +184,7 @@ function show(container, view) {
 async function render(signal) {
   const [, name, tab = "overview"] = location.hash.split("/");
   const cluster = clusters.find(c => encodeURIComponent(c.metadata.name) === name);
+  $("#pool-actions").hidden = true;
   $("#inventory").hidden = !!name;
   $("#details").hidden = $("#back").hidden = !name;
   $("h1").textContent = name ? cluster?.metadata.name || "Cluster not found" : "Clusters";
@@ -189,8 +214,11 @@ async function render(signal) {
     // An empty clusterId would return every pool in the account.
     const uid = cluster.metadata.uid;
     if (!uid) throw new Error("Cannot load node pools without a cluster UID.");
+    $("#new-pool").onclick = () => openCreate("nodepools", cluster);
     const pools = await collection("nodepools", signal, {clusterId: uid});
-    if (!signal.aborted) show(content, el("div", "panel", nodePools(pools)));
+    if (signal.aborted) return;
+    $("#pool-actions").hidden = false;
+    show(content, el("div", "panel", nodePools(pools)));
   } else if (active === "overview") {
     show(content, overview(cluster));
   } else if (active === "json") {
@@ -220,6 +248,7 @@ async function refresh(navigating = false) {
     $("#error").hidden = true;
   } catch (error) {
     if (signal.aborted) return;
+    $("#pool-actions").hidden = true;
     $("#error").textContent = error.message;
     $("#error").hidden = false;
     $("#content").replaceChildren();
@@ -242,12 +271,15 @@ async function refresh(navigating = false) {
 function schedule() {
   clearTimeout(timer);
   const seconds = Number($("#interval").value);
-  if (seconds && !document.hidden) timer = setTimeout(refresh, seconds * 1000);
+  if (seconds && !document.hidden && !$("#create").open) timer = setTimeout(refresh, seconds * 1000);
 }
 
 for (const value of ["Ready", "Provisioning", "WaitingForPlacement", "Deleting", "Unknown"]) {
   $("#phase").add(new Option(words(value), value));
 }
+const openCreate = setupCreate({api, collection, copyButton, refresh, schedule});
+$("#new-cluster").onclick = () => openCreate("clusters");
+$("#new-oidc").onclick = () => openCreate("oidc_configs");
 $("#search").oninput = $("#phase").onchange = renderList;
 $("#refresh").onclick = () => refresh();
 $("#interval").onchange = schedule;

@@ -75,6 +75,10 @@
       </div>
     </div>
     <div id="error" role="alert" hidden></div>
+    <div id="created" role="status" hidden>
+      <span></span>
+      <button aria-label="Dismiss confirmation">Dismiss</button>
+    </div>
     <section id="inventory" class="panel">
       <div class="filters">
         <label class="search">
@@ -83,13 +87,79 @@
         </label>
         <select id="phase" aria-label="Filter by phase"><option value="">All phases</option></select>
         <a class="view-api" href="/swagger#/Clusters/listUserClusters">View API ↗</a>
+        <button id="new-oidc">Create OIDC config</button>
+        <button class="primary" id="new-cluster">Create cluster</button>
       </div>
       <div id="list"><p class="notice">Loading clusters…</p></div>
     </section>
     <section id="details" hidden>
       <nav id="tabs" aria-label="Cluster details"></nav>
+      <div id="pool-actions" hidden><button class="primary" id="new-pool">Create node pool</button></div>
       <div id="content"></div>
     </section>
+    <dialog id="create" aria-labelledby="create-title" data-account="{{.Account}}" data-region="{{.Region}}">
+      <header>
+        <h2 id="create-title"></h2>
+        <div class="destination"><code id="endpoint"></code> · {{.Profile}} · {{.Account}} · {{.Region}}</div>
+      </header>
+      <div class="composer">
+        <form id="fields" autocomplete="off">
+          <label><span id="name-label"></span><input name="name" required autofocus></label>
+          <fieldset id="cluster-fields">
+            <label>Channel<input name="channel" list="channels" placeholder="Choose or enter a channel" required></label>
+            <datalist id="channels"></datalist>
+            <label>OIDC config UID <small>Optional</small><input name="oidc" list="issuers" placeholder="Automatic issuer"></label>
+            <datalist id="issuers"></datalist>
+            <label>DNS reservation UID <small>Optional</small><input name="dns" placeholder="Automatic reservation"></label>
+            <small id="lookup-status" role="status"></small>
+          </fieldset>
+          <fieldset id="oidc-fields">
+            <label>Configuration type<select name="mode">
+              <option value="managed">Managed</option>
+              <option value="unmanaged">Unmanaged</option>
+            </select></label>
+            <fieldset id="unmanaged">
+              <label>Issuer URL<input name="issuerUrl" type="url" required></label>
+              <label>Secret ARN<input name="secretArn" required></label>
+              <label>Installer role ARN<input name="installerRoleArn" required></label>
+            </fieldset>
+          </fieldset>
+          <fieldset id="pool-fields">
+            <label>Replicas<input name="replicas" type="number" min="0" max="2147483647" value="2" required></label>
+          </fieldset>
+          <fieldset id="aws-fields">
+            <label class="toggle"><input name="aws" type="checkbox"> Include existing AWS resources</label>
+            <fieldset id="network">
+              <fieldset id="cluster-aws">
+                <label>ROSA role prefix<input name="prefix" required></label>
+                <label>VPC ID<input name="vpc" required></label>
+                <label>Availability zone<input name="zone" required></label>
+              </fieldset>
+              <fieldset id="pool-aws">
+                <label>Instance type<input name="instanceType" required></label>
+                <label>Worker instance profile<input name="instanceProfile" required></label>
+              </fieldset>
+              <label>Subnet ID<input name="subnet" required></label>
+            </fieldset>
+            <small>Provisioning requires AWS networking and IAM setup. This request does not create those prerequisites.</small>
+          </fieldset>
+        </form>
+        <section class="draft">
+          <div class="draft-actions">
+            <strong>Request JSON</strong>
+            <button id="edit-json">Edit JSON</button>
+          </div>
+          <textarea id="body" aria-label="Request JSON" autocomplete="off" spellcheck="false" autocapitalize="off" readonly></textarea>
+        </section>
+      </div>
+      <div id="create-error" role="alert" hidden></div>
+      <footer>
+        <button id="cancel">Cancel</button>
+        <button id="review" class="primary">Review request →</button>
+        <button id="revise" hidden>Back</button>
+        <button id="send" class="primary" hidden></button>
+      </footer>
+    </dialog>
   </main>
   <script type="module" src="/console.js" nonce="{{.Token}}"></script>
   {{end}}
