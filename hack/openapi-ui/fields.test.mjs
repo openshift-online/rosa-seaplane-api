@@ -36,3 +36,13 @@ test("build typed network and backup objects", () => {
   const kmsKeyARN = "arn:aws:kms:us-east-1:123456789012:key/example";
   assert.deepEqual(parse(kmsKeyARN, "kms"), {platform:"AWS", aws:{kmsKeyARN}});
 });
+
+import {validateRegistries} from "./fields.js";
+test("protect redacted trust and validate registry combinations", () => {
+  assert.equal(format("REDACTED", "pem"), "");
+  assert.equal(parse("CLEAR", "pem"), "");
+  assert.throws(() => parse("-----BEGIN PRIVATE KEY-----", "pem"));
+  assert.deepEqual(parse("corp.example insecure", "imports"), [{domainName:"corp.example", insecure:true}]);
+  const policy = registrySources => ({hostedCluster:{configuration:{image:{registrySources}}}});
+  assert.throws(() => validateRegistries(policy({allowedRegistries:["a"]}), policy({blockedRegistries:["b"]})));
+});

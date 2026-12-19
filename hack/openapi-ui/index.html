@@ -126,6 +126,10 @@
               <label>Installer role ARN<input name="installerRoleArn" required></label>
             </fieldset>
           </fieldset>
+          <fieldset id="mirror-fields">
+            <label>Source repository<input name="source" placeholder="registry.example.com/team" required></label>
+            <label>Digest mirrors<textarea name="mirrors" rows="4" placeholder="One repository per line" required></textarea></label>
+          </fieldset>
           <fieldset id="pool-fields">
             <label>Scaling<select name="scaling"><option value="fixed">Fixed replicas</option><option value="auto">Autoscaling</option></select></label>
             <fieldset id="fixed"><label>Replicas<input name="replicas" type="number" min="0" max="2147483647" value="2" required></label></fieldset>

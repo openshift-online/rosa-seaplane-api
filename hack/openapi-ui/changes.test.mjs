@@ -30,3 +30,8 @@ test("unchanged empty objects and arrays do not signal concurrent edits", () => 
   const spec = {hostedCluster: {networking: {}, platform: {roles: ["a"]}}};
   assert.deepEqual(differences(spec, structuredClone(spec)), []);
 });
+test("pasted node label replacements show removals", () => {
+  const old = {nodePool: {nodeLabels: {a:"x", b:"y"}}};
+  const rows = patchChanges(old, {spec: {nodePool: {nodeLabels:{a:"x"}}}});
+  assert.deepEqual(rows.map(r => r.path), ["nodePool.nodeLabels.b"]);
+});

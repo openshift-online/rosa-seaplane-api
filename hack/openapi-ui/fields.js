@@ -5,7 +5,24 @@ const tags = ["tags", "AWS tags", "map", "One key=value per line. Replaces the f
 
 const networking = "hostedCluster.networking.";
 const capabilities = "ImageRegistry, openshift-samples, Insights, baremetal, Console, NodeTuning, Ingress";
+const config = "hostedCluster.configuration.";
+const registry = config + "image.registrySources.";
+const requiredRegistries = ["image-registry.openshift-image-registry.svc:5000", "quay.io", "registry.redhat.io", "registry.access.redhat.com"];
 const clusterGroups = {
+  "Proxy and trust": [
+    [config + "proxy.httpProxy", "HTTP proxy", "string"],
+    [config + "proxy.httpsProxy", "HTTPS proxy", "string"],
+    [config + "proxy.noProxy", "No proxy", "string", "Comma-separated exclusions."],
+    ["additionalTrustBundle", "Additional trust bundle", "pem", "Paste PEM certificates. Leave blank to preserve the redacted bundle. Type CLEAR to remove it.", ""]
+  ],
+  "Registry policy": [
+    [config + "image.allowedRegistriesForImport", "Allowed imports", "imports", "One domain per line. Append a space and insecure if needed."],
+    [registry + "allowedRegistries", "Allowed registries", "list", "Include " + requiredRegistries.join(", ") + "."],
+    [registry + "blockedRegistries", "Blocked registries", "list", "Use an allowlist or a blocklist."],
+    [registry + "insecureRegistries", "Insecure registries", "list", "Comma-separated."],
+    ["registryAdditionalTrustedCA", "Registry CA certificates", "certificates", "JSON object mapping registry hosts to PEM strings. Keys merge on update. Enter null to clear the map."],
+    ["properties.zero_egress", "Zero egress", ["true","false"], "Requires regional service mirrors.", "create"]
+  ],
   "Network and DNS": [
     [networking + "networkType", "Network type", ["OVNKubernetes", "Other", "Calico", "OpenShiftSDN"], "", "create"],
     [networking + "machineNetwork", "Machine CIDRs", "cidrs", "Separate multiple ranges with commas.", "create"],
@@ -78,7 +95,9 @@ function set(object, key, value) {
 }
 
 export function format(value, type) {
-  if (value == null) return "";
+  if (value == null || type === "pem") return "";
+  if (type === "certificates") return JSON.stringify(value, null, 2);
+  if (type === "imports") return value.map(v => v.domainName + (v.insecure ? " insecure" : "")).join("\n");
   if (type === "list") return value.join(", ");
   if (type === "ids") return value.every(v => v.id && !v.filters) ? value.map(v => v.id).join(", ") : JSON.stringify(value);
   if (type === "map") return Object.entries(value).map(([k, v]) => k + "=" + v).join("\n");
@@ -88,6 +107,24 @@ export function format(value, type) {
 
 export function parse(value, type) {
   const lines = value.split("\n").map(v => v.trim()).filter(Boolean);
+  if (type === "pem") {
+    if (value === "CLEAR") return "";
+    if (!value.startsWith("-----BEGIN CERTIFICATE-----") || value.includes("PRIVATE KEY")) throw new Error("Provide PEM certificates only.");
+    return value;
+  }
+  if (type === "certificates") {
+    const map = JSON.parse(value);
+    if (map !== null && (Array.isArray(map) || typeof map !== "object" || Object.values(map).some(v =>
+      typeof v !== "string" || !v.startsWith("-----BEGIN CERTIFICATE-----") || v.includes("PRIVATE KEY")))) {
+      throw new Error("Provide a registry to PEM object.");
+    }
+    return map;
+  }
+  if (type === "imports") return lines.map(line => {
+    const [domainName, flag, extra] = line.split(/\s+/);
+    if (extra || (flag && flag !== "insecure")) throw new Error("Use a domain with the optional word insecure.");
+    return {domainName, insecure: flag === "insecure"};
+  });
   if (type === "string" || Array.isArray(type)) return value;
   if (type === "list") return value.split(/[,\n]/).map(v => v.trim()).filter(Boolean);
   if (type === "port") {
@@ -146,6 +183,13 @@ export function parse(value, type) {
   return value;
 }
 
+export function validateRegistries(spec, existing) {
+  const sources = {...at(existing, registry.slice(0, -1)), ...at(spec, registry.slice(0, -1))};
+  const {allowedRegistries: allow = [], blockedRegistries: block = []} = sources;
+  if (allow.length && block.length) throw new Error("Use either allowed or blocked registries.");
+  if (allow.length && requiredRegistries.some(r => !allow.includes(r))) throw new Error("Include all required platform registries in the allowlist.");
+}
+
 export function settings(container, path, current) {
   const groups = path === "clusters" ? clusterGroups : path === "nodepools" ? poolGroups : {};
   const controls = [];
@@ -159,7 +203,7 @@ export function settings(container, path, current) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
       const wrap = document.createElement("label");
       const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
-      const multiline = ["map","taints","list"].includes(type);
+      const multiline = ["map","taints","list","imports","pem","certificates"].includes(type);
       const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
       if (options) {
         input.add(new Option("Default", ""));

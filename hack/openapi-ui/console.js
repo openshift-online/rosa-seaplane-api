@@ -3,7 +3,7 @@ import {setupCreate} from "./create.js";
 
 const $ = selector => document.querySelector(selector);
 const commonTabs = {configuration: "Configuration", conditions: "Conditions", json: "Raw JSON", rendered: "Rendered HyperShift"};
-const clusterTabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", ...commonTabs};
+const clusterTabs = {overview: "Overview", pools: "Node pools", preflight: "Preflight checks", mirrors: "Image mirrors", ...commonTabs};
 const poolTabs = {overview: "Overview", ...commonTabs};
 const phases = {Ready: "green", Provisioning: "blue", WaitingForPlacement: "amber", WaitingForCluster: "amber", Deleting: "gray"};
 const phaseOf = resource => resource.status?.phase || "Unknown";
@@ -123,6 +123,24 @@ function nodePools(pools, base) {
     return [link(p.metadata.name, base + "/pools/" + encodeURIComponent(p.metadata.name)), phase(p), spec?.platform?.aws?.instanceType, p.status?.version, p.status?.replicas,
       scaling ? scaling.min + "–" + scaling.max + " (auto)" : spec?.replicas];
   }));
+}
+
+async function mirrors(cluster, signal) {
+  const path = "clusters/" + encodeURIComponent(cluster.metadata.name) + "/image_mirrors";
+  const {items} = await api(path, {signal});
+  const ready = phaseOf(cluster) === "Ready" && !cluster.metadata.deletionTimestamp;
+  function action(label, item, remove) {
+    const button = el("button", remove ? "danger" : "", label);
+    button.onclick = () => openCreate("image_mirrors", cluster, item, remove);
+    return button;
+  }
+  const header = el("div", "aggregate", el("h2", "", "Digest mirrors"),
+    ready ? action("Add mirror") : "Changes are available when the cluster is Ready.");
+  const list = items.length ? table(["ID", "Source", "Mirrors", "Actions"], items.map(item =>
+    [item.id, item.source, item.mirrors.join(", "), ready ?
+      el("div", "mirror-actions", action("Edit", item), action("Delete", item, true)) : "—"])) :
+    el("p", "notice", "No customer image mirrors.");
+  return el("div", "panel", header, list);
 }
 
 function copyButton(getText) {
@@ -282,6 +300,8 @@ async function render(signal) {
       ["Subnet", np.platform?.aws?.subnet?.id], ["Created", age(metadata.creationTimestamp)]]);
   } else if (active === "overview") {
     view = overview(cluster);
+  } else if (active === "mirrors") {
+    view = await mirrors(cluster, signal);
   } else if (active === "rendered") {
     view = await renderedView(resource, pool, signal);
   } else if (active === "configuration" || active === "json") {
@@ -290,9 +310,10 @@ async function render(signal) {
     view = el("div", "panel", active === "conditions" ? conditions(status) : preflight(status));
   }
   if (signal.aborted) return;
-  show(content, view);
+  if (active === "mirrors") content.replaceChildren(view);
+  else show(content, view);
   const edit = $("#edit-resource");
-  $("#edit-actions").hidden = active === "pools" || !!metadata.deletionTimestamp;
+  $("#edit-actions").hidden = ["pools", "mirrors"].includes(active) || !!metadata.deletionTimestamp;
   edit.textContent = pool ? "Edit node pool" : "Edit cluster";
   edit.onclick = () => openCreate(pool ? "nodepools" : "clusters", pool ? cluster : null, resource);
 }

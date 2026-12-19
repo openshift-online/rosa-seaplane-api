@@ -172,6 +172,11 @@ h2 { font-size: 18px; color: var(--ink); }
 #settings small { display: block; margin-top: 4px; }
 #patch-review .scroll { max-height: 24vh; }
 #create:has(#patch-review:not([hidden])) #body { min-height: 24vh; }
-#settings textarea { width: 100%; padding: 9px; min-height: 78px; resize: vertical; font: 13px/1.5 ui-monospace, monospace; color: var(--ink); margin-top: 5px; border: 1px solid #bfcad6; border-radius: 6px; }
+#fields textarea { width: 100%; padding: 9px; min-height: 78px; resize: vertical; font: 13px/1.5 ui-monospace, monospace; color: var(--ink); margin-top: 5px; border: 1px solid #bfcad6; border-radius: 6px; }
 #settings details[open] { padding-bottom: 20px; }
 #settings:empty { display: none; }
+
+.mirror-actions { display: flex; gap: 8px; }
+.wrap .danger { color: #a12121; border-color: #d59292; }
+.wrap .danger:hover { color: white; background: #ad2626; }
+#create .danger { background: #ad2626; color: white; }
