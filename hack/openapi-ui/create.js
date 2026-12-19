@@ -110,6 +110,8 @@ function validateClusterInputs(spec) {
   required(spec.oidcConfigId, "an OIDC config UID in spec.oidcConfigId");
 }
 
+const automaticDNSNameLimit = 18;
+
 // Validate the draft without rewriting pasted JSON. The API validates the full spec.
 export function validateBody(path, text, cluster) {
   const body = JSON.parse(text);
@@ -136,7 +138,9 @@ export function validateBody(path, text, cluster) {
     if (enabled.some(c => disabled.includes(c))) throw new Error("A capability cannot be both enabled and disabled.");
     if (disabled.includes("Ingress") && !disabled.includes("Console")) throw new Error("Disable Console when disabling Ingress.");
     if (!label.test(name)) throw new Error("Use a DNS label for the cluster name.");
-    if (!spec.dnsReservationId && name.length > 18) throw new Error("Names longer than 18 characters require a DNS reservation.");
+    if (name.length > automaticDNSNameLimit && (typeof spec.dnsReservationId !== "string" || !spec.dnsReservationId.trim())) {
+      throw new Error("Names longer than " + automaticDNSNameLimit + " characters require a DNS reservation.");
+    }
     if (typeof spec.channel !== "string" || !spec.channel.trim()) throw new Error("Choose a release channel.");
     validateClusterInputs(spec);
   }
@@ -231,6 +235,11 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     group("network", path === "clusters" || form.elements.aws.checked);
     group("unmanaged", form.elements.mode.value === "unmanaged");
     const fields = Object.fromEntries(Array.from(new FormData(form), ([k, v]) => [k, v.trim()]));
+    if (path === "clusters" && !current) {
+      const dns = form.elements.dns;
+      dns.required = fields.name.length > automaticDNSNameLimit;
+      dns.placeholder = dns.required ? "Choose or enter a reservation UID" : "Automatic reservation";
+    }
     try {
       if (path === "image_mirrors") {
         editor.value = JSON.stringify(method === "DELETE" ? current : mirrorDraft(fields, current), null, 2);
