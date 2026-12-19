@@ -1,6 +1,6 @@
 .PHONY: help build test test-unit test-integration lint clean \
 	build-seaplane-db build-operator build-api build-api-codegen upgrade-lab \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab \
+	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab test-openapi-ui \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
@@ -8,7 +8,7 @@
 	codegen-passthrough codegen-registry codegen-verify codegen verify-codegen \
     codegen-passthrough-clobber \
 	codegen-conversion verify-conversion \
-	generate-openapi verify-openapi swagger-ui \
+	generate-openapi verify-openapi swagger-ui openapi-ui \
 	image-api image-operator image-push-api image-push-operator
 
 helm-lint: ## Lint the platform-api Helm chart
@@ -118,6 +118,7 @@ help:
 	@echo "  test                 All tests (unit + integration)"
 	@echo "  test-unit            Unit tests: API + operator + codegen + clientset + upgrade lab (no external services)"
 	@echo "  test-clientset       Clientset unit tests (transport, platform)"
+	@echo "  test-openapi-ui      Local OpenAPI explorer tests"
 	@echo "  test-upgrade-lab     Upgrade simulator unit tests"
 	@echo "  test-integration     Integration tests: seaplane-db + operator (podman) + API handlers"
 	@echo "  test-api-int         API handler integration tests (build tag: integration)"
@@ -151,6 +152,7 @@ help:
 	@echo "  verify-conversion    Fail if conversion outputs are out of date"
 	@echo "  generate-openapi     Generate and merge typed schemas into OpenAPI spec"
 	@echo "  verify-openapi       Fail if OpenAPI spec is out of date with codegen"
+	@echo "  openapi-ui           Try signed requests locally (API_URL, AWS_REGION and AWS_PROFILE required)"
 	@echo "  swagger-ui           Run Swagger UI locally (default port 8282)"
 	@echo "  setup-envtest        Install envtest binaries (etcd, kube-apiserver)"
 	@echo "  deps                 Download and tidy all modules"
@@ -190,7 +192,7 @@ build-api-codegen:
 
 test: test-unit test-integration
 
-test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common test-upgrade-lab
+test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common test-upgrade-lab test-openapi-ui
 
 test-integration: test-seaplane-db test-operator-int test-api-int
 
@@ -217,6 +219,9 @@ test-operator: $(SETUP_ENVTEST)
 		echo "envtest assets: $$ASSETS" && \
 		cd seaplane-operator && KUBEBUILDER_ASSETS="$$ASSETS" go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-seaplane-operator.out,) ./internal/...
 	$(if $(filter html,$(COVERAGE)),cd seaplane-operator && go tool cover -html=../coverage-seaplane-operator.out -o ../coverage-seaplane-operator.html,)
+
+test-openapi-ui:
+	go -C hack/openapi-ui test -race ./...
 
 test-upgrade-lab:
 	cd hack/upgrade-lab && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../../coverage-upgrade-lab.out,) ./...
@@ -325,6 +330,7 @@ fmt:
 	cd seaplane-operator && go fmt ./...
 	cd seaplane-operator/test && go fmt ./...
 	cd hack/upgrade-lab && go fmt ./...
+	cd hack/openapi-ui && go fmt ./...
 	cd seaplane-api && go fmt ./...
 	cd hack/api-codegen && go fmt ./...
 	cd clientset && go fmt ./...
@@ -335,6 +341,7 @@ vet:
 	cd seaplane-operator && go vet ./...
 	cd seaplane-operator/test && go vet ./...
 	cd hack/upgrade-lab && go vet ./...
+	cd hack/openapi-ui && go vet ./...
 	cd seaplane-api && go vet ./...
 	cd hack/api-codegen && go vet ./...
 	cd clientset && go vet ./...
@@ -345,13 +352,14 @@ lint: $(GOLANGCI_LINT)
 	cd seaplane-operator && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd seaplane-operator/test && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd hack/upgrade-lab && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
+	cd hack/openapi-ui && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd seaplane-api && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/api-codegen && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd clientset && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/clientset/cmd/bridge-gen && $(GOLANGCI_LINT) run --config $(abspath .golangci.yml) --timeout 5m ./...
 
 # All Go modules in the repo (used by verify and MintMaker/Renovate post-upgrade).
-override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-operator/test seaplane-api test clientset hack/tools hack/api-codegen hack/upgrade-lab
+override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-operator/test seaplane-api test clientset hack/tools hack/api-codegen hack/upgrade-lab hack/openapi-ui
 MOD_TIDY_FILES := $(foreach d,$(MOD_TIDY_DIRS),$(d)/go.mod $(d)/go.sum)
 
 mod-tidy:
@@ -521,6 +529,9 @@ generate-openapi: codegen-conversion
 
 verify-openapi: generate-openapi
 	git diff --exit-code $(OPENAPI_SPEC)
+
+openapi-ui:
+	go -C hack/openapi-ui run . -port "$(SWAGGER_UI_PORT)" -spec "$(abspath $(OPENAPI_SPEC))"
 
 swagger-ui:
 	@echo "Swagger UI available at http://localhost:$(SWAGGER_UI_PORT)"

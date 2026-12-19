@@ -1,0 +1,123 @@
+// openapi-ui serves the local OpenAPI spec and signs same-origin API requests.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"flag"
+	"fmt"
+	"html/template"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/openshift-online/rosa-seaplane-api/clientset/transport"
+	"github.com/swaggest/swgui/v5/static"
+	"github.com/vearutop/statigz"
+)
+
+//go:embed index.html
+var indexHTML string
+
+type session struct {
+	Host, Profile, Region, Account, ARN, Token string
+	Target                                     *url.URL
+}
+
+func main() {
+	port := flag.Int("port", 8282, "loopback port")
+	spec := flag.String("spec", "../../api/v1alpha1/public/openapi.yaml", "OpenAPI spec")
+	flag.Parse()
+
+	target, err := url.Parse(os.Getenv("API_URL"))
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+		log.Fatal("API_URL must be an HTTPS base URL")
+	}
+	s := session{
+		Target: target, Token: rand.Text(),
+		Profile: os.Getenv("AWS_PROFILE"), Region: os.Getenv("AWS_REGION"),
+	}
+	if s.Profile == "" || s.Region == "" {
+		log.Fatal("AWS_PROFILE and AWS_REGION are required")
+	}
+	cfg, err := config.LoadDefaultConfig(context.Background(), config.WithSharedConfigProfile(s.Profile), config.WithRegion(s.Region))
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	caller, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	cancel()
+	if err != nil {
+		log.Fatalf("check AWS credentials for %s: %v", s.Profile, err)
+	}
+	s.Account, s.ARN = aws.ToString(caller.Account), aws.ToString(caller.Arn)
+	if expected := os.Getenv("EXPECTED_ACCOUNT_ID"); expected != "" && s.Account != expected {
+		log.Fatalf("profile %s resolved to account %s, expected %s", s.Profile, s.Account, expected)
+	}
+
+	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.Host = listener.Addr().String()
+
+	// API Gateway supplies the caller identity headers from the signature.
+	signer := transport.New(nil, cfg, s.Region, "", "")
+	server := &http.Server{Handler: s.handler(*spec, signer), ReadHeaderTimeout: 5 * time.Second}
+	log.Printf("http://%s → %s (%s, %s)\nCaller: %s", s.Host, s.Target, s.Region, s.Profile, s.ARN)
+	log.Fatal(server.Serve(listener))
+}
+
+func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
+	page := template.Must(template.New("index").Parse(indexHTML))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+s.Token+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		if err := page.Execute(w, s); err != nil {
+			log.Print(err)
+		}
+	})
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", statigz.FileServer(static.FS)))
+	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, spec)
+	})
+
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(s.Target)
+			// Only sign API headers. Drop browser cookies, credentials and the local token.
+			r.Out.Header = make(http.Header)
+			for _, name := range []string{"Accept", "Content-Type", "If-Match"} {
+				if value := r.In.Header.Get(name); value != "" {
+					r.Out.Header.Set(name, value)
+				}
+			}
+		},
+		Transport: signer,
+	}
+	mux.HandleFunc("/api/v0/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-OpenAPI-Token") != s.Token {
+			http.Error(w, "Reload the local OpenAPI UI", http.StatusForbidden)
+			return
+		}
+		// The signer buffers the request body to hash it.
+		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+		proxy.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); r.Host != s.Host || (origin != "" && origin != "http://"+s.Host) {
+			http.Error(w, "Local requests only", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
