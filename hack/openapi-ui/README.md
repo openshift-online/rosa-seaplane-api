@@ -1,8 +1,8 @@
-## Usage
+# Usage
 
 The local console requires Go and Make. It signs requests with AWS SigV4. You can use it without the ROSA CLI or `rosa login`.
 
-**Shared development account on integration**
+## Shared development account on integration
 
 Check out [rosa-seaplane](https://github.com/openshift-online/rosa-seaplane), `rosa-seaplane-api` and `rosa-seaplane-internal` side by side. Install `jq` and `uv`, then run this command from the root of `rosa-seaplane`.
 
@@ -12,7 +12,7 @@ make int-openapi-ui
 
 The launcher selects `rrp-int-customer` in `us-east-1` and reads its account ID from the internal checkout. It refreshes cached SAML credentials using your Kerberos ticket. Set `SEAPLANE_API_DIR` if your API checkout is elsewhere.
 
-**Your own AWS account on staging or integration**
+## Your own AWS account on staging or integration
 
 You only need one checkout, [rosa-seaplane-api](https://github.com/openshift-online/rosa-seaplane-api). From its root, check your identity with the AWS CLI. Replace `default` throughout with the AWS profile you use for Seaplane.
 
@@ -36,7 +36,7 @@ For **integration**, use the same command with `API_URL=https://api.us-east-1.in
 make int-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 ```
 
-**Check your connection**
+## Check your connection
 
 Open [Clusters](http://127.0.0.1:8282/) and expand the account in the header to verify the API endpoint and caller ARN. To list OIDC configs, open [API Explorer](http://127.0.0.1:8282/swagger), find `GET /oidc_configs` and select **Try it out** followed by **Execute**.
 
