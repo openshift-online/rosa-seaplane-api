@@ -3,9 +3,28 @@ const clusterAWS = "hostedCluster.platform.aws.";
 const poolAWS = "nodePool.platform.aws.";
 const tags = ["tags", "AWS tags", "map", "One key=value per line. Replaces the full tag map."];
 
+const networking = "hostedCluster.networking.";
+const capabilities = "ImageRegistry, openshift-samples, Insights, baremetal, Console, NodeTuning, Ingress";
 const clusterGroups = {
+  "Network and DNS": [
+    [networking + "networkType", "Network type", ["OVNKubernetes", "Other", "Calico", "OpenShiftSDN"], "", "create"],
+    [networking + "machineNetwork", "Machine CIDRs", "cidrs", "Separate multiple ranges with commas.", "create"],
+    [networking + "clusterNetwork", "Pod CIDR", "pods", "Optional host prefix after a space, e.g. 10.132.0.0/14 23", "create"],
+    [networking + "serviceNetwork", "Service CIDRs", "cidrs", "", "create"],
+    [networking + "allocateNodeCIDRs", "Allocate node CIDRs", ["Enabled","Disabled"], "Enable only for network type Other.", "create"],
+    [networking + "apiServer.allowedCIDRBlocks", "API server allowed CIDRs", "list", "Comma-separated. Enforcement depends on the platform.", "create"],
+    [networking + "apiServer.advertiseAddress", "API server advertise address", "text", "", "create"],
+    [networking + "apiServer.port", "API server port", "port", "", "create"],
+    ["hostedCluster.dns.baseDomainPrefix", "Base domain prefix", "string", "The service supplies the base domain.", "create"]
+  ],
+  "Capabilities and etcd backups": [
+    ["hostedCluster.capabilities.enabled", "Enable capabilities", "list", capabilities, "create"],
+    ["hostedCluster.capabilities.disabled", "Disable capabilities", "list", capabilities, "create"],
+    ["hostedCluster.etcd.managed.backup", "Backup KMS key ARN", "kms", "Applies to etcd backup artifacts.", "create"]
+  ],
   "AWS tags": [tags],
   "AWS connectivity": [
+    [clusterAWS + "additionalAllowedPrincipals", "PrivateLink principal ARNs", "list", "One per line or comma-separated, up to 25."],
     [clusterAWS + "terminationHandlerQueueURL", "Spot interruption queue URL", "string", "Optional existing SQS queue in the cluster region."]
   ],
   "Release stream": [
@@ -60,6 +79,7 @@ function set(object, key, value) {
 
 export function format(value, type) {
   if (value == null) return "";
+  if (type === "list") return value.join(", ");
   if (type === "ids") return value.every(v => v.id && !v.filters) ? value.map(v => v.id).join(", ") : JSON.stringify(value);
   if (type === "map") return Object.entries(value).map(([k, v]) => k + "=" + v).join("\n");
   if (type === "taints") return value.map(t => t.key + "=" + (t.value || "") + ":" + t.effect).join("\n");
@@ -69,6 +89,22 @@ export function format(value, type) {
 export function parse(value, type) {
   const lines = value.split("\n").map(v => v.trim()).filter(Boolean);
   if (type === "string" || Array.isArray(type)) return value;
+  if (type === "list") return value.split(/[,\n]/).map(v => v.trim()).filter(Boolean);
+  if (type === "port") {
+    const n = parse(value, "integer");
+    if (n < 1 || n > 65535) throw new Error("Use a port between 1 and 65535.");
+    return n;
+  }
+  if (type === "cidrs") return parse(value, "list").map(cidr => ({cidr}));
+  if (type === "pods") {
+    const [cidr, prefix, extra] = value.split(/\s+/);
+    if (extra || (prefix && !/^2[3-6]$/.test(prefix))) throw new Error("Use CIDR and optional host prefix 23–26.");
+    return [prefix ? {cidr, hostPrefix: Number(prefix)} : {cidr}];
+  }
+  if (type === "kms") {
+    if (!/^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:\d{12}:key\/[a-zA-Z0-9-]+$/.test(value)) throw new Error("Enter a KMS key ARN.");
+    return {platform: "AWS", aws: {kmsKeyARN: value}};
+  }
   if (type === "ids") {
     if (value.startsWith("[")) return JSON.parse(value);
     return value.split(",").map(v => v.trim()).filter(Boolean).map(id => ({id}));
@@ -123,7 +159,7 @@ export function settings(container, path, current) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
       const wrap = document.createElement("label");
       const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
-      const multiline = ["map","taints"].includes(type);
+      const multiline = ["map","taints","list"].includes(type);
       const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
       if (options) {
         input.add(new Option("Default", ""));

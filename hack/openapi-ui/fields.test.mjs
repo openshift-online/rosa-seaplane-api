@@ -27,3 +27,12 @@ test("AWS IDs are objects and Spot prices stay decimal strings", () => {
   assert.equal(parse("0.50", "price"), "0.50");
   assert.throws(() => parse("-0.01", "price"));
 });
+
+test("build typed network and backup objects", () => {
+  assert.deepEqual(parse("10.0.0.0/16", "cidrs"), [{cidr:"10.0.0.0/16"}]);
+  assert.deepEqual(parse("10.132.0.0/14 23", "pods"), [{cidr:"10.132.0.0/14", hostPrefix:23}]);
+  assert.throws(() => parse("10.132.0.0/14 33", "pods"));
+  assert.throws(() => parse("65536", "port"));
+  const kmsKeyARN = "arn:aws:kms:us-east-1:123456789012:key/example";
+  assert.deepEqual(parse(kmsKeyARN, "kms"), {platform:"AWS", aws:{kmsKeyARN}});
+});
