@@ -239,7 +239,7 @@ h2 { font-size: 18px; color: var(--ink); }
 #workspace .filters > :last-child:is(.primary, .actions) { margin-left: auto; }
 #workspace .filters input[type=search] { width: min(270px, 100%); }
 #workspace td { overflow-wrap: anywhere; }
-#workspace td:last-child { white-space: nowrap; }
+#workspace td button { white-space: nowrap; }
 #workspace .raw { margin: 20px; }
 #workspace .count { font-size: 13px; }
 #workspace .as-link { text-align: left; padding: 0; border: 0; color: var(--blue); background: transparent; height: auto; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
@@ -271,4 +271,19 @@ h2 { font-size: 18px; color: var(--ink); }
   #workspace .filters > :last-child:is(.primary, .actions) { margin-left: 0; }
   #workspace .filters > :is(input, select) { max-width: 100%; }
   #action .action-body, #action header, #action footer { padding: 14px; }
+}
+.configuration > a { display: inline-block; margin-block: 14px; }
+#workspace .actions { min-width: 0; }
+#workspace .cedar { border: 0; padding: 22px; background: white; }
+@media (max-width: 660px) {
+  .bar nav { gap: 14px; font-size: 13px; }
+  #workspace .actions > :is(input, select) { max-width: 100%; }
+  #workspace .scroll table { min-width: 0; }
+  #workspace table:has([data-column]) thead { position: absolute; clip-path: inset(100%); }
+  #workspace table:has([data-column]) :is(tbody,tr) { display: block; }
+  #workspace table:has([data-column]) tr { padding: 8px 14px; border-top: 1px solid var(--line); }
+  #workspace td[data-column] { display: grid; grid-template-columns: 102px minmax(0, 1fr); align-items: start; padding: 6px 0; border: 0; }
+  #workspace td[data-column]::before { content: attr(data-column); color: var(--muted); font-size: 12px; }
+  #workspace td[data-column] > * { justify-self: start; }
+  #workspace td:not([data-column]) { min-width: 0; }
 }

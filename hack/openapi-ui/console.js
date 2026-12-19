@@ -77,7 +77,10 @@ function nodePools(pools, base) {
 }
 
 async function configuration(resource, pool, signal) {
-  if (pool) return rawJSON(resource.spec);
+  const labels = link("Manage access labels →", "/access#labels?" + new URLSearchParams({
+    kind:pool ? "nodepools" : "clusters", name:resource.metadata.name
+  }));
+  if (pool) return el("div", "configuration", labels, el("h2", "", "Saved configuration"), rawJSON(resource.spec));
   const [detail, gates] = await Promise.allSettled([
     api("clusters/" + encodeURIComponent(resource.metadata.name), {signal}), api("feature_gate", {signal})
   ]);
@@ -91,7 +94,7 @@ async function configuration(resource, pool, signal) {
     ["Explicit overrides", cfg ? Object.entries(cfg.featureGates || {}).map(([key, enabled]) =>
       key + " " + (enabled ? "on" : "off")).join(", ") || "None" : "Unavailable"]
   ]);
-  return el("div", "configuration", summary, el("h2", "", "Saved configuration"), rawJSON(resource.spec));
+  return el("div", "configuration", summary, labels, el("h2", "", "Saved configuration"), rawJSON(resource.spec));
 }
 
 async function mirrors(cluster, signal) {

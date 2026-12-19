@@ -1,4 +1,4 @@
-import {age, api, badge, collection, comparison, copyButton, el, facts, phase, table} from "./ui.js";
+import {age, api, badge, collection, comparison, copyButton, el, facts, link, phase, table} from "./ui.js";
 import {setupCreate, verifyIdentity} from "./create.js";
 import {action, button, inspect, inventory, mount, reload} from "./manage.js";
 import {claim, deletable, registerRole, segment} from "./resources.js";
@@ -31,9 +31,9 @@ function resources(kind, noun) {
       const {metadata, spec, status = {}} = item;
       const name = button(metadata.name, () => inspect(metadata.name, item,
         facts([["UID", metadata.uid], ["Claimed by cluster UID", claim(item)]])), "as-link");
-      const actions = el("div", "actions");
+      const actions = el("div", "actions", link("Labels", "/access#labels?" + new URLSearchParams({kind, name:metadata.name})));
       if (deletable(item)) actions.append(button("Delete", () => remove(kind, noun, item), "danger"));
-      else actions.append(metadata.deletionTimestamp ? "Deleting" : "—");
+      else if (metadata.deletionTimestamp) actions.append("Deleting");
       return [name, phase(item), ...(oidc ? [spec?.type, spec?.issuerUrl] : [status.baseDomain, status.internalHostedClusterName]),
         claim(item) ? badge("Claimed", "blue") : "Unclaimed", age(metadata.creationTimestamp), actions];
     }, noun + "s");

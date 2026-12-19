@@ -1,6 +1,6 @@
 // Only use API resource names and IDs as single path segments.
 export function segment(name) {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error("Enter a valid resource name or ID.");
+  if (typeof name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error("Enter a valid resource name or ID.");
   return encodeURIComponent(name);
 }
 
@@ -22,4 +22,77 @@ export function registerRole({prefix, path, configurationRevision}) {
   if (!/^[a-f0-9]{64}$/.test(configurationRevision)) throw new Error("Enter the 64-character configuration revision from installer role setup.");
   return {method:"POST", path:"cloud_discovery/aws-probe-role-association",
     body:{metadata:{name:"installer"}, spec:{prefix, path, configurationRevision}}};
+}
+
+export const resourceKinds = {clusters:"Cluster", nodepools:"Node pool", oidc_configs:"OIDC config", dns_reservations:"DNS reservation"};
+
+export function labelPath(kind, name) {
+  if (!Object.hasOwn(resourceKinds, kind)) throw new Error("Choose a resource type.");
+  return kind + "/" + segment(name) + "/labels";
+}
+
+export function labelPatch(key, value) {
+  if (!key || key.startsWith("seaplane.io/") || (value !== null && typeof value !== "string")) {
+    throw new Error("Use a customer label key and a string or null. The seaplane.io/ prefix is reserved.");
+  }
+  return {[key]:value};
+}
+
+function policyRef(type, id) {
+  if (!["custom","managed"].includes(type) || typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) {
+    throw new Error("Use a custom or managed policy ID of up to 128 characters with letters, digits, dot, underscore or hyphen.");
+  }
+  return {type, id};
+}
+
+export function policyPath(type, id) {
+  const ref = policyRef(type, id);
+  return "authz/policies/" + segment(ref.id) + "?type=" + ref.type;
+}
+
+function revisionOf(item) {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(item.revision) || !/[1-9a-f]/i.test(item.revision)) {
+    throw new Error("Missing or invalid revision. Refresh before continuing.");
+  }
+  return item.revision;
+}
+
+export function policyWrite({id, content}, current, remove = false) {
+  if (current && current.type !== "custom") throw new Error("Managed policies are read-only.");
+  if (!remove && (!content.trim() || new TextEncoder().encode(content).length > 65536)) {
+    throw new Error("Enter a Cedar statement up to 64 KiB.");
+  }
+  if (!current) {
+    policyRef("custom", id);
+    return {path:"authz/policies", method:"POST", body:{id, content}};
+  }
+  const path = policyPath(current.type, current.id);
+  const revision = revisionOf(current);
+  if (remove) return {path, revision, method:"DELETE"};
+  if (content === current.content) throw new Error("Change the policy before reviewing.");
+  return {path, revision, method:"PUT", body:{content}};
+}
+
+export const scopes = {regional:"Regional", global:"Global"};
+
+export function attachmentWrite({id, type, scope, principalArn}, account) {
+  const parts = /^arn:aws:(?:iam::(\d{12}):(?:role|user)\/[\w+=,.@/-]+|sts::(\d{12}):assumed-role\/[\w+=,.@-]+\/[\w+=,.@-]+)$/.exec(principalArn);
+  if (!parts || (parts[1] || parts[2]) !== account) throw new Error("Use an IAM user, role or exact STS assumed-role session ARN in this account.");
+  if (!Object.hasOwn(scopes, scope)) throw new Error("Select the attachment scope.");
+  return {path:"authz/attachments", method:"POST", body:{policy:policyRef(type, id), principalArn, scope}};
+}
+
+export function detachRequest(item) {
+  if (!Object.hasOwn(scopes, item.scope)) throw new Error("Missing attachment scope.");
+  return {path:"authz/attachments/" + segment(item.id) + "?scope=" + item.scope,
+    revision:revisionOf(item), method:"DELETE"};
+}
+
+// STS session ARNs omit the IAM role path. This identifies matching bindings,
+// not effective access, which also depends on the Cedar policy and resource.
+export function forCaller(arn, principal) {
+  if (arn === principal) return true;
+  const session = /^arn:aws:sts::(\d{12}):assumed-role\/([^/]+)\/[^/]+$/.exec(arn);
+  return !!session && principal.startsWith("arn:aws:iam::" + session[1] + ":role/") &&
+    principal.split("/").pop() === session[2];
 }
