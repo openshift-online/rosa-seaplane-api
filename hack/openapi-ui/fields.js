@@ -8,7 +8,43 @@ const capabilities = "ImageRegistry, openshift-samples, Insights, baremetal, Con
 const config = "hostedCluster.configuration.";
 const registry = config + "image.registrySources.";
 const requiredRegistries = ["image-registry.openshift-image-registry.svc:5000", "quay.io", "registry.redhat.io", "registry.access.redhat.com"];
-const clusterGroups = {
+const autoscaler = "hostedCluster.autoscaling.";
+const scaleDown = autoscaler + "scaleDown.";
+export const clusterGroups = {
+  "Lifecycle and upgrades": [
+    ["channel", "Channel", "text", "Eligible channels are suggested when available.", "edit"],
+    ["upgradeAcknowledgements", "Upgrade acknowledgements", "list", "Provide the exact IDs requested by the API."],
+    ["expirationTimestamp", "Expiration (UTC)", "date", "Automatically deletes the cluster. Clear to remove expiration."],
+    ["deleteProtection", "Request delete protection", "bool", "API setting only. Enforcement has not been verified."],
+    ["properties", "Cluster properties", "properties", "One key=value per line. Updates merge by key. Set zero_egress separately at creation."],
+    ["pinVersion", "Pin OpenShift version", "string", "Clear the version to resume automatic selection.", "", "ClusterUpgradeVersionPin"],
+    ["disableUpgrades", "Suspend automatic upgrades", "bool", "", "", "DisableAutomaticUpgrades"],
+    ["hostedCluster.release.image", "Install image override", "text", "Mutually exclusive with a version pin.", "create", "RawInstallReleaseImage"]
+  ],
+  "Cluster autoscaler": [
+    [autoscaler + "scaling", "Scaling policy", ["ScaleUpOnly", "ScaleUpAndScaleDown"]],
+    [autoscaler + "maxNodesTotal", "Maximum nodes", "integer"],
+    [autoscaler + "maxNodeProvisionTime", "Node provision timeout", "duration"],
+    [autoscaler + "maxPodGracePeriod", "Pod grace period (seconds)", "integer"],
+    [autoscaler + "podPriorityThreshold", "Pod priority threshold", "signed"],
+    [autoscaler + "balancingIgnoredLabels", "Labels ignored for balancing", "list"],
+    [autoscaler + "expanders", "Expanders", "list", "LeastWaste, Priority, Random"],
+    [autoscaler + "maxFreeDifferenceRatioPercent", "Free capacity difference (%)", "percent"],
+    [autoscaler + "kubeClientBurst", "Kubernetes client burst", "integer"],
+    [autoscaler + "kubeClientQPS", "Kubernetes client QPS", "signed"]
+  ],
+  "Scale-down behavior": [
+    [scaleDown + "delayAfterAddSeconds", "Delay after adding nodes (seconds)", "integer"],
+    [scaleDown + "delayAfterDeleteSeconds", "Delay after deleting nodes (seconds)", "integer"],
+    [scaleDown + "delayAfterFailureSeconds", "Delay after failure (seconds)", "integer"],
+    [scaleDown + "unneededDurationSeconds", "Unneeded duration (seconds)", "integer"],
+    [scaleDown + "utilizationThresholdPercent", "Utilization threshold (%)", "percent"]
+  ],
+  "Scheduling and routes": [
+    [config + "scheduler.profile", "Scheduler profile", ["LowNodeUtilization","HighNodeUtilization","NoScoring"]],
+    [config + "ingress.componentRoutes", "Console routes", "routes", "One per line. Enter console or downloads, hostname and optional serving certificate Secret name, separated by spaces."],
+    ["hostedCluster.autoNode", "Karpenter AWS role ARN", "karpenter", "Requires automatic node provisioning support."]
+  ],
   "Proxy and trust": [
     [config + "proxy.httpProxy", "HTTP proxy", "string"],
     [config + "proxy.httpsProxy", "HTTPS proxy", "string"],
@@ -44,12 +80,18 @@ const clusterGroups = {
     [clusterAWS + "additionalAllowedPrincipals", "PrivateLink principal ARNs", "list", "One per line or comma-separated, up to 25."],
     [clusterAWS + "terminationHandlerQueueURL", "Spot interruption queue URL", "string", "Optional existing SQS queue in the cluster region."]
   ],
-  "Release stream": [
-    ["channel", "Channel", "text", "Use an eligible regional channel.", "edit"]
+  "Advanced AWS": [
+    [clusterAWS + "multiArch", "Multi-architecture", "bool", "Worker architecture is derived from instance type."],
+    [clusterAWS + "sharedVPC", "Shared VPC", "object", "JSON object with rolesRef for the owner account."],
+    [clusterAWS + "serviceEndpoints", "Service endpoints", "array", "JSON array of AWS service endpoint overrides."],
+    [clusterAWS + "rolesRef", "Role ARN overrides", "object", "JSON object keyed by HyperShift role field."],
+    [clusterAWS + "cloudProviderConfig.vpc", "VPC ID", "text", "", "edit"],
+    [clusterAWS + "cloudProviderConfig.zone", "Availability zone", "text", "", "edit"],
+    [clusterAWS + "cloudProviderConfig.subnet.id", "Subnet ID", "text", "", "edit"]
   ]
 };
 
-const poolGroups = {
+export const poolGroups = {
   "Labels, taints and tags": [
     ["labels", "Node labels", "map", "One key=value per line. Clear all lines to remove labels."],
     ["nodePool.taints", "Taints", "taints", "One per line, e.g. dedicated=gpu:NoSchedule"],
@@ -76,6 +118,11 @@ const poolGroups = {
     [poolAWS + "placement.capacityReservation.id", "Capacity reservation ID", "text"],
     [poolAWS + "placement.capacityReservation.preference", "Reservation preference", ["Open","None","CapacityReservationsOnly"]]
   ],
+  "Release and configuration": [
+    ["nodePool.release.image", "Release image", "string", "Overrides the parent image."],
+    ["nodePool.config", "Configuration ConfigMaps", "references", "Comma-separated existing ConfigMap names."],
+    ["nodePool.tuningConfig", "Tuning ConfigMaps", "references", "Comma-separated existing ConfigMap names."]
+  ],
   "Worker instances": [
     ["nodePool.platform.aws.instanceType", "Instance type", "text", "", "edit"],
     ["nodePool.platform.aws.instanceProfile", "Instance profile", "text", "", "edit"],
@@ -96,7 +143,15 @@ function set(object, key, value) {
 
 export function format(value, type) {
   if (value == null || type === "pem") return "";
-  if (type === "certificates") return JSON.stringify(value, null, 2);
+  if (type === "date") return new Date(value).toISOString().slice(0, 19);
+  if (type === "karpenter") return value.provisionerConfig?.karpenter?.aws?.roleARN || "";
+  if (type === "references") return value.map(v => v.name).join(", ");
+  if (type === "properties") {
+    const {zero_egress, ...other} = value;
+    return format(other, "map");
+  }
+  if (type === "routes") return value.map(v => [v.name, v.hostname, v.servingCertKeyPairSecret?.name].filter(Boolean).join(" ")).join("\n");
+  if (["array","object","certificates"].includes(type)) return JSON.stringify(value, null, 2);
   if (type === "imports") return value.map(v => v.domainName + (v.insecure ? " insecure" : "")).join("\n");
   if (type === "list") return value.join(", ");
   if (type === "ids") return value.every(v => v.id && !v.filters) ? value.map(v => v.id).join(", ") : JSON.stringify(value);
@@ -107,6 +162,35 @@ export function format(value, type) {
 
 export function parse(value, type) {
   const lines = value.split("\n").map(v => v.trim()).filter(Boolean);
+  if (type === "date") return value ? new Date(value + "Z").toISOString() : null;
+  if (type === "signed") {
+    if (!/^-?\d+$/.test(value) || Number(value) < -2147483648 || Number(value) > 2147483647) throw new Error("Use a signed integer.");
+    return Number(value);
+  }
+  if (type === "percent") {
+    const n = parse(value, "integer");
+    if (n > 100) throw new Error("Use a percentage from 0 to 100.");
+    return n;
+  }
+  if (type === "references") return parse(value, "list").map(name => ({name}));
+  if (type === "karpenter") return {provisionerConfig:{name:"Karpenter", karpenter:{platform:"AWS", aws:{roleARN:value}}}};
+  if (type === "properties") {
+    const properties = parse(value, "map");
+    if (Object.hasOwn(properties, "zero_egress")) throw new Error("Use the create-only Zero egress option.");
+    return properties;
+  }
+  if (type === "routes") return lines.map(line => {
+    const [name, hostname, secret, extra] = line.split(/\s+/);
+    if (!["console","downloads"].includes(name) || !hostname || extra) throw new Error("Enter a component, hostname and optional Secret name.");
+    const route = {name, hostname, namespace: "openshift-console"};
+    if (secret) route.servingCertKeyPairSecret = {name:secret};
+    return route;
+  });
+  if (type === "array" || type === "object") {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) !== (type === "array")) throw new Error("Enter a JSON " + type + ".");
+    return parsed;
+  }
   if (type === "pem") {
     if (value === "CLEAR") return "";
     if (!value.startsWith("-----BEGIN CERTIFICATE-----") || value.includes("PRIVATE KEY")) throw new Error("Provide PEM certificates only.");
@@ -186,8 +270,8 @@ export function parse(value, type) {
 export function validateRegistries(spec, existing) {
   const sources = {...at(existing, registry.slice(0, -1)), ...at(spec, registry.slice(0, -1))};
   const {allowedRegistries: allow = [], blockedRegistries: block = []} = sources;
-  if (allow.length && block.length) throw new Error("Use either allowed or blocked registries.");
-  if (allow.length && requiredRegistries.some(r => !allow.includes(r))) throw new Error("Include all required platform registries in the allowlist.");
+  if (allow?.length && block?.length) throw new Error("Use either allowed or blocked registries.");
+  if (allow?.length && requiredRegistries.some(r => !allow.includes(r))) throw new Error("Include all required platform registries in the allowlist.");
 }
 
 export function settings(container, path, current) {
@@ -199,15 +283,33 @@ export function settings(container, path, current) {
     const summary = document.createElement("summary");
     summary.textContent = title;
     section.append(summary);
-    for (const [key, label, type, hint, mode] of fields) {
+    for (const [key, label, type, hint, mode, gate] of fields) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
       const wrap = document.createElement("label");
       const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
-      const multiline = ["map","taints","list","imports","pem","certificates"].includes(type);
+      const multiline = ["map","taints","list","imports","pem","certificates","routes","properties","array","object"].includes(type);
       const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
       if (options) {
-        input.add(new Option("Default", ""));
-        for (const v of options) input.add(new Option(type === "bool" ? (v === "true" ? "Enabled" : "Disabled") : v, v));
+        // JSON null cannot reset a non-pointer Go boolean.
+        if (!current || !["disableUpgrades", clusterAWS + "multiArch"].includes(key)) {
+          input.add(new Option("Default", ""));
+        } else {
+          input.add(new Option("Disabled", "false"));
+        }
+        for (const v of options) {
+          if (v !== input.value) input.add(new Option(type === "bool" ? (v === "true" ? "Enabled" : "Disabled") : v, v));
+        }
+      }
+      if (gate) {
+        input.dataset.gate = gate;
+        input.disabled = true;
+        const note = document.createElement("small");
+        note.textContent = "Requires an explicit " + gate + " grant.";
+        wrap.append(note);
+      }
+      if (type === "date") {
+        input.type = "datetime-local";
+        input.step = "1";
       }
       input.spellcheck = false;
       input.dataset.field = key;
@@ -215,26 +317,56 @@ export function settings(container, path, current) {
       const stored = at(current?.spec, key);
       const initial = format(stored, type);
       if (options && initial && !options.includes(initial)) input.add(new Option(initial, initial));
-      input.value = initial;
+      input.value = initial || input.value;
       if (key === "channel") input.setAttribute("list", "channels");
-      wrap.append(label, input);
+      wrap.prepend(label, input);
       if (hint) {
         const small = document.createElement("small");
         small.textContent = hint;
         wrap.append(small);
       }
       section.append(wrap);
-      controls.push({key, label, type, initial, input});
+      // Read back the browser-normalized value (notably for datetime-local).
+      controls.push({key, label, type, initial:input.value, input});
     }
     if (section.childElementCount > 1) container.append(section);
   }
-  if (current && path === "clusters") container.lastChild.open = true;
+  if (current && path === "clusters") container.firstChild.open = true;
+  if (container.childElementCount > 1) {
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = "Find a setting";
+    search.setAttribute("aria-label", search.placeholder);
+    search.oninput = event => {
+      event.stopPropagation();
+      const query = search.value.toLowerCase().trim();
+      for (const section of container.querySelectorAll("details")) {
+        const title = section.querySelector("summary").textContent.toLowerCase();
+        for (const label of section.querySelectorAll("label")) {
+          const key = label.querySelector("[data-field]").dataset.field;
+          label.hidden = ![title, label.textContent, key].some(text => text.toLowerCase().includes(query));
+        }
+        section.hidden = !section.querySelector("label:not([hidden])");
+        section.open = !!query && !section.hidden;
+      }
+    };
+    container.prepend(search);
+  }
 
   return spec => {
     for (const {key, label, type, initial, input} of controls) {
-      if (initial === input.value) continue;
+      if (input.disabled || initial === input.value) continue;
       try {
-        set(spec, key, parse(input.value.trim(), type));
+        let value = parse(input.value.trim(), type);
+        if (type === "properties" || type === "certificates" || type === "object") {
+          const previous = at(current?.spec, key) || {};
+          if (value && Object.keys(previous).some(k => !(type === "properties" && k === "zero_egress") && !Object.hasOwn(value, k))) {
+            throw new Error("Omitting keys cannot remove them from this merged object.");
+          }
+          if (value) value = Object.fromEntries(Object.entries(value).filter(([k,v]) => previous[k] !== v));
+        }
+        if (key === clusterAWS + "rolesRef") value = {...at(spec, key), ...value};
+        set(spec, key, value);
       } catch (e) {
         throw new Error(label + " · " + e.message);
       }

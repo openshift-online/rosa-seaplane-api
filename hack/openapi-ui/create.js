@@ -62,7 +62,7 @@ export function validatePool(spec, existing = {}) {
   if (replicas != null && !valid(replicas)) throw new Error("Replicas must be a non-negative integer.");
   if (autoScaling != null) {
     if (replicas != null) throw new Error("Choose either autoscaling or fixed replicas. Clear the other mode with null.");
-    const {min, max} = autoScaling;
+    const {min, max} = {...existing.nodePool?.autoScaling, ...autoScaling};
     if (!valid(min) || !valid(max) || max < 1 || min > max) throw new Error("Use 0 ≤ minimum ≤ maximum and a maximum of at least 1.");
   }
   const aws = pool?.platform?.aws;
@@ -101,6 +101,7 @@ export function validateBody(path, text, cluster) {
   }
   if (path === "clusters") {
     validateRegistries(spec);
+    if (spec.pinVersion && spec.hostedCluster?.release?.image) throw new Error("Choose either a version pin or an install image.");
     const {networking, capabilities} = spec.hostedCluster || {};
     if (networking?.allocateNodeCIDRs === "Enabled" && networking.networkType !== "Other") {
       throw new Error("Node CIDR allocation requires network type Other.");
@@ -127,6 +128,17 @@ export function validateBody(path, text, cluster) {
     throw new Error("Set spec.type to managed or unmanaged.");
   }
   return name;
+}
+
+export function checkEdit(spec) {
+  const hc = spec.hostedCluster;
+  const pool = spec.nodePool;
+  const immutable = [spec.dnsReservationId, spec.oidcConfigId, spec.properties?.zero_egress,
+    hc?.networking, hc?.dns, hc?.capabilities, hc?.etcd, hc?.platform?.type, hc?.release,
+    spec.ec2InstanceMetadataHttpTokens, pool?.platform?.type, pool?.platform?.aws?.imageType,
+    pool?.platform?.aws?.rootVolume, pool?.clusterName];
+  if (immutable.some(v => v !== undefined)) throw new Error("Remove install-only fields from the patch.");
+  if (spec.additionalTrustBundle === "REDACTED") throw new Error("Omit the redacted trust bundle to preserve it.");
 }
 
 export function mirrorDraft(fields, existing) {
@@ -219,7 +231,37 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     error.scrollIntoView({block: "nearest"});
   }
 
+  async function grants(signal) {
+    const status = $("#gate-status");
+    status.textContent = "Checking account grants…";
+    try {
+      const {spec} = await api("feature_gate", {signal});
+      if (signal.aborted) return;
+      status.textContent = "Feature set · " + (spec.featureSet || "Default");
+      for (const input of dialog.querySelectorAll("[data-gate]")) {
+        const granted = spec.featureGates?.[input.dataset.gate] === true;
+        input.disabled = !granted;
+        if (granted) input.nextElementSibling.textContent = "Account granted. The regional API must also allow test controls.";
+      }
+    } catch {
+      if (!signal.aborted) status.textContent = "Account grants unavailable. Restricted upgrade controls are disabled.";
+    }
+  }
+
   async function choices(signal) {
+    if (current) {
+      try {
+        const cluster = await api(endpoint, {signal});
+        if (signal.aborted) return;
+        const eligible = Object.entries(cluster.status?.eligibleChannels || {});
+        for (const [name, version] of eligible) $("#channels").append(new Option(version, name));
+        $("#lookup-status").textContent = eligible.length ? "Eligible channels · " + eligible.map(([k,v]) => k + " (" + v + ")").join(", ") :
+          "No eligible channel changes reported.";
+      } catch {
+        if (!signal.aborted) $("#lookup-status").textContent = "Could not load eligible channels.";
+      }
+      return;
+    }
     const [channels, configs, reservations] = await Promise.allSettled([
       api("channels", {signal}), collection("oidc_configs", signal), collection("dns_reservations", signal)
     ]);
@@ -270,6 +312,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
         const changes = patchChanges(current.spec, draft);
         if (path === "nodepools") validatePool(draft.spec, current.spec);
         if (path === "clusters") validateRegistries(draft.spec, current.spec);
+        checkEdit(draft.spec);
         reviewed = {text, name: current.metadata.name, changes};
       } else {
         reviewed = {text, name: validateBody(path, text, cluster)};
@@ -370,11 +413,13 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     form.scrollTop = 0;
     form.elements.subnet.value = parent?.spec?.hostedCluster?.platform?.aws?.cloudProviderConfig?.subnet?.id || "";
     lookups = new AbortController();
+    $("#lookup-status").textContent = $("#gate-status").textContent = "";
     if (path === "clusters") {
       $("#channels").replaceChildren();
       $("#issuers").replaceChildren();
       $("#reservations").replaceChildren();
-      $("#lookup-status").textContent = "Loading channels and OIDC configs…";
+      $("#lookup-status").textContent = current ? "Loading eligible channels…" : "Loading channels, OIDC configs and DNS reservations…";
+      grants(lookups.signal);
       choices(lookups.signal);
     }
     display();

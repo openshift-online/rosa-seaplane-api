@@ -119,7 +119,7 @@ h2 { font-size: 18px; color: var(--ink); }
 #pool-actions { text-align: right; margin-bottom: 14px; }
 #created:not([hidden]), .draft-actions, #create footer { display: flex; align-items: center; gap: 10px; }
 #created { margin-bottom: 16px; padding: 12px 18px; background: #e4f6ed; border-left: 3px solid #19754e; overflow-wrap: anywhere; }
-#created button { margin-left: auto; }
+#created button { flex-shrink: 0; margin-left: auto; }
 #create { width: min(940px, 96vw); max-height: 92dvh; padding: 0; border: 0; border-radius: 12px; color: var(--ink); box-shadow: 0 16px 70px #15243b38; }
 #create::backdrop { background: #101d2f80; }
 #create header, #create footer { padding: 18px 24px; }
@@ -168,7 +168,7 @@ h2 { font-size: 18px; color: var(--ink); }
 #edit-actions { text-align: right; margin-bottom: 14px; }
 #settings details { border-top: 1px solid var(--line); padding-block: 12px; }
 #settings summary { font-weight: 600; cursor: pointer; color: var(--blue); }
-#settings label { display: block; margin-top: 12px; }
+#settings label:not([hidden]) { display: block; margin-top: 12px; }
 #settings small { display: block; margin-top: 4px; }
 #patch-review .scroll { max-height: 24vh; }
 #create:has(#patch-review:not([hidden])) #body { min-height: 24vh; }
@@ -180,3 +180,17 @@ h2 { font-size: 18px; color: var(--ink); }
 .wrap .danger { color: #a12121; border-color: #d59292; }
 .wrap .danger:hover { color: white; background: #ad2626; }
 #create .danger { background: #ad2626; color: white; }
+#gate-status:empty { display: none; }
+#settings :disabled { opacity: .7; background: #e9edf2; }
+#settings label:has(:disabled) { color: var(--muted); }
+.configuration h2 { margin: 20px 0 12px; }
+#settings input[type=search] { margin: 0 0 10px; }
+.compare tr[data-kind=Match] td { background: white; }
+.compare tr[data-kind=Match] td:first-child::before { content: "✓ "; color: #19754e; }
+.compare th { border-bottom: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .compare table { min-width: 0; }
+  .compare :is(th,td) { min-width: 0; padding: 10px 6px; font-size: 12px; }
+  .compare th { white-space: normal; }
+  .compare td:first-child, .compare td:nth-last-child(2) { min-width: 0; }
+}

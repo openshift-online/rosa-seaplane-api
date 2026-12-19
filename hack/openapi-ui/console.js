@@ -1,4 +1,4 @@
-import {differences, requestedSpec} from "./changes.js";
+import {renderedChanges} from "./changes.js";
 import {setupCreate} from "./create.js";
 
 const $ = selector => document.querySelector(selector);
@@ -125,6 +125,24 @@ function nodePools(pools, base) {
   }));
 }
 
+async function configuration(resource, pool, signal) {
+  if (pool) return rawJSON(resource.spec);
+  const [detail, gates] = await Promise.allSettled([
+    api("clusters/" + encodeURIComponent(resource.metadata.name), {signal}), api("feature_gate", {signal})
+  ]);
+  const available = detail.value?.status?.eligibleChannels || {};
+  const cfg = gates.value?.spec;
+  const summary = facts([
+    ["Release channel", resource.spec.channel],
+    ["Eligible channels", detail.status === "rejected" ? "Unavailable" :
+      Object.entries(available).map(([name, version]) => name + " (" + version + ")").join(", ") || "None reported"],
+    ["Account feature set", cfg ? cfg.featureSet || "Default" : "Unavailable"],
+    ["Explicit overrides", cfg ? Object.entries(cfg.featureGates || {}).map(([key, enabled]) =>
+      key + " " + (enabled ? "on" : "off")).join(", ") || "None" : "Unavailable"]
+  ]);
+  return el("div", "configuration", summary, el("h2", "", "Saved configuration"), rawJSON(resource.spec));
+}
+
 async function mirrors(cluster, signal) {
   const path = "clusters/" + encodeURIComponent(cluster.metadata.name) + "/image_mirrors";
   const {items} = await api(path, {signal});
@@ -165,10 +183,12 @@ function rawJSON(cluster) {
 function comparison(rows, headings) {
   const cell = value => value === undefined ? "—" : el("code", "", JSON.stringify(value));
   if (!rows.length) return el("p", "notice", "No differences.");
-  return table(["Field", ...headings], rows.map(r => [el("code", "", r.path), cell(r.before), cell(r.after)]));
+  const result = table(["Field", ...headings], rows.map(r => [el("code", "", r.path), cell(r.before), cell(r.after)]));
+  result.querySelectorAll("tbody tr").forEach((row, i) => { row.dataset.kind = rows[i].kind; });
+  return result;
 }
 
-async function renderedView(resource, pool, signal) {
+async function renderedView(resource, pool, signal, cluster) {
   const path = pool ? "renderednodepools" : "renderedhostedclusters";
   let snapshot;
   try {
@@ -178,14 +198,27 @@ async function renderedView(resource, pool, signal) {
     return el("p", "panel notice", "No rendered snapshot available. It may still be pending. Refresh to check again.");
   }
   if (!snapshot.spec) throw new Error("Missing spec in the rendered snapshot.");
-  const requested = requestedSpec(resource, snapshot.spec, pool);
-  const rows = differences(requested, snapshot.spec);
-  const info = el("div", "aggregate", el("h2", "", "Spec differences"), el("span", "count", rows.length),
-    "Operator defaults and overrides are included. Snapshots can lag behind the saved request.");
+  const rows = renderedChanges(resource, snapshot, pool, cluster);
+  const changes = rows.filter(row => row.kind !== "Match");
+  const count = el("span", "count", changes.length);
+  const mode = el("select", "");
+  mode.setAttribute("aria-label", "Compare fields");
+  mode.add(new Option("Differences only", "changes"));
+  mode.add(new Option("All fields", "all"));
+  mode.value = $("#content .compare select")?.value || "changes";
+  const list = el("div", "");
+  mode.onchange = () => {
+    const shown = mode.value === "all" ? rows : changes;
+    count.textContent = shown.length;
+    list.replaceChildren(comparison(shown, ["Requested", "Rendered"]));
+  };
+  mode.onchange();
+  const info = el("div", "aggregate", el("h2", "", "Spec comparison"), count, mode,
+    "Includes operator defaults and overrides. Snapshots can lag behind the saved request.");
   const columns = el("div", "pair",
     el("section", "", el("h2", "", "Saved Seaplane resource"), rawJSON(resource)),
     el("section", "", el("h2", "", "Rendered " + (pool ? "NodePool" : "HostedCluster")), rawJSON(snapshot)));
-  return el("div", "compare", el("div", "panel", info, comparison(rows, ["Requested", "Rendered"])), columns);
+  return el("div", "compare", el("div", "panel", info, list), columns);
 }
 
 async function api(path, {query = "", signal, body, method = body === undefined ? "GET" : "POST"} = {}) {
@@ -303,9 +336,11 @@ async function render(signal) {
   } else if (active === "mirrors") {
     view = await mirrors(cluster, signal);
   } else if (active === "rendered") {
-    view = await renderedView(resource, pool, signal);
-  } else if (active === "configuration" || active === "json") {
-    view = rawJSON(active === "configuration" ? spec : resource);
+    view = await renderedView(resource, pool, signal, cluster);
+  } else if (active === "configuration") {
+    view = await configuration(resource, pool, signal);
+  } else if (active === "json") {
+    view = rawJSON(resource);
   } else {
     view = el("div", "panel", active === "conditions" ? conditions(status) : preflight(status));
   }

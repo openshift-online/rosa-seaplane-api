@@ -1,7 +1,7 @@
-// Run with node --test create.test.mjs (Node 22.7+).
+// Run with node --test *.test.mjs (Node 22.7+).
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildBody, validateBody} from "./create.js";
+import {buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool} from "./create.js";
 
 const target = {account: "123456789012", region: "us-east-1"};
 const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
@@ -58,7 +58,6 @@ test("reject malformed JSON, invalid names and pasted server state before review
   }
 });
 
-import {scaling, validatePool} from "./create.js";
 test("scale to zero and explicitly clear the previous mode only when switching", () => {
   const auto = {scaling: "auto", min: "0", max: "3"};
   const old = {replicas: 2};
@@ -79,7 +78,6 @@ test("guard worker disk size and conflicting placement requests", () => {
   check({placement: {marketType: "Spot", spot: {maxPrice: "0.30"}}});
 });
 
-import {mirrorDraft, reviewMirror} from "./create.js";
 test("image mirrors create, then PATCH only the replaceable destinations", () => {
   const fields = {name:"corp", source:"corp.test/base", mirrors:"mirror.test/base"};
   const created = mirrorDraft(fields);
@@ -89,4 +87,17 @@ test("image mirrors create, then PATCH only the replaceable destinations", () =>
   assert.equal(reviewMirror(JSON.stringify(edit), created).changes[0].path, "mirrors");
   assert.throws(() => reviewMirror(JSON.stringify(created), created));
   assert.throws(() => reviewMirror('{"mirrors":[]}', created));
+});
+
+test("reject immutable fields and redacted trust placeholders in pasted edits", () => {
+  for (const spec of [{dnsReservationId:null}, {hostedCluster:{networking:{}}}, {properties:{zero_egress:"true"}},
+    {additionalTrustBundle:"REDACTED"}, {nodePool:{platform:{aws:{imageType:"Windows"}}}}]) {
+    assert.throws(() => checkEdit(spec));
+  }
+  checkEdit({nodePool:{replicas:0}});
+});
+test("validate autoscaling patches against unchanged bounds", () => {
+  const current = {nodePool: {autoScaling:{min:1, max:5}}};
+  validatePool({nodePool:{autoScaling:{max:7}}}, current);
+  assert.throws(() => validatePool({nodePool:{autoScaling:{min:6}}}, current));
 });

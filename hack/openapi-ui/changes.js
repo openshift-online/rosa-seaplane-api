@@ -1,10 +1,12 @@
 // Treat lists as a single value. Object keys and map entries have no ordering.
-export function differences(before, after, {partial = false} = {}) {
+export function differences(before, after, {partial = false, matches = false} = {}) {
   const rows = [];
   const object = v => v && typeof v === "object" && !Array.isArray(v);
   function visit(a, b, path) {
-    if (a === b) return;
-    if (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b)) return;
+    if (a === b || (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b))) {
+      if (matches) rows.push({path, before:a, after:b, kind:"Match"});
+      return;
+    }
     if ((object(a) || a === undefined) && (object(b) || b === undefined)) {
       const keys = new Set([...Object.keys(b || {}), ...Object.keys(a || {})]);
       if (!keys.size && object(a) && object(b)) return;
@@ -31,8 +33,9 @@ export function requestedSpec(resource, rendered, pool) {
   const value = structuredClone(pool ? spec.nodePool : spec.hostedCluster) || {};
   if (pool) {
     if (spec.labels) value.nodeLabels = spec.labels;
+    else delete value.nodeLabels;
     const management = value.management ??= {};
-    if (spec.autoRepair != null) management.autoRepair = spec.autoRepair;
+    management.autoRepair = spec.autoRepair ?? true;
     if (spec.maxSurge != null || spec.maxUnavailable != null) {
       const budget = rendered.management?.upgradeType === "InPlace" ?
         management.inPlace ??= {} : (management.replace ??= {}).rollingUpdate ??= {};
@@ -43,7 +46,25 @@ export function requestedSpec(resource, rendered, pool) {
   return value;
 }
 
-// MergeSpecJSON replaces these two maps in full. Other objects merge by key.
+// AWS renders a list of tags. Compare by key so that inherited tags, customer
+// overrides and system additions are visible separately, regardless of order.
+export function renderedChanges(resource, snapshot, pool, cluster) {
+  const requested = requestedSpec(resource, snapshot.spec, pool);
+  const rendered = structuredClone(snapshot.spec);
+  const aws = requested.platform?.aws;
+  const actual = rendered.platform?.aws;
+  if (aws) {
+    const tags = {...(pool && cluster?.spec.tags), ...resource.spec.tags};
+    if (Object.keys(tags).length) aws.resourceTags = tags;
+    else delete aws.resourceTags;
+  }
+  if (Array.isArray(actual?.resourceTags)) {
+    actual.resourceTags = Object.fromEntries(actual.resourceTags.map(tag => [tag.key, tag.value]));
+  }
+  return differences(requested, rendered, {matches:true});
+}
+
+// MergeSpecJSON replaces labels and tags in full. Other objects merge by key.
 // Only compare supplied fields, including deletions in the replacement maps.
 export function patchChanges(existing, draft) {
   if (!draft?.spec || typeof draft.spec !== "object" || Array.isArray(draft.spec) ||
