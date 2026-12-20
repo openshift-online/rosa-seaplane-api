@@ -200,6 +200,13 @@ func TestGuidedPrivateSubnetsAndStack(t *testing.T) {
 	if err != nil || !slices.Contains(result.args, "ClusterName=demo") || !slices.Contains(result.args, "Name=demo-net") {
 		t.Fatalf("%v %v", result, err)
 	}
+	for _, id := range []string{"", "old-stack"} {
+		selected := in
+		selected.Existing, selected.StackID = true, id
+		if got, err := env.inspect(t.Context(), selected); err == nil || got.Ready || got.args != nil {
+			t.Fatal("a missing discovered stack must never fall back to creation", got, err)
+		}
+	}
 	data["DescribeStacks"] = `<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackStatus>CREATE_IN_PROGRESS</StackStatus></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`
 	result, err = env.inspect(t.Context(), in)
 	if err != nil || result.Ready || result.args != nil {

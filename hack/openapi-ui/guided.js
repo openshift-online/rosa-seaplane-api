@@ -13,8 +13,11 @@ export const steps = [
 export function selection(draft) {
   const step=steps[draft.index][0];
   const v=draft.values;
-  return {step,...resources(draft),
-    existing:(step==="oidc" && v.issuerMode==="existing") || (step==="roles" && v.roleMode==="existing")};
+  const input={step,...resources(draft),
+    existing:(step==="oidc" && v.issuerMode==="existing") || (step==="roles" && v.roleMode==="existing") ||
+      (step==="network" && v.networkMode==="stack")};
+  if (step==="oidc" && v.issuerMode==="existing" && v.issuerUID) input.oidcUID=v.issuerUID;
+  return input;
 }
 
 export function complete(draft, result) {
@@ -22,8 +25,8 @@ export function complete(draft, result) {
   const {index, values:v} = draft;
   if (index === 1) {
     v.newOIDC ||= v.name.slice(0,10) + "-oidc";
-    v.prefix ||= v.name;
-    v.stack ||= v.name + "-vpc";
+    if (v.roleMode==="new") v.prefix ||= v.name;
+    if (v.networkMode==="new") v.stack ||= v.name + "-vpc";
   }
   const {message,details,uid,vpc,subnet,zone} = result;
   draft.done[index] = {ready:true,message,details,uid,vpc,subnet,zone};
@@ -98,7 +101,7 @@ export function prepare(draft, useLabel="Create cluster") {
     const v=draft.values;
     for (const [id,hidden] of Object.entries({
       "issuer-new":v.issuerMode!=="new","issuer-existing":v.issuerMode!=="existing",
-      "stack-new":v.networkMode!=="new","vpc-existing":v.networkMode!=="existing"
+      "stack-new":v.networkMode!=="new","stack-existing":v.networkMode!=="stack","vpc-existing":v.networkMode!=="existing"
     })) $("#"+id).hidden=hidden;
     for (const f of form.querySelectorAll("input,select")) f.disabled=!!f.closest("[hidden]");
   }
@@ -134,8 +137,15 @@ export function prepare(draft, useLabel="Create cluster") {
       if (signal.aborted) return;
       const configs=items.filter(c=>c.spec?.type==="managed" && c.metadata?.uid && !c.metadata.deletionTimestamp &&
         !c.metadata.labels?.["seaplane.io/claimed-by-cluster-uid"] && c.status?.phase!=="Error");
-      choices(field("existingOIDC"),"Choose a managed issuer",configs.map(c=>[c.metadata.name,c.metadata.name]),v.existingOIDC);
-      v.existingOIDC=field("existingOIDC").value;
+      const select=field("existingOIDC");
+      choices(select,"Choose a managed issuer",configs.map(c=>[c.metadata.name,c.metadata.name]),v.existingOIDC);
+      configs.forEach((c,i)=>select.options[i+1].dataset.uid=c.metadata.uid);
+      if (v.issuerUID && select.selectedOptions[0]?.dataset.uid!==v.issuerUID) {
+        select.value="";
+        hint.textContent="The selected issuer changed or is no longer available. Choose an issuer again.";
+      }
+      v.existingOIDC=select.value;
+      v.issuerUID=select.selectedOptions[0]?.dataset.uid || "";
       if (!configs.length) hint.textContent="No unclaimed managed configs found. You can create one here.";
     }
     if (step==="roles" && v.roleMode==="existing") {
@@ -144,6 +154,18 @@ export function prepare(draft, useLabel="Create cluster") {
       const usable=prefixes.filter(p=>!p.includes("/"));
       $("#prefix-options").replaceChildren(...usable.map(p=>new Option(p,p)));
       if (!usable.length) hint.textContent="No complete role sets without IAM paths were found. Create a new set or enter a known prefix.";
+    }
+    if (step==="network" && v.networkMode==="stack") {
+      const items=await local("aws/network-stacks",null,signal);
+      if (signal.aborted) return;
+      const stacks=items.filter(s=>["CREATE_COMPLETE","UPDATE_COMPLETE"].includes(s.status));
+      const select=field("stackID");
+      choices(select,"Choose an HCP stack",stacks.map(s=>[s.name+" · "+s.internal+".hypershift.local · "+s.vpc,s.id]),v.stackID);
+      stacks.forEach((s,i)=>select.options[i+1].dataset.name=s.name);
+      if (v.stackID && !select.value) hint.textContent="The selected stack changed or is unavailable. Choose a stack again.";
+      else if (!stacks.length) hint.textContent="No complete HCP stacks found.";
+      v.stackID=select.value;
+      v.stack=select.selectedOptions[0]?.dataset.name || "";
     }
     if (step==="network" && v.networkMode==="existing") {
       const items=await local("aws/vpcs",null,signal);
@@ -289,6 +311,7 @@ export function prepare(draft, useLabel="Create cluster") {
     for (const block of form.querySelectorAll("[data-step]")) block.hidden=block.dataset.step!==step;
     for (const f of form.querySelectorAll("[name]")) f.value=v[f.name] || "";
     if (step==="oidc" && v.existingOIDC) choices(field("existingOIDC"),"",[[v.existingOIDC,v.existingOIDC]],v.existingOIDC);
+    if (step==="network" && v.stackID) choices(field("stackID"),"",[[v.stack,v.stackID]],v.stackID);
     modes();
     progress();
     invalidate();
@@ -335,7 +358,12 @@ export function prepare(draft, useLabel="Create cluster") {
       subnets(view.signal);
     }
     if (f.name==="roleMode") draft.values.prefix=f.value==="new"?draft.values.name:"";
-    if (f.name==="networkMode") draft.values.vpc=draft.values.subnet="";
+    if (f.name==="existingOIDC") draft.values.issuerUID=f.selectedOptions[0]?.dataset.uid || "";
+    if (f.name==="stackID") draft.values.stack=f.selectedOptions[0]?.dataset.name || "";
+    if (f.name==="networkMode") {
+      draft.values.vpc=draft.values.subnet=draft.values.stackID="";
+      draft.values.stack=f.value==="new"?draft.values.name+"-vpc":"";
+    }
     invalidate();
     save();
     if (f.name.endsWith("Mode")) show(draft.index,false);

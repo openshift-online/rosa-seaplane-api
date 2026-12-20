@@ -47,7 +47,11 @@
               <p class="hint">We check the seven operator roles, their trust principals, the worker role and its instance profile. Use the root IAM path. A partial set blocks creation.</p>
             </div>
             <div data-step="network" hidden>
-              <label>Network<select name="networkMode"><option value="new">Create an HCP network</option><option value="existing">Use an existing VPC</option></select></label>
+              <label>Network<select name="networkMode"><option value="new">Create an HCP network</option><option value="stack">Use an existing HCP stack</option><option value="existing">Use an existing VPC</option></select></label>
+              <div id="stack-existing">
+                <label>HCP stack<select name="stackID" required></select></label>
+                <p class="hint">The private zone must match your configuration name. We verify the stack ID and check its first private subnet.</p>
+              </div>
               <div id="stack-new">
                 <label>CloudFormation stack name<input name="stack" maxlength="128" required></label>
                 <p class="hint">One availability zone and one NAT gateway. The private hosted zone requires the internal cluster name <strong id="zone-binding"></strong>. The VPC uses 10.0.0.0/16. AWS charges apply.</p>

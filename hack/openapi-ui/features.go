@@ -22,11 +22,14 @@ const (
 
 var featureGroups = []featureGroup{
 	{"Workflows", []feature{
-		{"infrastructure", "Infrastructure configurations", implemented, "Inspect, verify and reuse named configurations.",
-			"Open Infrastructure and select a name to see its OIDC issuer, roles, network and history. Configurations are local to this browser, endpoint, region, AWS profile and account. Ready reflects the last successful check. Verify checks the issuer first. A claimed issuer shows In use and stops verification. Otherwise the console checks AWS roles and networking. Resume setup continues a draft. Forget removes only the local record. Copy the history first if you need it for cleanup.",
+		{"infrastructure", "Infrastructure configurations", implemented, "Discover live cluster resources and resume saved setups.",
+			"Open Infrastructure or choose Refresh to read clusters, issuers and AWS resources, even in a fresh browser. Select a name to inspect the references and any saved history. In use indicates a visible cluster or claimed issuer. Ready reflects the last successful check. Verify rechecks completed saved setups without a known owner, stopping if the issuer is claimed. Missing permissions can leave status Unknown. Forget saved setup removes the local selections and history. Live resources remain visible.",
+			""},
+		{"individual-resources", "Individual resources", implemented, "Find issuers, role sets, profiles and HCP networks.",
+			"Choose Use in setup for eligible issuers, role sets and networks. Inspect AWS providers and worker profiles separately. Review suggestion can pair an unclaimed issuer with seven roles trusting the same provider. A private zone matching the role prefix is only a network suggestion. Confirm each step before use. As a temporary workaround, the console queries IAM, EC2 and CloudFormation directly with the selected AWS profile. IAM is account-wide. Resources without visible clusters can still be in use.",
 			""},
 		{"guided-create", "Prepare infrastructure", implemented, "Create or reuse prerequisites one ROSA command at a time.",
-			"Choose Prepare infrastructure from Infrastructure or Clusters, or start within Create cluster. Build the pinned CLI with make openapi-ui-rosa in rosa-seaplane-api to run creation commands. Check your AWS caller and name the configuration. Prepare the managed issuer and AWS provider, IAM roles, worker profile and private network. A new stack’s private zone must match the cluster’s internal name. Review each command. Refresh after failures to find partially created resources. The summary opens the standard cluster form.",
+			"Choose Prepare infrastructure from Infrastructure or Clusters, or start within Create cluster. Build the pinned CLI with make openapi-ui-rosa in rosa-seaplane-api to run creation commands. Check your AWS caller and name the configuration. Prepare the managed issuer and AWS provider, IAM roles, worker profile and private network. New and existing HCP stacks require a private zone matching the cluster’s internal name. Review each command. Refresh after failures to find partially created resources. The summary opens the standard cluster form.",
 			""},
 		{"cluster-inventory", "Cluster inventory", implemented, "Search by name, filter by phase and refresh.",
 			"Open Clusters to see versions, release channels, preflight results and ages. Use the phase filter together with a name search. Refresh manually or choose a 15, 30 or 60 second interval. The list requires ListClusters.",

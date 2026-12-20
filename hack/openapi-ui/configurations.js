@@ -10,7 +10,7 @@ export function newDraft(name="") {
 export function resources(draft) {
   const {values:v,done}=draft;
   return {name:v.name,oidc:v.issuerMode==="new"?v.newOIDC:v.existingOIDC,oidcUID:done[2]?.uid || "",
-    prefix:v.prefix,stack:v.networkMode==="new"?v.stack:"",stackID:done[4]?.uid || "",
+    prefix:v.prefix,stack:v.networkMode==="existing"?"":v.stack,stackID:done[4]?.uid || (v.networkMode==="stack"?v.stackID:"") || "",
     vpc:done[4]?.vpc || v.vpc,subnet:done[4]?.subnet || v.subnet};
 }
 

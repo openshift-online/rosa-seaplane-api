@@ -64,12 +64,22 @@
     {{if eq .Path "/infrastructure"}}
     <div class="toolbar">
       <div class="heading"><h1>Infrastructure</h1><span id="infra-count" class="count"></span></div>
-      <button class="primary" id="prepare">Prepare infrastructure</button>
+      <div class="heading"><span id="updated" role="status">Discovering resources…</span><button id="discover">Refresh</button><button class="primary" id="prepare">Prepare infrastructure</button></div>
     </div>
-    <p class="infra-note">Configurations are saved in this browser for {{.Profile}} · {{.Region}}. Select a name to inspect its resources. Verify checks them against AWS and Seaplane.</p>
+    <div id="discovery-warning" class="warning" role="status" hidden></div>
     <div id="error" role="alert" hidden></div>
-    <section id="configurations" class="panel" aria-label="Infrastructure configurations"></section>
+    <h2>Infrastructure configurations</h2>
+    <p class="infra-note">Live cluster references and saved setups for {{.Profile}} · {{.Region}}. Select a name to inspect the resources. Review suggested combinations before use.</p>
+    <section id="configurations" class="panel" aria-label="Infrastructure configurations"><p class="notice">Looking up clusters and saved setups…</p></section>
     <section id="inspect" hidden aria-label="Configuration details"></section>
+    <section id="individual" aria-labelledby="individual-title">
+      <h2 id="individual-title">Individual resources</h2>
+      <p class="infra-note">Temporary workaround · AWS lookups use your selected profile directly. IAM is account-wide. Resources without a visible cluster may still be in use.</p>
+      <div class="panel">
+        <div id="resource-types" class="heading" role="group" aria-label="Resource type"></div>
+        <div id="resource-table"></div>
+      </div>
+    </section>
     {{else if eq .Path "/"}}
     <a id="back" href="#" hidden>← All clusters</a>
     <div class="toolbar">
