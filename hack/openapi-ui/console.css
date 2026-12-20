@@ -116,8 +116,8 @@ h2 { font-size: 18px; color: var(--ink); }
 
 .wrap .primary { color: white; font-weight: 550; background: var(--blue); border-color: var(--blue); }
 .wrap .primary:hover { background: #004891; border-color: #004891; }
-.wrap .guided-link { background: var(--blue); color: white; font-weight: 550; border-radius: 6px; padding: 8px 13px; line-height: 20px; }
-.wrap .guided-link:hover { background: #004891; text-decoration: none; }
+.wrap .guided-link { border: 1px solid #bfcad6; border-radius: 6px; padding: 7px 12px; line-height: 20px; white-space: nowrap; }
+.wrap .guided-link:hover { background: #f1f6fc; text-decoration: none; }
 #pool-actions { text-align: right; margin-bottom: 14px; }
 #created:not([hidden]), .draft-actions, #create footer { display: flex; align-items: center; gap: 10px; }
 #created { margin-bottom: 16px; padding: 12px 18px; background: #e4f6ed; border-left: 3px solid #19754e; overflow-wrap: anywhere; }
@@ -132,6 +132,9 @@ h2 { font-size: 18px; color: var(--ink); }
 #fields { width: 40%; padding: 22px 24px; overflow: auto; max-height: 55dvh; }
 #fields, #fields fieldset { display: grid; align-content: start; gap: 14px; min-width: 0; }
 #fields fieldset { margin: 0; padding: 0; border: 0; }
+#fields #infra-fields { padding: 12px; gap: 6px; background: #f1f7fe; border-radius: 8px; }
+#fields #infra-fields button { color: var(--blue); padding: 0; border: 0; background: transparent; text-align: left; height: auto; font-size: 13px; }
+#infra-status:empty { display: none; }
 #network legend { padding: 0 0 12px; font-weight: 650; }
 #network .warning { padding: 8px 12px; font-size: 13px; }
 #network .warning strong { display: block; }
