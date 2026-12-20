@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if eq .Path "/guided"}}Guided Create{{else if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else if eq .Path "/account"}}Account{{else if eq .Path "/access"}}Access{{else}}Clusters{{end}} · ROSA Seaplane</title>
+  <title>{{if eq .Path "/infrastructure"}}Infrastructure{{else if eq .Path "/swagger"}}API Explorer{{else if eq .Path "/features"}}Features{{else if eq .Path "/account"}}Account{{else if eq .Path "/access"}}Access{{else}}Clusters{{end}} · ROSA Seaplane</title>
   <link rel="icon" type="image/svg+xml" href="/seaplane.svg">
   {{if eq .Path "/swagger"}}<link rel="stylesheet" href="/assets/swagger-ui.css">{{end}}
   <link rel="stylesheet" href="/console.css">
-  {{if eq .Path "/guided"}}<link rel="stylesheet" href="/guided.css">{{end}}
+  {{if or (eq .Path "/") (eq .Path "/infrastructure")}}<link rel="stylesheet" href="/guided.css">{{end}}
 </head>
 <body>
   <header class="masthead">
@@ -17,7 +17,8 @@
         ROSA Seaplane
       </a>
       <nav aria-label="Main">
-        <a href="/" {{if or (eq .Path "/") (eq .Path "/guided")}}aria-current="page"{{end}}>Clusters</a>
+        <a href="/" {{if eq .Path "/"}}aria-current="page"{{end}}>Clusters</a>
+        <a href="/infrastructure" {{if eq .Path "/infrastructure"}}aria-current="page"{{end}}>Infrastructure</a>
         <a href="/account" {{if eq .Path "/account"}}aria-current="page"{{end}}>Account</a>
         <a href="/access" {{if eq .Path "/access"}}aria-current="page"{{end}}>Access</a>
         <a href="/swagger" {{if eq .Path "/swagger"}}aria-current="page"{{end}}>API Explorer</a>
@@ -37,8 +38,6 @@
   </header>
   {{if eq .Path "/features"}}
   {{template "features.html" .}}
-  {{else if eq .Path "/guided"}}
-  {{template "guided.html" .}}
   {{else if eq .Path "/swagger"}}
   <div class="caller">{{.Target}} · {{.ARN}}</div>
   <main id="swagger-ui"></main>
@@ -61,8 +60,17 @@
     });
   </script>
   {{else}}
-  <main id="console" class="wrap" data-token="{{.Token}}" data-account="{{.Account}}" data-region="{{.Region}}" data-arn="{{.ARN}}" data-endpoint="{{.Target}}">
-    {{if eq .Path "/"}}
+  <main id="console" class="wrap" data-token="{{.Token}}" data-profile="{{.Profile}}" data-account="{{.Account}}" data-region="{{.Region}}" data-arn="{{.ARN}}" data-endpoint="{{.Target}}">
+    {{if eq .Path "/infrastructure"}}
+    <div class="toolbar">
+      <div class="heading"><h1>Infrastructure</h1><span id="infra-count" class="count"></span></div>
+      <button class="primary" id="prepare">Prepare infrastructure</button>
+    </div>
+    <p class="infra-note">Configurations are saved in this browser for {{.Profile}} · {{.Region}}. Select a name to inspect its resources. Verify checks them against AWS and Seaplane.</p>
+    <div id="error" role="alert" hidden></div>
+    <section id="configurations" class="panel" aria-label="Infrastructure configurations"></section>
+    <section id="inspect" hidden aria-label="Configuration details"></section>
+    {{else if eq .Path "/"}}
     <a id="back" href="#" hidden>← All clusters</a>
     <div class="toolbar">
       <div class="heading"><h1>Clusters</h1><span id="summary"></span></div>
@@ -84,10 +92,11 @@
     {{else}}
     <div class="toolbar">
       <div class="heading"><h1>{{if eq .Path "/account"}}Account{{else}}Access{{end}}</h1><span class="target">{{.Account}} · {{.Region}}</span></div>
-      <button id="refresh">Refresh</button>
+      <div class="heading">{{if eq .Path "/account"}}<a href="/infrastructure">Infrastructure →</a>{{end}}<button id="refresh">Refresh</button></div>
     </div>
     <nav id="tabs" aria-label="Sections"></nav>
     {{end}}
+    {{if ne .Path "/infrastructure"}}
     <div id="error" role="alert" hidden></div>
     <div id="created" role="status" hidden>
       <span></span>
@@ -103,8 +112,8 @@
         <select id="phase" aria-label="Filter by phase"><option value="">All phases</option></select>
         <a class="view-api" href="/swagger#/Clusters/listUserClusters">View API ↗</a>
         <button id="new-oidc">Create OIDC config</button>
-        <button id="new-cluster">Create cluster</button>
-        <a class="guided-link" href="/guided">Guided Create</a>
+        <a class="guided-link" href="/infrastructure#prepare">Prepare infrastructure</a>
+        <button id="new-cluster" class="primary">Create cluster</button>
       </div>
       <div id="list"><p class="notice">Loading clusters…</p></div>
     </section>
@@ -130,6 +139,11 @@
       </header>
       <div class="composer">
         <form id="fields" autocomplete="off">
+          <fieldset id="infra-fields" hidden disabled>
+            <label>Infrastructure configuration<select id="infra-choice"><option value="">Enter manually</option></select></label>
+            <button type="button" id="new-infra">+ Prepare new infrastructure</button>
+            <small id="infra-status" role="status"></small>
+          </fieldset>
           <label id="name-field"><span id="name-label"></span><input name="name" required autofocus></label>
           <fieldset id="cluster-fields">
             <label>Channel<input name="channel" list="channels" placeholder="Choose or enter a channel" required></label>
@@ -207,6 +221,7 @@
           <textarea id="body" aria-label="Request JSON" autocomplete="off" spellcheck="false" autocapitalize="off" readonly></textarea>
         </section>
       </div>
+      <div id="custom-infra" class="warning" hidden>Custom infrastructure · The request differs from the verified configuration. Check the OIDC, role and network fields before creating the cluster.</div>
       <div id="patch-review" class="compare" hidden></div>
       <div id="create-error" role="alert" hidden></div>
       <footer>
@@ -217,8 +232,12 @@
       </footer>
     </dialog>
     {{end}}
+    {{end}}
+    {{if or (eq .Path "/") (eq .Path "/infrastructure")}}{{template "guided.html" .}}{{end}}
   </main>
-  {{if eq .Path "/"}}
+  {{if eq .Path "/infrastructure"}}
+  <script type="module" src="/infrastructure.js" nonce="{{.Nonce}}"></script>
+  {{else if eq .Path "/"}}
   <script type="module" src="/console.js" nonce="{{.Nonce}}"></script>
   {{else if eq .Path "/access"}}
   <template id="policy-editor">

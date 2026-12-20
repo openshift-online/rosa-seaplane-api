@@ -354,4 +354,11 @@ window.onhashchange = () => {
   refresh(true);
 };
 if (location.hash.startsWith("#/")) location.replace("/swagger" + location.hash);
-else refresh();
+else {
+  const create = location.hash.match(/^#create\/([a-f0-9-]+)$/);
+  if (create) {
+    history.replaceState(null, "", "/");
+    openCreate("clusters").select(create[1]);
+  }
+  refresh();
+}

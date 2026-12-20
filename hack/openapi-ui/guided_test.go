@@ -155,7 +155,7 @@ func guidedFixture(t *testing.T, data map[string]string) *guidedEnvironment {
 func TestGuidedOIDCRecovery(t *testing.T) {
 	data := map[string]string{}
 	env := guidedFixture(t, data)
-	in := guidedInput{Step: "oidc", Name: "demo", Channel: "candidate-5.1", OIDC: "demo-oidc"}
+	in := guidedInput{Step: "oidc", Name: "demo", OIDC: "demo-oidc"}
 	inspect := func(want string) {
 		t.Helper()
 		got, err := env.inspect(t.Context(), in)
@@ -195,7 +195,7 @@ func TestGuidedPrivateSubnetsAndStack(t *testing.T) {
 	}
 	data := map[string]string{"DescribeStacks": `<ErrorResponse><Error><Code>ValidationError</Code><Message>Stack demo-net does not exist</Message></Error></ErrorResponse>`}
 	env := guidedFixture(t, data)
-	in := guidedInput{Step: "network", Name: "demo", Channel: "candidate-5.1", Stack: "demo-net"}
+	in := guidedInput{Step: "network", Name: "demo", Stack: "demo-net"}
 	result, err := env.inspect(t.Context(), in)
 	if err != nil || !slices.Contains(result.args, "ClusterName=demo") || !slices.Contains(result.args, "Name=demo-net") {
 		t.Fatalf("%v %v", result, err)
@@ -214,10 +214,10 @@ func TestGuidedTrustAndNames(t *testing.T) {
 	}
 	env := guidedFixture(t, map[string]string{})
 	for _, in := range []guidedInput{
+		{Step: "cluster", Name: "demo"}, {Step: "pool", Name: "demo"}, {Step: "access", Name: "demo"},
 		{Step: "cluster", Name: "--debug"}, {Step: "unknown", Name: "demo"}, {Step: "oidc", Name: "demo", OIDC: "../secret"},
 		{Step: "network", Name: "demo", Stack: "test;echo"}, {Step: "roles", Name: "demo", Prefix: "-invalid"},
 	} {
-		in.Channel = "candidate-5.1"
 		if _, err := env.inspect(t.Context(), in); err == nil {
 			t.Fatalf("accepted %#v", in)
 		}
@@ -227,54 +227,64 @@ func TestGuidedTrustAndNames(t *testing.T) {
 	}
 }
 
-func TestGuidedWorkerAndAccess(t *testing.T) {
-	data := map[string]string{}
+func TestVerifyInfrastructureReadOnly(t *testing.T) {
+	const issuer = "https://issuer.example/demo"
+	const provider = "arn:aws:iam::123456789012:oidc-provider/issuer.example/demo"
+	const oidc = "/api/v0/oidc_configs/demo-oidc"
+	in := guidedInput{Step: "verify", Name: "demo", OIDC: "demo-oidc", OIDCUID: "uid1", Prefix: "demo",
+		VPC: "vpc-12345678", Subnet: "subnet-12345678", Stack: "demo-vpc", StackID: "stack1"}
+	data := map[string]string{
+		oidc: `{"metadata":{"name":"demo-oidc","uid":"uid1","labels":{"seaplane.io/claimed-by-cluster-uid":"claim"}},"spec":{"type":"managed"}}`,
+	}
 	env := guidedFixture(t, data)
-	env.s.Profile = "my profile"
-	t.Setenv("AWS_CONFIG_FILE", "/tmp/dev config")
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/tmp/dev creds")
-	in := guidedInput{Step: "pool", Name: "demo", Channel: "candidate-5.1", Prefix: "demo", OIDCUID: "oidc1",
-		VPC: "vpc-12345678", Subnet: "subnet-12345678", ClusterUID: "cluster1", Pool: "workers", Instance: "m5.xlarge", Replicas: 2}
+	t.Setenv("ROSA_CLI_BIN", "/nonexistent")
+	got, err := env.inspect(t.Context(), in)
+	if err != nil || got.ClaimedBy != "claim" || got.Ready || len(got.args) > 0 {
+		t.Fatalf("claimed issuer %v %v", got, err)
+	}
+	data[oidc] = `{"metadata":{"name":"demo-oidc","uid":"uid1"},"spec":{"type":"managed","issuerUrl":"` + issuer + `"}}`
+	data["GetOpenIDConnectProvider"] = `<ErrorResponse><Error><Code>NoSuchEntity</Code><Message>missing</Message></Error></ErrorResponse>`
+	got, err = env.inspect(t.Context(), in)
+	if err == nil || got.Ready || len(got.args) > 0 {
+		t.Fatal("missing provider should not offer creation during verification")
+	}
 
+	roles := []roleDefinition{{Kind: "WorkerRole", Name: workerSuffix}}
 	suffixes, err := roleSuffixes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, suffix := range suffixes {
-		suffixes[name] = "arn:aws:iam::123456789012:role/demo-" + suffix
+	for _, suffix := range suffixes {
+		roles = append(roles, roleDefinition{Kind: "OperatorRole", Name: suffix})
 	}
-	roles, err := json.Marshal(suffixes)
+	catalog, err := json.Marshal(roleSet{Version: "1", Roles: roles})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cluster := `{"metadata":{"name":"demo","uid":"cluster1"},"spec":{"oidcConfigId":"oidc1","channel":"candidate-5.1","hostedCluster":{"platform":{"aws":{"region":"us-east-1","cloudProviderConfig":{"vpc":"vpc-12345678","subnet":{"id":"subnet-12345678"}},"rolesRef":` + string(roles) + `}}}},"status":{"phase":"Ready"}}`
-	const clusterPath = "/api/v0/clusters/demo"
-	const poolPath = "/api/v0/nodepools/demo.workers"
-	data[clusterPath] = cluster
-	data["/api/v0/clusters"] = `{"items":[` + cluster + `]}`
-	result, err := env.inspect(t.Context(), in)
-	if err != nil || len(result.args) < 4 || result.args[1] != "machinepool" || result.args[3] != "cluster1" {
-		t.Fatalf("unexpected pool preview %v %v", result, err)
+	data["/api/v0/seaplane_discovery/role_policy_mapping"] = `{"items":[{"spec":` + string(catalog) + `} ]}`
+	data["GetOpenIDConnectProvider"] = `<GetOpenIDConnectProviderResponse><GetOpenIDConnectProviderResult><ClientIDList><member>openshift</member></ClientIDList></GetOpenIDConnectProviderResult></GetOpenIDConnectProviderResponse>`
+	trust := `{"Statement":[{"Effect":"Allow","Principal":{"Federated":"` + provider + `"},"Action":"sts:AssumeRoleWithWebIdentity"},{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}`
+	data["GetRole"] = `<GetRoleResponse><GetRoleResult><Role><Path>/</Path><AssumeRolePolicyDocument>` + url.PathEscape(trust) + `</AssumeRolePolicyDocument></Role></GetRoleResult></GetRoleResponse>`
+	data["ListAttachedRolePolicies"] = `<ListAttachedRolePoliciesResponse><ListAttachedRolePoliciesResult/></ListAttachedRolePoliciesResponse>`
+	data["GetInstanceProfile"] = `<GetInstanceProfileResponse><GetInstanceProfileResult><InstanceProfile><Roles><member><RoleName>demo-ROSA-Worker-Role</RoleName></member></Roles></InstanceProfile></GetInstanceProfileResult></GetInstanceProfileResponse>`
+	data["DescribeStacks"] = `<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackStatus>CREATE_COMPLETE</StackStatus><StackId>stack1</StackId><Outputs>
+	<member><OutputKey>VPCId</OutputKey><OutputValue>vpc-12345678</OutputValue></member>
+	<member><OutputKey>PrivateSubnets</OutputKey><OutputValue>subnet-12345678</OutputValue></member>
+	<member><OutputKey>HostedZoneName</OutputKey><OutputValue>demo.hypershift.local</OutputValue></member>
+	</Outputs></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`
+	data["DescribeSubnets"] = `<DescribeSubnetsResponse><subnetSet><item><vpcId>vpc-12345678</vpcId><state>available</state><availabilityZone>us-east-1b</availabilityZone></item></subnetSet></DescribeSubnetsResponse>`
+	data["DescribeRouteTables"] = `<DescribeRouteTablesResponse><routeTableSet><item><associationSet><item><main>true</main></item></associationSet></item></routeTableSet></DescribeRouteTablesResponse>`
+	got, err = env.inspect(t.Context(), in)
+	if err != nil || len(got.args) > 0 || !got.Ready || got.Zone != "us-east-1b" {
+		t.Fatalf("expected live verification without CLI or List %v %v", got, err)
 	}
-
-	pool := `{"metadata":{"name":"demo.workers","uid":"pool1","labels":{"seaplane.io/cluster-uid":"cluster1"}},"spec":{"nodePool":{"replicas":2,"platform":{"aws":{"instanceType":"m5.xlarge","instanceProfile":"demo-ROSA-Worker-Role","subnet":{"id":"subnet-12345678"}}}}}}`
-	data[poolPath] = pool
-	in.Step, in.PoolUID = "access", "pool1"
-	result, err = env.inspect(t.Context(), in)
-	if err != nil || !result.Ready || !strings.Contains(result.Command, "create kubeconfig --cluster demo") ||
-		!strings.Contains(result.Command, "--profile 'my profile'") || !strings.Contains(result.Command, "export AWS_CONFIG_FILE='/tmp/dev config'") ||
-		!strings.Contains(result.Command, "oc --kubeconfig kubeconfig.demo get nodes") || len(result.args) != 0 {
-		t.Fatalf("unexpected access guidance %v %v", result, err)
-	}
-	for _, tc := range []struct{ path, original string }{
-		{clusterPath, "demo-node-pool-management"}, {clusterPath, "us-east-1"}, {clusterPath, "cluster1"},
-		{poolPath, "pool1"}, {poolPath, "cluster1"}, {poolPath, "demo-ROSA-Worker-Role"},
-	} {
-		saved := data[tc.path]
-		data[tc.path] = strings.Replace(saved, tc.original, "replaced", 1)
-		if _, err := env.inspect(t.Context(), in); err == nil {
-			t.Errorf("accepted changed %s", tc.original)
+	for _, field := range []*string{&in.StackID, &in.OIDCUID, &in.Subnet, &in.VPC} {
+		saved := *field
+		*field = "replacement"
+		got, err = env.inspect(t.Context(), in)
+		if err == nil || got.Ready || len(got.args) > 0 {
+			t.Fatalf("accepted replacement of %s", saved)
 		}
-		data[tc.path] = saved
+		*field = saved
 	}
 }

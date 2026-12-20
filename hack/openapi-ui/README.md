@@ -1,6 +1,6 @@
 # Usage
 
-The local console requires Go and Make. It signs requests with AWS SigV4. Only Guided Create needs the ROSA CLI. No `rosa login` is required.
+The local console requires Go and Make. It signs requests with AWS SigV4. Only creating infrastructure with ROSA needs the CLI. No `rosa login` is required.
 
 ## Shared development accounts
 
@@ -48,23 +48,23 @@ make stage-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 make ephemeral-openapi-ui ID=1234 CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 ```
 
-## Guided Create
+## Prepare infrastructure
 
 From the root of `rosa-seaplane-api`, run `make openapi-ui-rosa` once. It uses Git to fetch a pinned revision of [ROSA seaplane-v2](https://github.com/openshift/rosa/tree/seaplane-v2) and builds `bin/rosa-seaplane-v2`. To test another compatible build, set `ROSA_CLI_BIN` to its absolute path when starting the console. Use only a trusted binary. The server gives it the selected customer’s AWS credentials and an isolated configuration for each command.
 
-Start the console as above and open **Clusters → [Guided Create](http://127.0.0.1:8282/guided)**.
+Start the console as above. Open **[Infrastructure](http://127.0.0.1:8282/infrastructure) → Prepare infrastructure** or use **Prepare infrastructure** on the Clusters page. If you have already started a cluster, choose **Prepare new infrastructure** in the form. It stays open with your edits while you work.
 
-1. Verify the AWS caller and endpoint. Choose a cluster name and a channel available to this account.
-2. Create or reuse an unclaimed managed OIDC config. If the AWS provider is missing, you can create just the provider.
-3. Check or create the operator roles, worker role and instance profile. Choose a fresh prefix if the existing set is incomplete. Guided Create only supports roles at the root IAM path.
-4. Create an HCP network or choose an existing VPC and private subnet. For an existing network, verify DNS and egress yourself.
-5. Create the cluster and its machine pool separately. Check the cluster conditions and copy the kubeconfig command when the control plane is ready. Run it locally with the same AWS identity and `ClusterAuthenticate` permission. The command uses the selected CLI binary, profile and region. It writes a private kubeconfig and runs `oc get nodes`. Keep the CLI binary in place for token refresh. Shared profiles use temporary AWS configuration files, so leave the console running and use the same file paths for subsequent `oc` commands.
+1. Check your AWS caller and choose a configuration name. This suggests names for the resources and cluster.
+2. Create or reuse an unclaimed managed OIDC config. If its AWS provider is missing, you can create just the provider.
+3. Create or reuse the operator roles, worker role and instance profile. Preparation supports roles at the root IAM path. Choose a fresh prefix if the existing set is incomplete.
+4. Create an HCP network or choose an existing VPC and private subnet. A new stack’s private zone uses the configuration name. Match it to the cluster name or, for a DNS reservation, its **Internal name**. The reservation must appear in the form’s list so it can check the internal name. For reused networks, check private DNS and egress yourself.
+5. Review the summary. **Create cluster** opens the standard form. **Use in cluster form** returns to the form you started with.
 
-**Review each command before running it.** Continue and Refresh only check resources. Each creation button runs one ROSA command. AWS charges can apply, including for the NAT gateway and workers. A failed command can leave resources behind. Refresh to check what exists before retrying.
+**Review each CLI command before running it.** A NAT gateway and other AWS resources can incur charges. A failed command can leave resources behind. Refresh the step to check what exists before retrying.
 
-The browser saves your selections and resource history for this endpoint, region, account and profile. Reopen Guided Create in the same browser to resume. **Start over** keeps the history. Use **Resource history → Copy list** to track cleanup. Deleting a cluster can leave AWS resources behind.
+The browser saves named configurations and resource history for this endpoint, region, account and profile. It imports the previous Guided Create draft once. On **Infrastructure**, select a name to inspect its resources, **Verify** to recheck them, or **Resume setup** to continue. Verification stops if the issuer is claimed and marks the configuration **In use**. **Forget** removes the local record and history. Copy the list first if you need it for cleanup. AWS resources can outlive a cluster.
 
-You need Seaplane permissions to list, read and create the selected resources and read the role policy mapping. The pinned CLI looks up OIDC configs and clusters on the first list page. The walkthrough also checks AWS directly with `iam:GetOpenIDConnectProvider`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:GetInstanceProfile`, `cloudformation:DescribeStacks`, `ec2:DescribeSubnets` and `ec2:DescribeRouteTables`. Creating resources requires additional AWS permissions.
+You need Seaplane permissions to list, read and create the selected resources and read the role policy mapping. The pinned CLI looks up existing OIDC configs on the first list page when creating roles or a provider. The walkthrough also checks AWS directly with `iam:GetOpenIDConnectProvider`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:GetInstanceProfile`, `cloudformation:DescribeStacks`, `ec2:DescribeSubnets` and `ec2:DescribeRouteTables`. Creating resources requires additional AWS permissions.
 
 ## Check your connection
 
@@ -80,7 +80,11 @@ As a temporary workaround, [AWS resource suggestions](http://127.0.0.1:8282/feat
 
 **Writes affect the selected account.** Review the target and request before confirming. Access changes can revoke your own permissions. In [API Explorer](http://127.0.0.1:8282/swagger), **Execute** sends the request immediately. If the result is uncertain, check the resource before retrying.
 
-For **Create cluster** (the advanced API form), prepare the VPC, subnet, AWS IAM OIDC provider and operator roles in the target account. Select the matching unclaimed Seaplane OIDC config by name. If you cannot list configs, use **Edit JSON** to enter a known UID in `spec.oidcConfigId`.
+## Create a cluster
+
+Open **Clusters → Create cluster**. Select a saved infrastructure configuration or enter the prerequisites yourself. The form checks saved resources before filling the OIDC and AWS fields. It keeps an existing name, channel, DNS reservation and advanced settings. A custom role override still takes precedence. Review the generated JSON and confirm the request to create the cluster. If you cannot list OIDC configs, **Edit JSON** lets you supply a known UID in `spec.oidcConfigId`.
+
+Choose **Create node pool** after submission to review worker settings in the existing form. You can also add workers later from **Node pools**. Check **Conditions** on the cluster for provisioning progress.
 
 ## Query the hosted cluster
 

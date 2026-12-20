@@ -153,7 +153,7 @@ help:
 	@echo "  verify-conversion    Fail if conversion outputs are out of date"
 	@echo "  generate-openapi     Generate and merge typed schemas into OpenAPI spec"
 	@echo "  verify-openapi       Fail if OpenAPI spec is out of date with codegen"
-	@echo "  openapi-ui-rosa      Build the Seaplane CLI for Guided Create"
+	@echo "  openapi-ui-rosa      Build the Seaplane CLI for infrastructure preparation"
 	@echo "  openapi-ui           Try signed requests locally (API_URL, AWS_REGION and AWS_PROFILE required)"
 	@echo "  swagger-ui           Run Swagger UI locally (default port 8282)"
 	@echo "  setup-envtest        Install envtest binaries (etcd, kube-apiserver)"

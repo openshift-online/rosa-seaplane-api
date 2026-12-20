@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,8 +38,6 @@ var (
 	resourceLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 	rolePrefix    = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 	stackName     = regexp.MustCompile("^[A-Za-z][A-Za-z0-9-]{0,127}$")
-	guidedChannel = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
-	instanceName  = regexp.MustCompile("^[a-z0-9]+[a-z0-9-]*[.][a-z0-9]+$")
 	subnetID      = regexp.MustCompile("^subnet-[0-9a-f]{8}([0-9a-f]{9})?$")
 )
 
@@ -52,34 +49,9 @@ type guidedResource struct {
 		Labels            map[string]string
 	}
 	Spec struct {
-		Type, IssuerURL, OIDCConfigID, Channel string
-		HostedCluster                          struct {
-			Platform struct {
-				AWS struct {
-					Region              string
-					CloudProviderConfig struct {
-						VPC    string
-						Subnet struct{ ID string }
-					}
-					RolesRef map[string]string
-				}
-			}
-		}
-		NodePool struct {
-			ClusterName string
-			Replicas    int
-			Platform    struct {
-				AWS struct {
-					InstanceType, InstanceProfile string
-					Subnet                        struct{ ID string }
-				}
-			}
-		}
+		Type, IssuerURL string
 	}
-	Status struct {
-		Phase      string
-		Conditions []struct{ Type, Status, Reason, Message string }
-	}
+	Status struct{ Phase string }
 }
 
 func (e *guidedEnvironment) get(ctx context.Context, path string, out any) (bool, error) {
@@ -129,55 +101,66 @@ func (e *guidedEnvironment) create(action, message string, args ...string) guide
 }
 
 func (e *guidedEnvironment) inspect(ctx context.Context, in guidedInput) (guidedResult, error) {
-	if _, err := cliPath(); err != nil {
-		return guidedResult{}, err
-	}
 	if in.Step == "account" {
 		return verified("The console verified this caller with AWS STS. ROSA will use the same credentials.", e.s.ARN), nil
 	}
-	if !clusterLabel.MatchString(in.Name) || !guidedChannel.MatchString(in.Channel) {
-		return guidedResult{}, errors.New("use a lowercase cluster name starting with a letter (up to 18 characters) and choose an available channel")
+	if !clusterLabel.MatchString(in.Name) {
+		return guidedResult{}, errors.New("use a lowercase infrastructure name starting with a letter (up to 18 characters)")
 	}
+	var result guidedResult
+	var err error
 	switch in.Step {
 	case "configuration":
-		if err := e.checkChannel(ctx, in.Channel); err != nil {
-			return guidedResult{}, err
-		}
-		resource, err := e.resource(ctx, "clusters", in.Name)
-		if err != nil {
-			return guidedResult{}, err
-		}
-		if resource != nil && resource.Metadata.UID != in.ClusterUID {
-			return guidedResult{}, errors.New("this cluster name is already in use. Choose a different name")
-		}
-		return verified("Name and channel checked in " + e.s.Region + "."), nil
+		return verified("Resource names will use the prefix " + in.Name + "."), nil
 	case "oidc":
-		return e.checkOIDC(ctx, in)
+		result, err = e.checkOIDC(ctx, in)
 	case "roles":
-		return e.checkRoles(ctx, in)
+		result, err = e.checkRoles(ctx, in)
 	case "network":
-		return e.checkNetwork(ctx, in)
-	case "cluster":
-		return e.checkCluster(ctx, in)
-	case "pool", "access":
-		return e.checkPool(ctx, in)
+		result, err = e.checkNetwork(ctx, in)
+	case "verify":
+		return e.verify(ctx, in)
 	default:
-		return guidedResult{}, errors.New("unknown step")
+		return guidedResult{}, errors.New("unknown infrastructure step")
 	}
+	if err == nil && len(result.args) > 0 {
+		if _, err = cliPath(); err != nil {
+			return guidedResult{}, err
+		}
+		if result.args[1] == "operator-roles" || result.args[1] == "oidc-provider" {
+			err = e.cliLookup(ctx, in.OIDC, result.UID)
+		}
+	}
+	return result, err
 }
 
-func (e *guidedEnvironment) checkChannel(ctx context.Context, channel string) error {
-	var list struct{ Items []struct{ Name string } }
-	_, err := e.get(ctx, "channels", &list)
+// Reuse is read-only. Missing prerequisites never produce a command or a ticket.
+// Pin both the Seaplane issuer and any CloudFormation stack to their original IDs.
+func (e *guidedEnvironment) verify(ctx context.Context, in guidedInput) (guidedResult, error) {
+	if in.OIDCUID == "" || in.VPC == "" || in.Subnet == "" || (in.Stack != "" && in.StackID == "") {
+		return guidedResult{}, errors.New("finish preparing the issuer and private network first")
+	}
+	in.Existing = true
+	roles, err := e.checkRoles(ctx, in)
 	if err != nil {
-		return err
+		return guidedResult{}, err
 	}
-	for _, item := range list.Items {
-		if item.Name == channel {
-			return nil
-		}
+	if roles.ClaimedBy != "" {
+		return roles, nil
 	}
-	return errors.New("channel unavailable for this account. Refresh the list or check PrivateUpgradeChannels access")
+	if !roles.Ready {
+		return guidedResult{}, errors.New("verify the operator roles before continuing")
+	}
+	network, err := e.checkNetwork(ctx, in)
+	if err != nil {
+		return guidedResult{}, err
+	}
+	if !network.Ready || network.VPC != in.VPC || network.Subnet != in.Subnet || network.Zone == "" || network.UID != in.StackID {
+		return guidedResult{}, errors.New("the saved network changed or is unavailable. Recheck the network step")
+	}
+	network.Message = "The issuer, IAM roles and private subnet are ready to use."
+	network.Details = nil
+	return network, nil
 }
 
 func issuerName(name string) bool {
@@ -194,7 +177,8 @@ func issuerName(name string) bool {
 
 // This CLI revision resolves UID arguments against the first list page. Fail
 // before invoking it if the list grant is missing or the key is ambiguous.
-func (e *guidedEnvironment) cliLookup(ctx context.Context, kind, name, uid string) error {
+func (e *guidedEnvironment) cliLookup(ctx context.Context, name, uid string) error {
+	const kind = "oidc_configs"
 	var list struct {
 		Items []struct{ Metadata struct{ Name, UID string } }
 	}
@@ -232,12 +216,13 @@ func (e *guidedEnvironment) checkOIDC(ctx context.Context, in guidedInput) (guid
 	if in.OIDCUID != "" && conf.Metadata.UID != in.OIDCUID {
 		return guidedResult{}, errors.New("the issuer was replaced. Choose it again")
 	}
+	if owner := conf.Metadata.Labels["seaplane.io/claimed-by-cluster-uid"]; owner != "" && in.Step == "verify" {
+		return guidedResult{ClaimedBy: owner, Message: "This OIDC configuration is already in use by a cluster."}, nil
+	}
 	if conf.Metadata.Labels["seaplane.io/claimed-by-cluster-uid"] != "" || conf.Spec.Type != "managed" || conf.Status.Phase == "Error" {
 		return guidedResult{}, errors.New("select an unclaimed managed OIDC config without errors")
 	}
-	if err = e.cliLookup(ctx, "oidc_configs", in.OIDC, conf.Metadata.UID); err != nil {
-		return guidedResult{}, err
-	}
+
 	u, err := url.Parse(conf.Spec.IssuerURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return guidedResult{}, errors.New("the managed issuer URL is not ready yet. Refresh this step")
@@ -258,120 +243,5 @@ func (e *guidedEnvironment) checkOIDC(ctx context.Context, in guidedInput) (guid
 	result.UID = conf.Metadata.UID
 	result.providerARN = arn
 	result.Details = []string{conf.Spec.IssuerURL, arn}
-	return result, nil
-}
-
-func (e *guidedEnvironment) checkCluster(ctx context.Context, in guidedInput) (guidedResult, error) {
-	item, err := e.resource(ctx, "clusters", in.Name)
-	if err != nil {
-		return guidedResult{}, err
-	}
-	if item != nil {
-		if err := e.matchCluster(in, item); err != nil {
-			return guidedResult{}, err
-		}
-		return guidedResult{Ready: true, UID: item.Metadata.UID, Message: "Cluster accepted. You can add workers while it provisions.", Details: []string{"Phase · " + item.Status.Phase}}, nil
-	}
-	if in.ClusterUID != "" || in.Step != "cluster" {
-		return guidedResult{}, errors.New("the original cluster is missing. Refresh the cluster inventory")
-	}
-	if err := e.checkChannel(ctx, in.Channel); err != nil {
-		return guidedResult{}, err
-	}
-	roles, err := e.checkRoles(ctx, in)
-	if err != nil {
-		return guidedResult{}, err
-	}
-	if !roles.Ready {
-		return guidedResult{}, errors.New("verify your operator roles first")
-	}
-	net, err := e.checkNetwork(ctx, in)
-	if err != nil {
-		return guidedResult{}, err
-	}
-	if !net.Ready || net.VPC != in.VPC || net.Subnet != in.Subnet {
-		return guidedResult{}, errors.New("your network changed. Verify the private subnet again")
-	}
-	result := e.create("Create cluster", "Creates a hosted control plane. Workers are a separate step.", "cluster", "--cluster-name", in.Name, "--region", e.s.Region, "--hosted-cp", "--channel", in.Channel, "--operator-roles-prefix", in.Prefix, "--oidc-config-id", in.OIDCUID, "--subnet-id", in.Subnet, "--yes")
-	result.Details = []string{in.Channel, in.OIDC, in.Prefix, in.VPC, in.Subnet}
-	return result, nil
-}
-
-func (e *guidedEnvironment) matchCluster(in guidedInput, item *guidedResource) error {
-	platform := item.Spec.HostedCluster.Platform.AWS
-	network := platform.CloudProviderConfig
-	if (in.ClusterUID != "" && item.Metadata.UID != in.ClusterUID) || item.Spec.OIDCConfigID != in.OIDCUID ||
-		item.Spec.Channel != in.Channel || network.VPC != in.VPC || network.Subnet.ID != in.Subnet ||
-		platform.Region != e.s.Region || in.OIDCUID == "" || !rolePrefix.MatchString(in.Prefix) {
-		return errors.New("a cluster with this name has different settings or a different UID. Inspect it before continuing")
-	}
-	suffixes, err := roleSuffixes()
-	if err != nil {
-		return err
-	}
-	for field, suffix := range suffixes {
-		if platform.RolesRef[field] != "arn:aws:iam::"+e.s.Account+":role/"+in.Prefix+"-"+suffix {
-			return fmt.Errorf("cluster role %s differs from the selected role set", field)
-		}
-	}
-	return nil
-}
-
-func (e *guidedEnvironment) checkPool(ctx context.Context, in guidedInput) (guidedResult, error) {
-	if !resourceLabel.MatchString(in.Pool) || in.Pool[0] < 'a' || !instanceName.MatchString(in.Instance) || in.Replicas < 1 || in.Replicas > 100 || !subnetID.MatchString(in.Subnet) || in.ClusterUID == "" {
-		return guidedResult{}, errors.New("check the cluster, worker name, instance type, subnet and replica count (1–100)")
-	}
-	cluster, err := e.resource(ctx, "clusters", in.Name)
-	if err != nil {
-		return guidedResult{}, err
-	}
-	if cluster == nil {
-		return guidedResult{}, errors.New("cluster no longer exists")
-	}
-	if err := e.matchCluster(in, cluster); err != nil {
-		return guidedResult{}, err
-	}
-	pool, err := e.resource(ctx, "nodepools", in.Name+"."+in.Pool)
-	if err != nil {
-		return guidedResult{}, err
-	}
-	if pool == nil {
-		if in.Step == "access" {
-			return guidedResult{}, errors.New("worker pool not found. Return to Machine pool and refresh")
-		}
-		if err := e.cliLookup(ctx, "clusters", in.Name, in.ClusterUID); err != nil {
-			return guidedResult{}, err
-		}
-		result := e.create("Create machine pool", "EC2 charges apply when instances start.", "machinepool", "--cluster", in.ClusterUID, "--name", in.Pool, "--replicas", strconv.Itoa(in.Replicas), "--instance-type", in.Instance, "--subnet", in.Subnet, "--region", e.s.Region, "--yes")
-		result.UID = in.ClusterUID
-		return result, nil
-	}
-	np := pool.Spec.NodePool
-	if (in.PoolUID != "" && pool.Metadata.UID != in.PoolUID) || pool.Metadata.Labels["seaplane.io/cluster-uid"] != in.ClusterUID ||
-		np.Platform.AWS.InstanceProfile != in.Prefix+"-"+workerSuffix || np.Platform.AWS.Subnet.ID != in.Subnet ||
-		np.Platform.AWS.InstanceType != in.Instance || np.Replicas != in.Replicas {
-		return guidedResult{}, errors.New("this pool exists with different settings. Review it in the cluster or choose another name")
-	}
-	result := verified("Machine pool accepted.", "Control plane · "+cluster.Status.Phase, "Machine pool · "+pool.Status.Phase)
-	result.UID = pool.Metadata.UID
-	if in.Step == "access" {
-		result.Ready = cluster.Status.Phase == "Ready"
-		result.Message = "The control plane is still provisioning. Refresh for status."
-		for _, c := range cluster.Status.Conditions {
-			if c.Status == "False" && (c.Type == "ValidConfiguration" || c.Type == "SupportedHostedCluster") {
-				result.Ready = false
-				result.Message = "Check the cluster conditions before continuing."
-				result.Details = append(result.Details, c.Type+" · "+c.Reason+" "+c.Message)
-			}
-		}
-		if result.Ready {
-			path, err := cliPath()
-			if err != nil {
-				return guidedResult{}, err
-			}
-			result.Message = "The control plane is ready. Use the same AWS identity for cluster access."
-			result.Command = accessCommand(e.s, path, in.Name)
-		}
-	}
 	return result, nil
 }

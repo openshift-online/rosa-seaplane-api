@@ -1,32 +1,20 @@
-import {api, collection, el} from "./ui.js";
+import {collection, el} from "./ui.js";
+import {configurations, local, recordCheck, resources, summary, verify} from "./configurations.js";
 
 export const steps = [
-  ["account", "Account & environment", "Check where your cluster and AWS resources will be created. The local server runs the Seaplane ROSA CLI with this identity."],
-  ["configuration", "Cluster configuration", "Choose a name and a release channel. We’ll use the name to suggest resource names in the following steps."],
+  ["account", "Account & environment", "Check the target for AWS and Seaplane resources. The local server runs ROSA with this identity."],
+  ["configuration", "Naming", "Choose a name for this configuration. You’ll choose a release channel later in the cluster form."],
   ["oidc", "OIDC configuration", "Operators exchange tokens from this issuer for temporary AWS credentials. Use an unclaimed managed issuer or create one."],
   ["roles", "Operator roles", "Give OpenShift operators access to AWS using the selected issuer. These roles are separate from the account’s installer role."],
   ["network", "Network", "Choose where the workers will run. Create an HCP network or select an existing private subnet."],
-  ["cluster", "Cluster", "Review the selected channel, issuer, role prefix and network before creating the hosted control plane."],
-  ["pool", "Machine pool", "Add worker nodes in the verified subnet. The CLI derives the worker profile from the cluster’s role prefix."],
-  ["access", "Cluster access", "Check progress and open the cluster details for conditions and diagnostics. Once ready, connect using the cluster creator’s AWS identity."]
+  ["verify", "Summary", "Check the live resources before using this configuration. The cluster form lets you review and edit the request before submitting it."]
 ];
 
-export function newDraft() {
-  return {index:0, done:[], history:[], jobs:{}, values:{
-    name:"", channel:"", issuerMode:"new", newOIDC:"", existingOIDC:"", roleMode:"new", prefix:"",
-    networkMode:"new", stack:"", vpc:"", subnet:"", pool:"workers", instance:"m5.xlarge", replicas:"2"
-  }};
-}
-
 export function selection(draft) {
-  const {index, values:v, done} = draft;
-  const step = steps[index][0];
-  return {step, name:v.name, channel:v.channel,
-    oidc:v.issuerMode === "new" ? v.newOIDC : v.existingOIDC, oidcUID:done[2]?.uid || "",
-    prefix:v.prefix, stack:v.networkMode === "new" ? v.stack : "",
-    vpc:done[4]?.vpc || v.vpc, subnet:done[4]?.subnet || v.subnet, clusterUID:done[5]?.uid || "", poolUID:done[6]?.uid || "",
-    pool:v.pool, instance:v.instance, replicas:Number(v.replicas),
-    existing:(step === "oidc" && v.issuerMode === "existing") || (step === "roles" && v.roleMode === "existing")};
+  const step=steps[draft.index][0];
+  const v=draft.values;
+  return {step,...resources(draft),
+    existing:(step==="oidc" && v.issuerMode==="existing") || (step==="roles" && v.roleMode==="existing")};
 }
 
 export function complete(draft, result) {
@@ -37,13 +25,13 @@ export function complete(draft, result) {
     v.prefix ||= v.name;
     v.stack ||= v.name + "-vpc";
   }
-  const {message,details,uid,vpc,subnet} = result;
-  draft.done[index] = {ready:true,message,details,uid,vpc,subnet};
+  const {message,details,uid,vpc,subnet,zone} = result;
+  draft.done[index] = {ready:true,message,details,uid,vpc,subnet,zone};
   if (index < steps.length - 1) draft.index++;
 }
 
 export function resourceName(input) {
-  return {oidc:input.oidc, roles:input.prefix, network:input.stack || input.subnet, cluster:input.name, pool:input.name+"."+input.pool}[input.step];
+  return {oidc:input.oidc, roles:input.prefix, network:input.stack || input.subnet}[input.step];
 }
 
 export function remember(draft,input,source) {
@@ -53,43 +41,30 @@ export function remember(draft,input,source) {
   if (!draft.history.includes(entry)) draft.history.push(entry);
 }
 
-async function local(path,body,signal) {
-  const headers = {"X-OpenAPI-Token":document.querySelector("#console").dataset.token};
-  const options = {headers,redirect:"error",signal};
-  if (body) {
-    headers["Content-Type"]="application/json";
-    options.method="POST";
-    options.body=JSON.stringify(body);
-  }
-  const response = await fetch("/local/"+path, options);
-  if (!response.ok) {
-    const err = new Error((await response.text()).trim());
-    err.status = response.status;
-    throw err;
-  }
-  return response.json();
-}
-
-function mount() {
-  const $ = selector => document.querySelector(selector);
-  const target = $("#console").dataset;
-  const form = $("#values");
-  const field = key => form.elements.namedItem(key);
-  const key = "guided.v1."+JSON.stringify([target.endpoint,target.account,target.region,target.profile]);
-  let draft = newDraft();
-  let controller, view, review, running = false, lookup, pollTimer, edits=0;
-  try {
-    const saved = JSON.parse(localStorage.getItem(key));
-    if (saved && Array.isArray(saved.done) && Array.isArray(saved.history) && saved.jobs &&
-        Number.isInteger(saved.index) && saved.index >= 0 && saved.index < steps.length && saved.index <= saved.done.length) {
-      draft = {...saved,values:{...draft.values,...saved.values}};
-    }
-  } catch { /* A missing or unreadable draft starts a new walkthrough. */ }
+// The same dialog runs on the inventory page and above an open cluster form.
+// Closing it leaves that form, including its advanced settings, in memory.
+export function prepare(draft, useLabel="Create cluster") {
+  const dialog=document.querySelector("#preparation");
+  const $ = selector => dialog.querySelector(selector);
+  const target=document.querySelector("#console").dataset;
+  const form=$("#values");
+  const field=key=>form.elements.namedItem(key);
+  let controller, view, review, running=false, lookup, pollTimer, armTimer, edits=0;
+  let used=false;
+  const finished=new Promise(resolve=>{
+    dialog.onclose=()=>{
+      controller?.abort();
+      view?.abort();
+      clearTimeout(pollTimer);
+      clearTimeout(armTimer);
+      resolve(used?draft:null);
+    };
+  });
 
   function save() {
     try {
-      localStorage.setItem(key,JSON.stringify(draft));
-      $("#saved").textContent="Saved in this browser";
+      if (draft.done[1]) configurations().save(draft);
+      $("#saved").textContent=draft.done[1]?"Saved in this browser":"";
     } catch { $("#saved").textContent="Browser storage unavailable"; }
     $("#draft-name").textContent=draft.values.name || target.region;
     $("#record ul").replaceChildren(...draft.history.map(item => el("li","",item)));
@@ -97,8 +72,8 @@ function mount() {
   }
 
   function error(message) {
-    $("#error").textContent=message.charAt(0).toUpperCase()+message.slice(1);
-    $("#error").hidden=!message;
+    $("#setup-error").textContent=message.charAt(0).toUpperCase()+message.slice(1);
+    $("#setup-error").hidden=!message;
   }
 
   function progress() {
@@ -112,9 +87,9 @@ function mount() {
       return button;
     }));
     $("#previous").hidden=draft.index===0;
-    $("#previous").disabled=$("#restart").disabled=running;
+    $("#previous").disabled=running;
     $("#inputs").disabled=running || !!draft.done[draft.index];
-    $("#change").hidden=running || !draft.done[draft.index] || draft.index===0 || draft.index>=5 || !!draft.done[5];
+    $("#change").hidden=running || !draft.done[draft.index] || draft.index===0 || draft.index>=5;
     $("#reload").hidden=running || !!draft.done[draft.index];
     $("#running").hidden=!running;
   }
@@ -154,15 +129,6 @@ function mount() {
     const step=steps[draft.index][0];
     const hint=$("#lookup");
     hint.textContent="";
-    if (step==="configuration") {
-      const data=await api("channels",{signal});
-      if (signal.aborted) return;
-      const channels=data.items || [];
-      if (!v.channel) v.channel=channels.find(c=>c.name==="candidate-5.1")?.name || channels[0]?.name || "";
-      choices(field("channel"),"Choose a channel",channels.map(c=>[c.name+(c.default?.version ? " · "+c.default.version : ""), c.name]),v.channel);
-      v.channel=field("channel").value;
-      if (!channels.length) hint.textContent="No channels available. Check access under Account.";
-    }
     if (step==="oidc" && v.issuerMode==="existing") {
       const items=await collection("oidc_configs",signal);
       if (signal.aborted) return;
@@ -189,19 +155,19 @@ function mount() {
   }
 
   function invalidate() {
+    clearTimeout(armTimer);
     review=null;
     $("#preview").hidden=$("#execute").hidden=$("#next").hidden=true;
-    $("#review").hidden=running || !!draft.done[draft.index] || draft.index===7;
+    $("#review-step").hidden=running || !!draft.done[draft.index] || draft.index===5;
     $("#outcome").replaceChildren();
     error("");
   }
 
-  function command(text,access=false) {
+  function command(text) {
     $("#preview").hidden=false;
-    $("#command-title").textContent=access ? "Connect from a terminal" : "ROSA command";
+    $("#command-title").textContent="ROSA command";
     $("#command").textContent=text;
-    $("#terminal").textContent=access ? "Run locally with ClusterAuthenticate access and oc installed. This writes a private kubeconfig and lists nodes. With a shared account, keep the console running and reuse the AWS file paths for later commands." :
-      "The server will run this one command in "+target.account+" · "+target.region+". If you run it yourself, use the same credentials and click Refresh.";
+    $("#terminal").textContent="The server will run this one command in "+target.account+" · "+target.region+". To run it yourself, use the same credentials and click Refresh.";
   }
 
   function resultView(result) {
@@ -214,14 +180,17 @@ function mount() {
       const label=result.ready ? "View role names" : "Review role names, service accounts and policies";
       outcome.append(draft.index===3 ? el("details","",el("summary","",label),list) : list);
     }
-    $("#review").hidden=true;
-    $("#next").hidden=!result.ready||draft.index===7;
+    $("#review-step").hidden=true;
+    $("#next").hidden=!result.ready;
+    $("#next").textContent=draft.index===5 ? useLabel+" →" : "Continue →";
     if (result.ticket && result.command) {
       command(result.command);
       $("#execute").textContent=result.action;
+      // Review and Execute share a footer. Never accept a double-click as consent.
+      $("#execute").disabled=true;
       $("#execute").hidden=false;
+      armTimer=setTimeout(()=>{ $("#execute").disabled=false; },600);
     }
-    if (draft.index===7 && result.ready && result.command) command(result.command,true);
   }
 
   async function check() {
@@ -230,18 +199,33 @@ function mount() {
     controller=new AbortController();
     const {signal}=controller;
     invalidate();
-    $("#review").hidden=true;
+    $("#review-step").hidden=true;
     $("#outcome").className="";
     $("#outcome").textContent="Checking the selected resources…";
     try {
-      const result=await local("guided/check",selection(draft),signal);
-      if (!signal.aborted) resultView(result);
+      const result=draft.index===5 ? await verify(draft,signal) : await local("guided/check",selection(draft),signal);
+      if (signal.aborted) return;
+      if (draft.index===5) {
+        recordCheck(draft,result);
+        showSummary();
+        save();
+      }
+      resultView(result);
     } catch (e) {
       if (!signal.aborted) {
         invalidate();
-        error(e.message);
+        if (draft.index===5) {
+          recordCheck(draft,null);
+          save();
+          error(e.message+" Select a step to change its resources, then verify again.");
+        } else error(e.message);
       }
     }
+  }
+
+  function showSummary() {
+    $("#prepared-values").replaceChildren(...summary(draft).map(([label,value])=>
+      el("div","",el("dt","",label),el("dd","",value))));
   }
 
   function output(job) {
@@ -256,7 +240,8 @@ function mount() {
 
   async function follow(ticket) {
     try {
-      const job=await local("guided/status?ticket="+encodeURIComponent(ticket));
+      const job=await local("guided/status?ticket="+encodeURIComponent(ticket),null,view.signal);
+      if (view.signal.aborted) return;
       if (!job) {
         draft.jobs[draft.index].done=true;
         remember(draft,selection(draft),"status unknown · verify manually");
@@ -278,6 +263,7 @@ function mount() {
       progress();
       await check();
     } catch (e) {
+      if (view.signal.aborted) return;
       running=false;
       progress();
       error(e.message);
@@ -297,9 +283,9 @@ function mount() {
     const v=draft.values;
     $("#position").textContent="Step "+(index+1)+" of "+steps.length;
     $("#title").textContent=title;
-    $("#explain").textContent=help+(step==="roles" ? " Selected issuer · "+selection(draft).oidc :
-      step==="pool" ? " Subnet · "+selection(draft).subnet : "");
-    $("#cluster-link").href="/#cluster/"+encodeURIComponent(v.name);
+    $("#explain").textContent=help+(step==="roles" ? " Selected issuer · "+selection(draft).oidc : "");
+    $("#zone-binding").textContent=v.name;
+    if (step==="verify") showSummary();
     for (const block of form.querySelectorAll("[data-step]")) block.hidden=block.dataset.step!==step;
     for (const f of form.querySelectorAll("[name]")) f.value=v[f.name] || "";
     if (step==="oidc" && v.existingOIDC) choices(field("existingOIDC"),"",[[v.existingOIDC,v.existingOIDC]],v.existingOIDC);
@@ -321,7 +307,7 @@ function mount() {
     }
     if (job) local("guided/status?ticket="+encodeURIComponent(job.ticket),null,signal).then(j=>{if(j&&!signal.aborted)output(j)}).catch(()=>{});
     if (draft.done[index]) {
-      if (step==="configuration") choices(field("channel"),"",[[v.channel,v.channel]],v.channel);
+      if (step==="account") draft.done[index].details=[target.arn];
       resultView(draft.done[index]);
       return;
     }
@@ -341,6 +327,9 @@ function mount() {
     controller?.abort();
     controller=new AbortController();
     draft.values[f.name]=f.value.trim();
+    if (f.name==="name" && draft.values.issuerMode==="new") draft.values.newOIDC="";
+    if (f.name==="name" && draft.values.roleMode==="new") draft.values.prefix="";
+    if (f.name==="name" && draft.values.networkMode==="new") draft.values.stack="";
     if (f.name==="vpc") {
       draft.values.subnet=field("subnet").value="";
       subnets(view.signal);
@@ -351,11 +340,27 @@ function mount() {
     save();
     if (f.name.endsWith("Mode")) show(draft.index,false);
   };
-  $("#review").onclick=()=>{if(form.reportValidity())check();};
+  $("#review-step").onclick=()=>{if(form.reportValidity())check();};
   $("#reload").onclick=()=>show(draft.index,false);
   $("#previous").onclick=()=>show(draft.index-1);
   $("#next").onclick=()=>{
     if (!review?.ready||running) return;
+    if (draft.index===5) {
+      used=true;
+      dialog.close();
+      return;
+    }
+    if (draft.index===1 && !draft.done[1]) {
+      try {
+        if (configurations().list().some(d=>d.id!==draft.id && d.values.name===draft.values.name)) {
+          error("This name already exists. Resume the saved configuration or choose a new name.");
+          return;
+        }
+      } catch {
+        error("Enable browser storage to save infrastructure configurations.");
+        return;
+      }
+    }
     const next=draft.index+1;
     if (!draft.done[draft.index]) {
       if (!draft.jobs[draft.index]) remember(draft,selection(draft),"existing or created externally");
@@ -367,11 +372,14 @@ function mount() {
     if (!confirm("Recheck this step and all later selections? Created resources will remain in the account.")) return;
     const index=draft.index;
     draft.done.length=index;
+    delete draft.ready;
+    delete draft.checked;
+    delete draft.claimedBy;
     for (let i=index;i<steps.length;i++) delete draft.jobs[i];
     show(index);
   };
   $("#execute").onclick=async()=>{
-    if (running||!review?.ticket) return;
+    if (running||!review?.ticket||$("#execute").disabled) return;
     const ticket=review.ticket;
     running=true;
     draft.jobs[draft.index]={ticket,action:review.action,done:false};
@@ -382,8 +390,9 @@ function mount() {
     $("#output").hidden=true;
     try {
       await local("guided/run",{ticket});
-      await follow(ticket);
+      if (!view.signal.aborted) await follow(ticket);
     } catch (e) {
+      if (view.signal.aborted) return;
       if (e.status===409) {
         delete draft.jobs[draft.index];
         save();
@@ -394,11 +403,7 @@ function mount() {
       error(e.message+" Refresh to check the current state.");
     }
   };
-  $("#restart").onclick=()=>{
-    if (running||!confirm("Start a fresh draft? AWS and Seaplane resources will remain. Resource history is preserved.")) return;
-    draft={...newDraft(),history:draft.history};
-    show(0);
-  };
+  $("#close-setup").onclick=()=>dialog.close();
   function copy(selector,get) {
     const button=$(selector), label=button.textContent;
     button.onclick=async()=>{
@@ -409,7 +414,8 @@ function mount() {
   }
   copy("#copy-command",()=>$("#command").textContent);
   copy("#copy-list",()=>[target.endpoint,target.account,target.region,...draft.history].join("\n"));
+  $("#record").open=false;
+  dialog.showModal();
   show(draft.index,false);
+  return finished;
 }
-
-if (typeof document !== "undefined") mount();

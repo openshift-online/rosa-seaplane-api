@@ -1,7 +1,7 @@
 // Run with node --test *.test.mjs (Node 22.7+).
 import test from "node:test";
 import assert from "node:assert/strict";
-import {availableIssuer, buildBody, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyClusterDeletion, verifyIdentity} from "./create.js";
+import {availableIssuer, buildBody, checkBinding, matchesInfrastructure, checkEdit, mirrorDraft, reviewMirror, scaling, validateBody, validatePool, verifyClusterDeletion, verifyIdentity} from "./create.js";
 
 const target = {account: "123456789012", region: "us-east-1"};
 const cluster = {metadata: {name: "dev"}, spec: {hostedCluster: {release: {image: "example/image"}}}};
@@ -208,4 +208,31 @@ test("cluster deletion rechecks the reviewed identity, phase and protection befo
     assert.deepEqual(calls, [[path]]);
   }
   await verifyClusterDeletion(async () => original, path, original);
+});
+
+test("the network stack's private zone must match the effective hosted cluster name", () => {
+  const stack = {stack:"demo-vpc",name:"demo"};
+  const dns = new Map([["uid","demo"],["other","unrelated"]]);
+  checkBinding(stack,"demo","",dns);
+  checkBinding(stack,"a-longer-display-name","uid",dns);
+  assert.throws(() => checkBinding(stack,"wrong","",dns),/internal name/);
+  assert.throws(() => checkBinding(stack,"demo","other",dns),/internal name/);
+  assert.throws(() => checkBinding(stack,"demo","missing",dns),/listed DNS/);
+  checkBinding({},"unbound","",dns);
+});
+
+test("infrastructure verification applies only to the actual generated roles, issuer and network", () => {
+  const config={values:{name:"dev",prefix:"dev"},done:[{},{},{uid:"oidc-uid"},{},
+    {vpc:"vpc-1",subnet:"subnet-1",zone:"us-east-1a"}]};
+  const {spec} = buildBody("clusters", clusterFields, target);
+  assert.ok(matchesInfrastructure(config,spec,target));
+  assert.ok(!matchesInfrastructure(config,{...spec,oidcConfigId:"other"},target));
+  const {aws}=spec.hostedCluster.platform;
+  for (const [object,key] of [[aws,"region"],[aws.cloudProviderConfig,"vpc"],[aws.cloudProviderConfig,"zone"],
+    [aws.cloudProviderConfig.subnet,"id"],...Object.keys(aws.rolesRef).map(key=>[aws.rolesRef,key])]) {
+    const saved=object[key];
+    object[key]="changed";
+    assert.ok(!matchesInfrastructure(config,spec,target),key);
+    object[key]=saved;
+  }
 });
