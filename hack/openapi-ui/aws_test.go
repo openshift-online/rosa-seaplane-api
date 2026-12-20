@@ -86,7 +86,7 @@ func TestAWSSuggestions(t *testing.T) {
 		want        string
 	}{
 		{"vpcs", 200, 2, `[{"id":"vpc-00000001","name":"example","cidr":"10.0.0.0/16","isDefault":true}]`},
-		{"subnets?vpc=vpc-00000001", 200, 1, `[{"id":"subnet-abc","zone":"us-east-1b"}]`},
+		{"subnets?vpc=vpc-00000001", 200, 1, `[{"id":"subnet-abc","vpc":"vpc-00000001","zone":"us-east-1b"}]`},
 		{"role-prefixes", 200, 2, `["another","teams/rosa/dev"]`},
 		{"subnets", 400, 0, "A VPC ID is required"},
 		{"subnets?vpc=*", 400, 0, "A VPC ID is required"},

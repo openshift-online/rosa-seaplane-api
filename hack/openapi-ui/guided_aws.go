@@ -95,9 +95,16 @@ func (e *guidedEnvironment) checkAttachments(ctx context.Context, name string, p
 // Verify a matching Allow statement for this provider. This checks the
 // principal, not the effective permissions of the role or its service accounts.
 func trustMatches(document, principal string, worker bool) bool {
+	if worker {
+		principal = "ec2.amazonaws.com"
+	}
+	return slices.Contains(trustPrincipals(document, worker), principal)
+}
+
+func trustPrincipals(document string, worker bool) []string {
 	raw, err := url.PathUnescape(document)
 	if err != nil {
-		return false
+		return nil
 	}
 	var policy struct {
 		Statement []struct {
@@ -107,26 +114,33 @@ func trustMatches(document, principal string, worker bool) bool {
 		}
 	}
 	if json.Unmarshal([]byte(raw), &policy) != nil {
-		return false
+		return nil
 	}
 	kind, action := "Federated", "sts:AssumeRoleWithWebIdentity"
 	if worker {
-		kind, principal, action = "Service", "ec2.amazonaws.com", "sts:AssumeRole"
+		kind, action = "Service", "sts:AssumeRole"
 	}
+	var out []string
 	for _, s := range policy.Statement {
-		if s.Effect == "Allow" && containsValue(s.Principal[kind], principal) && containsValue(s.Action, action) {
-			return true
+		if s.Effect == "Allow" && slices.Contains(policyStrings(s.Action), action) {
+			out = append(out, policyStrings(s.Principal[kind])...)
 		}
 	}
-	return false
+	return out
 }
 
-func containsValue(value any, want string) bool {
-	if value == want {
-		return true
+func policyStrings(value any) []string {
+	if s, ok := value.(string); ok {
+		return []string{s}
 	}
 	list, _ := value.([]any)
-	return slices.Contains(list, any(want))
+	var out []string
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (e *guidedEnvironment) checkRoles(ctx context.Context, in guidedInput) (guidedResult, error) {
