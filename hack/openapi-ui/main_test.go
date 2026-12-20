@@ -76,7 +76,7 @@ func TestLocalUI(t *testing.T) {
 		"/": "Search clusters", "/swagger": "SwaggerUIBundle({", "/openapi.yaml": "url: /api/v0",
 		"/features": "Search features", "/access": "policy-editor", "/access.js": "authz/policies", "/resources.js": "labelPatch",
 		"/seaplane.svg": "#ff4343", "/aws.js": "suggestAWS", "/roles.json": "controlPlaneOperatorARN",
-		"/infrastructure": "Prepare infrastructure", "/infrastructure.js": "Verify", "/guided.js": "guided/check", "/configurations.js": "configurationStore", "/guided.css": "#steps",
+		"/infrastructure": "Prepare infrastructure", "/infrastructure.js": "Verify", "/inventory.js": "reviewDraft", "/guided.js": "guided/check", "/configurations.js": "configurationStore", "/guided.css": "#steps",
 		"/builder.js": "policyBuilder", "/cedar.js": "fromStatement",
 		"/account": "workspace", "/account.js": "oidc_configs", "/manage.js": "function mount",
 		"/ui.js": "X-OpenAPI-Token", "/console.js": "renderList", "/shell.js": "/local/shell", "/create.js": "setupCreate", "/changes.js": "requestedSpec", "/fields.js": "settings", "/console.css": ".masthead",

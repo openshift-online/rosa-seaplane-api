@@ -2,6 +2,18 @@
 .guided::backdrop { background: #101d2f80; }
 #prepare-title { font-size: 22px; }
 .infra-note { color: var(--muted); }
+#individual { margin-top: 32px; }
+#resource-types { padding: 14px 18px; gap: 6px; }
+#resource-types button { height: 32px; border: 0; color: var(--muted); font-size: 14px; font-weight: 550; }
+#resource-types button[aria-pressed=true] { color: #0055a9; background: #e7f2ff; }
+#resource-table { border-top: 1px solid var(--line); }
+#resource-table button { font-size: 13px; white-space: nowrap; height: 32px; }
+#resource-table td { min-width: 115px; max-width: 370px; overflow-wrap: anywhere; }
+#resource-table small, #configurations small { display: block; color: var(--muted); margin-top: 5px; }
+#discovery-warning { margin-bottom: 16px; }
+#inspect dl { overflow-wrap: anywhere; }
+#configurations td { overflow-wrap: anywhere; }
+#configurations td:last-child { min-width: 145px; }
 #configurations .heading { gap: 8px; }
 #configurations button { font-size: 13px; height: 32px; }
 #configurations .inspect { background: none; border: none; color: var(--blue); padding: 0; font-size: 14px; font-weight: 600; }
@@ -60,8 +72,6 @@
   .guided .content, .guided footer { padding: 16px; }
   .guided .target-details, .guided .pair { grid-template-columns: minmax(0,1fr); }
 }
-
-#configurations small { display: block; margin-top: 5px; color: var(--muted); }
 
 @media (max-width: 760px) {
   #configurations table { min-width: 0; }

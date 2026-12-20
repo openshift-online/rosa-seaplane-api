@@ -48,21 +48,31 @@ make stage-openapi-ui CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 make ephemeral-openapi-ui ID=1234 CUSTOMER_PROFILE=default CUSTOMER_ACCOUNT_ID=123456789012
 ```
 
-## Prepare infrastructure
+## Discover and prepare infrastructure
 
-From the root of `rosa-seaplane-api`, run `make openapi-ui-rosa` once. It uses Git to fetch a pinned revision of [ROSA seaplane-v2](https://github.com/openshift/rosa/tree/seaplane-v2) and builds `bin/rosa-seaplane-v2`. To test another compatible build, set `ROSA_CLI_BIN` to its absolute path when starting the console. Use only a trusted binary. The server gives it the selected customer’s AWS credentials and an isolated configuration for each command.
+Open [Infrastructure](http://127.0.0.1:8282/infrastructure) or click **Refresh** to read the current Seaplane and AWS inventory. No saved setup or ROSA CLI is needed to browse. Select a configuration name to inspect its resources. **In use** identifies a visible cluster or a claimed OIDC issuer. Visible clusters have a **View cluster** link. A missing permission leaves other results visible and can make a status **Unknown**.
+
+Under **Individual resources**, inspect OIDC configurations, AWS providers, operator roles, worker profiles, VPCs, subnets and HCP stacks. For eligible issuers, role sets and networks, **Use in setup** opens the walkthrough with your selection. Providers and worker profiles are available for inspection. IAM is account-wide. Networks and stacks are regional. A resource without a visible cluster reference may still be in use.
+
+After cluster deletion, the console can suggest an unclaimed managed issuer and a role prefix when all seven operator roles trust the same provider. A matching private DNS name can suggest a network. Choose **Review suggestion** to confirm each selection. Discovery never runs a creation command or approves a step.
+
+AWS discovery temporarily uses your current profile directly. Listing resources uses `iam:ListOpenIDConnectProviders`, `iam:ListRoles`, `iam:ListInstanceProfiles`, `ec2:DescribeVpcs`, `ec2:DescribeSubnets` and `cloudformation:DescribeStacks`. Seaplane discovery uses `ListClusters` and `ListOIDCConfigs`.
+
+### Prepare infrastructure
+
+To run creation commands, run `make openapi-ui-rosa` once from the root of `rosa-seaplane-api`. It uses Git to fetch a pinned revision of [ROSA seaplane-v2](https://github.com/openshift/rosa/tree/seaplane-v2) and builds `bin/rosa-seaplane-v2`. To test another compatible build, set `ROSA_CLI_BIN` to its absolute path when starting the console. Use only a trusted binary. The server gives it the selected customer’s AWS credentials and an isolated configuration for each command.
 
 Start the console as above. Open **[Infrastructure](http://127.0.0.1:8282/infrastructure) → Prepare infrastructure** or use **Prepare infrastructure** on the Clusters page. If you have already started a cluster, choose **Prepare new infrastructure** in the form. It stays open with your edits while you work.
 
 1. Check your AWS caller and choose a configuration name. This suggests names for the resources and cluster.
 2. Create or reuse an unclaimed managed OIDC config. If its AWS provider is missing, you can create just the provider.
 3. Create or reuse the operator roles, worker role and instance profile. Preparation supports roles at the root IAM path. Choose a fresh prefix if the existing set is incomplete.
-4. Create an HCP network or choose an existing VPC and private subnet. A new stack’s private zone uses the configuration name. Match it to the cluster name or, for a DNS reservation, its **Internal name**. The reservation must appear in the form’s list so it can check the internal name. For reused networks, check private DNS and egress yourself.
+4. Create an HCP network, select an existing HCP stack or choose a VPC and private subnet. For a stack, the console checks its ID, private zone and first private subnet. Match the configuration name to the cluster name or, for a DNS reservation, its **Internal name**. The reservation must appear in the form’s list so it can check the internal name. For manually selected networks, check private DNS and egress yourself.
 5. Review the summary. **Create cluster** opens the standard form. **Use in cluster form** returns to the form you started with.
 
 **Review each CLI command before running it.** A NAT gateway and other AWS resources can incur charges. A failed command can leave resources behind. Refresh the step to check what exists before retrying.
 
-The browser saves named configurations and resource history for this endpoint, region, account and profile. It imports the previous Guided Create draft once. On **Infrastructure**, select a name to inspect its resources, **Verify** to recheck them, or **Resume setup** to continue. Verification stops if the issuer is claimed and marks the configuration **In use**. **Forget** removes the local record and history. Copy the list first if you need it for cleanup. AWS resources can outlive a cluster.
+The browser saves your selections, verification results and resource history for this endpoint, region, account and profile. It imports the previous Guided Create draft once. Matching cluster references and saved setups share a row. **Verify** rechecks completed saved setups without a known owner. It stops if the issuer is claimed. **Resume setup** continues a draft. **Forget saved setup** removes only the local record and history. Live resources remain visible. Copy the history first if you need it for cleanup.
 
 You need Seaplane permissions to list, read and create the selected resources and read the role policy mapping. The pinned CLI looks up existing OIDC configs on the first list page when creating roles or a provider. The walkthrough also checks AWS directly with `iam:GetOpenIDConnectProvider`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:GetInstanceProfile`, `cloudformation:DescribeStacks`, `ec2:DescribeSubnets` and `ec2:DescribeRouteTables`. Creating resources requires additional AWS permissions.
 

@@ -218,6 +218,9 @@ func (e *guidedEnvironment) checkRoles(ctx context.Context, in guidedInput) (gui
 }
 
 func (e *guidedEnvironment) checkNetwork(ctx context.Context, in guidedInput) (guidedResult, error) {
+	if in.Step == "network" && in.Existing && (in.StackID == "" || in.Stack == "") {
+		return guidedResult{}, errors.New("select an existing HCP network stack")
+	}
 	if in.Stack == "" {
 		if !vpcID.MatchString(in.VPC) || !subnetID.MatchString(in.Subnet) {
 			return guidedResult{}, errors.New("select a VPC and private subnet")
