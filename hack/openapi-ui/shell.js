@@ -1,17 +1,22 @@
 import {copyButton, el, table} from "./ui.js";
 
-const completingResource = /^(?:(?:oc|kubectl)\s+)?get\s+\S*$/;
-const verbs = ["api-resources", "clear", "get", "help", "logs", "use", "whoami"];
+const completingResource = /^(?:(?:oc|kubectl)\s+)?(?:get|describe)\s+\S*$/;
+const verbs = ["api-resources", "clear", "connect", "describe", "get", "help", "logs", "use", "version", "whoami"];
 const help = [
   ["get nodes -o wide", "List nodes with additional columns"],
   ["get pods -A", "List pods in all namespaces"],
   ["get pods -n default -l app=web", "Filter by namespace and label"],
   ["get deployment/web -o yaml", "Inspect a named resource as yaml or json"],
+  ["describe pod/NAME -n default", "Inspect a resource and its events"],
+  ["describe nodes", "Show up to 10 objects. Add --show-events=false to skip events"],
+  ["describe deployments -A -l app=web", "Find matching deployments across all namespaces"],
   ["get co", "Check OpenShift cluster operators"],
   ["logs POD -c CONTAINER --tail=100", "Read the last 1–1,000 lines of a pod log"],
   ["use NAMESPACE", "Change the namespace for this cluster"],
   ["api-resources", "Discover resource names and shortcuts"],
   ["whoami", "Show your identity inside Kubernetes"],
+  ["version", "Show the Kubernetes server version"],
+  ["connect", "Show the command for full terminal access"],
   ["clear", "Clear the output"]
 ];
 
@@ -21,7 +26,7 @@ export function suggestions(line, resources) {
   const fragment = words.at(-1);
   let choices = [];
   if (words.length === 1) choices = verbs;
-  if (words.length === 2 && words[0] === "get") {
+  if (words.length === 2 && ["get","describe"].includes(words[0])) {
     choices = resources.flatMap(r => [r.resource, r.singularResource, ...(r.shortNames || []),
       ...(fragment.includes(".") && r.group ? [r.resource + "." + r.group] : [])]);
   }
@@ -38,9 +43,9 @@ export function printTable({table: data, all, wide, resource}) {
     const {name, namespace} = row.object.metadata;
     const values = visible.map(i => row.cells[i] == null ? "" : String(row.cells[i]));
     if (all) values.unshift(namespace);
-    const command = resource && name && (!all || namespace) ?
-      "get " + resource + "/" + name + (namespace ? " -n " + namespace : "") + " -o yaml" : "";
-    return {values, command};
+    const target = resource && name && (!all || namespace) ?
+      resource + "/" + name + (namespace ? " -n " + namespace : "") : "";
+    return {values, command:target && "get " + target + " -o yaml", describe:target && "describe " + target};
   });
   return {headers, rows};
 }
@@ -70,8 +75,11 @@ function output(result, run) {
   const {headers,rows} = data;
   const name = result.resources ? 0 : headers.findIndex(label => label.toLowerCase() === "name");
   const text = [headers, ...rows.map(row => row.values)].map(row => row.join("\t")).join("\n");
-  const node = table(headers, rows.map(({values, command}) => values.map((value,i) =>
-    command && i === name ? button(value, () => run(command), "shell-link") : value)));
+  const node = table(result.resource ? [...headers,"Details"] : headers, rows.map(({values, command, describe}) => {
+    const cells = values.map((value,i) => command && i === name ? button(value, () => run(command), "shell-link") : value);
+    if (result.resource) cells.push(describe ? button("Describe", () => run(describe), "shell-link") : "");
+    return cells;
+  }));
   return {node,text};
 }
 
@@ -90,6 +98,19 @@ export function shell(cluster) {
     if (saved?.namespace) namespace = saved.namespace;
   } catch { /* Session storage may be disabled. */ }
   index = history.length;
+  const connection = new AbortController();
+  const access = el("section", "panel terminal-access");
+  const snippet = el("pre", "", "Preparing terminal command…");
+  const heading = el("div", "toolbar", el("h2", "", "Connect from your terminal"));
+  access.append(heading, el("p", "", "Paste into bash or zsh to open a shell with a temporary kubeconfig. Try oc get nodes or kubectl get nodes. Type exit to return."), snippet,
+    el("p", "", "Your full cluster permissions apply here. Keep the console running if you use a shared AWS profile."));
+  query("connect", connection.signal).then(result => {
+    snippet.textContent = result.text;
+    if (result.notice) snippet.before(el("p", "warning", result.notice));
+    heading.append(copyButton(() => result.text, "Copy command"));
+  }).catch(error => {
+    if (!connection.signal.aborted) snippet.textContent = error.message;
+  });
   const view = el("section", "shell");
   view.dataset.uid = uid;
   const screen = el("div", "shell-screen");
@@ -102,7 +123,12 @@ export function shell(cluster) {
   const title = el("div", "shell-title", el("strong", "", name), el("span", "", target.region),
     el("span", "shell-mode", "Read-only"));
   title.title = endpoint.host;
-  const bar = el("div", "shell-bar", title, button("Help", () => run("help")),
+  const terminal = button("Terminal access", () => {
+    if (view.classList.contains("expanded")) expand.click();
+    access.scrollIntoView({block:"nearest"});
+    heading.querySelector("button")?.focus({preventScroll:true});
+  });
+  const bar = el("div", "shell-bar", title, terminal, button("Help", () => run("help")),
     button("Clear", () => run("clear")), expand);
   const prompt = el("span", "shell-prompt", namespace + " ❯");
   const input = el("input", "");
@@ -124,7 +150,7 @@ export function shell(cluster) {
   view.append(bar, screen, choices, form, hints);
   screen.append(el("div", "shell-welcome", el("strong", "", "Kubernetes shell"),
     "Run a read-only query using your current AWS identity. You can prefix commands with oc or kubectl.",
-    el("div", "shell-examples", ...["get nodes", "get co", "get pods -A", "whoami"].map(line =>
+    el("div", "shell-examples", ...["get nodes", "describe nodes", "get co", "get pods -A", "whoami"].map(line =>
       button(line, () => run(line))))));
   requestAnimationFrame(() => {
     if (!view.isConnected) return;
@@ -192,6 +218,7 @@ export function shell(cluster) {
         const {node,text} = output(result,run);
         header.append(copyButton(() => text, "Copy"));
         entry.append(node);
+        if (result.notice) entry.append(el("p","shell-warning",result.notice));
         if (result.more) entry.append(el("p","shell-warning","Showing the first 500 results. Narrow the query by label or namespace."));
       }
       remember(line);
@@ -252,6 +279,9 @@ export function shell(cluster) {
     if (choices.textContent) choices.replaceChildren();
     else if (view.classList.contains("expanded")) expand.click();
   };
-  view.dispose = () => pending?.abort();
-  return view;
+  view.dispose = () => {
+    connection.abort();
+    pending?.abort();
+  };
+  return el("div", "shell-layout", view, access);
 }

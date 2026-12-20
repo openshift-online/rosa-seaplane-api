@@ -57,6 +57,16 @@ func (k guestClient) discover() ([]resource, error) {
 
 func (k guestClient) execute(c command) (result, error) {
 	switch c.verb {
+	case "version":
+		raw, err := k.request("/version", nil, "application/json")
+		if err != nil {
+			return result{}, err
+		}
+		var info struct{ GitVersion, Platform string }
+		if json.Unmarshal(raw, &info) != nil || info.GitVersion == "" {
+			return result{}, errors.New("no server version in Kubernetes response")
+		}
+		return result{Text: "Server version: " + info.GitVersion + "  " + info.Platform}, nil
 	case "whoami":
 		raw, err := k.request("/apis/authentication.k8s.io/v1/selfsubjectreviews", nil, "application/json")
 		if err != nil {
@@ -90,6 +100,9 @@ func (k guestClient) execute(c command) (result, error) {
 	r, err := resolve(k.catalog, c.resource)
 	if err != nil {
 		return result{}, err
+	}
+	if c.verb == "describe" {
+		return k.describe(c, r)
 	}
 	return k.get(c, r)
 }

@@ -1,6 +1,6 @@
 # Usage
 
-The local console requires Go and Make. It signs requests with AWS SigV4. Only creating infrastructure with ROSA needs the CLI. No `rosa login` is required.
+The local console requires Go and Make. It signs requests with AWS SigV4. Creating infrastructure with ROSA and connecting from your terminal also require the Seaplane CLI. No `rosa login` is required.
 
 ## Shared development accounts
 
@@ -88,11 +88,19 @@ Choose **Create node pool** after submission to review worker settings in the ex
 
 ## Query the hosted cluster
 
-Open **Clusters → your cluster → Shell** and try `whoami`, `get nodes` or `get pods -A`. Type `help` for the supported read-only commands. You can use the `oc` or `kubectl` prefix without installing either CLI. The shell uses the current AWS profile and keeps the short-lived cluster token in the local server’s memory. No kubeconfig is needed.
+Open **Clusters → your cluster → Shell** and try `whoami`, `version`, `get nodes` or `get pods -A`. Type `help` for the supported read-only commands. You can use the `oc` or `kubectl` prefix without installing either CLI. The browser shell uses the current AWS profile and keeps the short-lived cluster token in the local server’s memory. No kubeconfig is needed.
+
+Select **Describe** in a results table or run `describe pod/NAME -n NAMESPACE`. The console summarizes supported objects and shows up to 50 related events per object. Use `describe pods -A -l app=web` to inspect up to 10 matches. Add `--show-events=false` to skip event lookups.
 
 Your machine must be able to reach the cluster API over HTTPS. The region needs an IAM login issuer. The console uses `ListClusters` to show the cluster, `DescribeCluster` to check its identity and endpoint before each query, and `ClusterAuthenticate` to obtain a login token. Your IAM user or role needs the corresponding Cedar grants. If `whoami` succeeds but a query is forbidden, check Kubernetes RBAC for the reported identity.
 
 The browser tab remembers successful commands and your namespace per cluster. `clear` removes the displayed output. Avoid entering credentials or sharing sensitive object data and logs.
+
+### Connect from your terminal
+
+For the full CLI, install `oc` or `kubectl` and build the Seaplane CLI with `make openapi-ui-rosa` in `rosa-seaplane-api`. In **Shell**, choose **Terminal access → Copy command** or type `connect`. Paste the command into bash or zsh. It runs `rosa create kubeconfig` for the selected cluster and profile and starts a shell with a temporary kubeconfig. Try `oc get nodes` or `kubectl get nodes`. Your full cluster permissions apply, including writes if authorized.
+
+Keep the console running for shared AWS profiles. Its launcher owns the temporary AWS configuration. Type `exit` to close the shell and remove the temporary kubeconfig. Your original shell and kubeconfig stay unchanged.
 
 ## Test the console
 
