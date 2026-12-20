@@ -13,7 +13,7 @@ import (
 type command struct {
 	verb, resource, name, namespace string
 	output, selector, container     string
-	all                             bool
+	all, hideEvents                 bool
 	tail                            int
 }
 
@@ -37,16 +37,16 @@ func parseCommand(line, namespace string) (command, error) {
 	}
 	c.verb, args = args[0], args[1:]
 	switch c.verb {
-	case "whoami", "api-resources":
+	case "whoami", "api-resources", "connect", "version":
 		if len(args) > 0 {
 			return c, fmt.Errorf("%s takes no arguments", c.verb)
 		}
 		return c, nil
-	case "get", "logs":
+	case "get", "logs", "describe":
 		err := c.parseArgs(args)
 		return c, err
 	default:
-		return c, fmt.Errorf("unknown command %q. Type help for supported commands", c.verb)
+		return c, fmt.Errorf("unsupported command %q. Type help for browser commands or connect for full terminal access", c.verb)
 	}
 }
 
@@ -57,6 +57,10 @@ func (c *command) parseArgs(args []string) error {
 		word := args[i]
 		if !strings.HasPrefix(word, "-") {
 			positional = append(positional, word)
+			continue
+		}
+		if c.verb == "describe" && (word == "--show-events=false" || word == "--show-events=true" || word == "--show-events") {
+			c.hideEvents = word == "--show-events=false"
 			continue
 		}
 		if word == "-A" || word == "--all-namespaces" {
@@ -96,6 +100,9 @@ func (c *command) operands(positional []string) error {
 		}
 	} else {
 		if len(positional) < 1 || len(positional) > 2 {
+			if c.verb == "describe" {
+				return fmt.Errorf("usage: describe RESOURCE [NAME] [-n NAMESPACE | -A] [-l KEY=VALUE] [--show-events=false]")
+			}
 			return fmt.Errorf("usage: get RESOURCE [NAME] [-n NAMESPACE | -A] [-l KEY=VALUE] [-o wide|json|yaml]")
 		}
 		resource, name, slash := strings.Cut(positional[0], "/")
@@ -129,7 +136,7 @@ func (c *command) option(key, value string) error {
 			return fmt.Errorf("choose wide, json or yaml for output")
 		}
 		c.output = value
-	case c.verb == "get" && (key == "-l" || key == "--selector"):
+	case (c.verb == "get" || c.verb == "describe") && (key == "-l" || key == "--selector"):
 		c.selector = value
 	case c.verb == "logs" && (key == "-c" || key == "--container"):
 		if !dnsLabel.MatchString(value) {

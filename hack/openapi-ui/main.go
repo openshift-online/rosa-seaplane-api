@@ -155,7 +155,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 		mux.HandleFunc("GET /local/aws/subnets", protected(s.discovery.suggestions))
 		mux.HandleFunc("GET /local/aws/role-prefixes", protected(s.discovery.suggestions))
 	}
-	shell := &clusterShell{platform: s.Target, signer: signer}
+	shell := &clusterShell{platform: s.Target, signer: signer, profile: s.Profile, region: s.Region}
 	mux.HandleFunc("POST /local/shell", protected(shell.serve))
 	cedar := newCedarEditor()
 	mux.HandleFunc("GET /local/cedar/actions", protected(cedar.actions))

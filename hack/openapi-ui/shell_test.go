@@ -17,6 +17,8 @@ func TestCommand(t *testing.T) {
 		"get --raw=/api", "get pods/exec/more", "get pods .", "get pod/a b", "get pods/../",
 		"get pods -n ../test", "get pods -n foo -A", "get pods -o jsonpath", "get pods --watch",
 		"oc logs pod/", "logs ../../pod", "logs p -c ../x", "logs p --tail=9999", "logs p -A", "get pods | sh",
+		"describe", "describe pod/../x", "describe pod/foo -A", "describe pods --show-events=maybe",
+		"describe nodes -o json", "describe pods --server=attacker", "get pods --show-events=false", "connect dev", "version --raw",
 	} {
 		if _, err := parseCommand(line, "default"); err == nil {
 			t.Errorf("accepted %q", line)
@@ -29,6 +31,8 @@ func TestCommand(t *testing.T) {
 		{"oc get deploy/foo --namespace=apps -o yaml", "deploy", "foo", "apps", "yaml", "", false},
 		{"kubectl get pods -A --selector=app=router -o wide", "pods", "", "local", "wide", "app=router", true},
 		{"get po router --output json", "po", "router", "local", "json", "", false},
+		{"oc describe po/router -n apps", "po", "router", "apps", "", "", false},
+		{"kubectl describe pods -A -l app=web", "pods", "", "local", "", "app=web", true},
 	} {
 		got, err := parseCommand(tc.line, "local")
 		if err != nil || got.resource != tc.resource || got.name != tc.name || got.namespace != tc.ns || got.all != tc.all || got.selector != tc.selector || got.output != tc.output {
@@ -52,6 +56,19 @@ const namedDiscovery = `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{"n
 {"version":"v1","resources":[{"resource":"clusteroperators","shortNames":["co"],"scope":"Cluster","verbs":["get","list"]}]}]},
 {"metadata":{"name":"demo.test"},"versions":[{"version":"v1","resources":[{"resource":"widgets","scope":"Cluster","verbs":["list"]}]}]}]}`
 const testTable = `{"kind":"Table","columnDefinitions":[{"name":"Name"},{"name":"Node","priority":1}],"rows":[{"cells":["router","worker"],"object":{"metadata":{"name":"router","namespace":"apps","annotations":{"last-applied":"private-data"}},"spec":{"key":"private-data"}}}]}`
+
+func TestServerVersion(t *testing.T) {
+	k := guestClient{ctx: t.Context(), origin: "https://api.demo.example.org", login: &login{}, transport: shellTransport(func(req *http.Request) *http.Response {
+		if req.Method != "GET" || req.URL.Path != "/version" {
+			t.Fatal(req.Method, req.URL)
+		}
+		return reply(200, `{"gitVersion":"v1.35.0","platform":"linux/amd64"}`)
+	})}
+	cmd, _ := parseCommand("kubectl version", "default")
+	if got, err := k.execute(cmd); err != nil || got.Text != "Server version: v1.35.0  linux/amd64" {
+		t.Fatal(got.Text, err)
+	}
+}
 
 func TestGuestQueries(t *testing.T) {
 	var last *http.Request
@@ -122,7 +139,7 @@ func TestGuestQueries(t *testing.T) {
 		t.Fatal(got.Text)
 	}
 	before := last
-	for _, line := range []string{"get secrets", "get secret", "get widgets -o yaml", "get widgets foo", "get unknown"} {
+	for _, line := range []string{"get secrets", "get secret", "get widgets -o yaml", "get widgets foo", "get unknown", "describe secrets", "describe widgets.demo.test"} {
 		cmd, _ := parseCommand(line, "")
 		if _, err := k.execute(cmd); err == nil || last != before {
 			t.Errorf("%q reached cluster", line)
@@ -204,6 +221,43 @@ func TestShellBoundary(t *testing.T) {
 	s.handler("", nil).ServeHTTP(w, httptest.NewRequest("POST", "http://"+s.Host+"/local/shell", nil))
 	if w.Code != 403 {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestShellTerminal(t *testing.T) {
+	t.Setenv("ROSA_CLI_BIN", "/missing/rosa")
+	t.Setenv("AWS_CONFIG_FILE", "/tmp/team profile")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "never-export-this")
+	target, _ := url.Parse("https://seaplane.example/prod")
+	s := clusterShell{platform: target, region: "us-east-1", profile: "dev's $(id)"}
+	s.signer = shellTransport(func(r *http.Request) *http.Response {
+		if r.Method != "GET" || r.URL.Path != "/prod/api/v0/clusters/dev" {
+			t.Fatal("terminal instructions must not request credentials", r.URL)
+		}
+		return reply(200, `{"metadata":{"uid":"u1"},"status":{"baseDomain":"example.org","controlPlaneEndpoint":{"host":"api.assigned.example.org"}}}`)
+	})
+	input := shellRequest{Cluster: "dev", UID: "u1"}
+	cmd, _ := parseCommand("connect", "")
+	got, err := s.run(t.Context(), input, cmd)
+	if err != nil || len(s.sessions) != 0 || !strings.Contains(got.Notice, "make openapi-ui-rosa") || strings.Contains(got.Text, "never-export-this") {
+		t.Fatal(got, err)
+	}
+	for _, part := range []string{"export AWS_CONFIG_FILE='/tmp/team profile'", "KUBECONFIG=$(mktemp)", `trap 'rm -f -- "$KUBECONFIG"' EXIT`,
+		`create kubeconfig --cluster dev --seaplane-url https://seaplane.example/prod --region us-east-1 --profile 'dev'\''s $(id)'`} {
+		if !strings.Contains(got.Text, part) {
+			t.Fatalf("missing %q in %s", part, got.Text)
+		}
+	}
+	input.UID = "other"
+	if _, err := s.run(t.Context(), input, cmd); err == nil {
+		t.Fatal("generated instructions for replaced cluster")
+	}
+	t.Setenv("AWS_CONFIG_FILE", "")
+	t.Setenv("ROSA_CLI_BIN", "/bin/sh")
+	s.profile = "personal"
+	if got, err := s.terminal("dev"); err != nil || got.Notice != "" || strings.Contains(got.Text, "export AWS_") || !strings.Contains(got.Text, "--profile personal") {
+		t.Fatal(got, err)
 	}
 }
 

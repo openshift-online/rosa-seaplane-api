@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,10 +20,11 @@ import (
 
 // One console process has one AWS identity and one Platform API target.
 type clusterShell struct {
-	platform      *url.URL
-	signer, guest http.RoundTripper
-	mu            sync.Mutex
-	sessions      map[string]*login
+	platform        *url.URL
+	profile, region string
+	signer, guest   http.RoundTripper
+	mu              sync.Mutex
+	sessions        map[string]*login
 }
 
 type login struct {
@@ -43,6 +46,7 @@ type result struct {
 	Wide      bool          `json:"wide,omitempty"`
 	All       bool          `json:"all,omitempty"`
 	More      bool          `json:"more,omitempty"`
+	Notice    string        `json:"notice,omitempty"`
 }
 
 func (s *clusterShell) serve(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +184,10 @@ func (s *clusterShell) run(ctx context.Context, input shellRequest, c command) (
 	if err != nil {
 		return result{}, err
 	}
+	// Showing terminal instructions requires no guest token or subprocess.
+	if c.verb == "connect" {
+		return s.terminal(input.Cluster)
+	}
 	state := s.session(input.UID, origin)
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -206,6 +214,36 @@ func (s *clusterShell) run(ctx context.Context, input shellRequest, c command) (
 		state.Token = ""
 	}
 	return result{}, errUnauthorized
+}
+
+// Only the user’s terminal runs this snippet. Shared profiles live in
+// temporary files owned by the launcher and must persist for the exec plugin.
+func (s *clusterShell) terminal(name string) (result, error) {
+	path, err := cliPath()
+	var notice string
+	if err != nil {
+		path = "./bin/rosa-seaplane-v2"
+		notice = "Run make openapi-ui-rosa in rosa-seaplane-api first. Paste this command from that checkout."
+	}
+	lines := []string{"("}
+	for _, key := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
+		if path := os.Getenv(key); path != "" {
+			abs, err := filepath.Abs(path)
+			if err != nil {
+				return result{}, fmt.Errorf("cannot resolve %s. Restart the console with an absolute path", key)
+			}
+			lines = append(lines, "  export "+key+"="+displayCommand([]string{abs}))
+		}
+	}
+	cmd := displayCommand([]string{path, "create", "kubeconfig", "--cluster", name, "--seaplane-url", s.platform.String(), "--region", s.region, "--profile", s.profile})
+	lines = append(lines,
+		"  KUBECONFIG=$(mktemp) || exit 1",
+		"  export KUBECONFIG",
+		`  trap 'rm -f -- "$KUBECONFIG"' EXIT`,
+		"  "+cmd+` > "$KUBECONFIG" || exit 1`,
+		`  "${SHELL:-/bin/sh}" -i`,
+		")")
+	return result{Text: strings.Join(lines, "\n"), Notice: notice}, nil
 }
 
 var errUnauthorized = errors.New("the Kubernetes API rejected the cluster token")
