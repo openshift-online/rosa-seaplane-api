@@ -24,7 +24,7 @@ import (
 	"github.com/vearutop/statigz"
 )
 
-//go:embed guided.html guided.js guided.css
+//go:embed guided.html guided.js guided.css infrastructure.js configurations.js
 //go:embed seaplane.svg
 //go:embed index.html features.html console.css console.js shell.js create.js aws.js roles.json changes.js fields.js ui.js manage.js account.js resources.js access.js cedar.js builder.js
 var ui embed.FS
@@ -107,7 +107,10 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	mux.HandleFunc("GET /features", render)
 	mux.HandleFunc("GET /swagger", render)
 	mux.HandleFunc("GET /seaplane.svg", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "seaplane.svg") })
-	mux.HandleFunc("GET /guided", render)
+	mux.HandleFunc("GET /infrastructure", render)
+	mux.Handle("GET /guided", http.RedirectHandler("/infrastructure", http.StatusFound))
+	mux.HandleFunc("GET /configurations.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "configurations.js") })
+	mux.HandleFunc("GET /infrastructure.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "infrastructure.js") })
 	mux.HandleFunc("GET /guided.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "guided.js") })
 	mux.HandleFunc("GET /guided.css", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, ui, "guided.css") })
 	for _, file := range []string{"console.css", "ui.js", "manage.js", "account.js", "access.js", "resources.js", "console.js", "shell.js", "create.js", "aws.js", "roles.json", "changes.js", "fields.js", "cedar.js", "builder.js"} {

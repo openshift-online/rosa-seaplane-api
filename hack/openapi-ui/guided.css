@@ -1,4 +1,18 @@
-.guided { max-width: 1152px; }
+.guided { width: min(1120px, 96vw); max-height: 94dvh; padding: 24px; border: 0; border-radius: 12px; background: #f5f7fa; color: var(--ink); }
+.guided::backdrop { background: #101d2f80; }
+#prepare-title { font-size: 22px; }
+.infra-note { color: var(--muted); }
+#configurations .heading { gap: 8px; }
+#configurations button { font-size: 13px; height: 32px; }
+#configurations .inspect { background: none; border: none; color: var(--blue); padding: 0; font-size: 14px; font-weight: 600; }
+#configurations tr.selected { background: #f1f7fe; }
+#inspect { margin-top: 20px; }
+#inspect .toolbar { margin-bottom: 12px; }
+#inspect .panel { margin: 0; }
+#inspect details { margin-top: 14px; }
+#inspect summary { font-weight: 550; cursor: pointer; }
+#inspect li { overflow-wrap: anywhere; }
+#setup-error { border-left: 3px solid #cb2828; background: #fff0ef; color: #8e1c1c; padding: 14px; overflow-wrap: anywhere; }
 .guided .layout { display: grid; grid-template-columns: 262px minmax(0, 1fr); gap: 24px; align-items: start; }
 .guided aside { min-width: 0; }
 #saved, .guided .hint, #record, .guided dt { color: var(--muted); font-size: 13px; }
@@ -32,16 +46,28 @@
 #outcome ul { list-style: none; font-size: 13px; padding: 0; margin: 6px 0 0; }
 #outcome details { margin-top: 8px; font-size: 13px; }
 #outcome details li { margin-top: 8px; }
-#preview, #output, .guided #error { margin: 20px 0 0; }
+#preview, #output, .guided #setup-error { margin: 20px 0 0; }
 #output pre { max-height: 260px; overflow: auto; }
 .guided pre { background: #172433; color: #edf4ff; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.65 ui-monospace, monospace; margin: 10px 0; padding: 16px; border-radius: 6px; }
 .guided footer { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 18px 30px; background: #fafbfd; }
 #previous { margin-right: auto; }
 .guided footer button { height: auto; min-height: 36px; padding-block: 7px; }
 @media (max-width: 810px) {
+  .guided { padding: 12px; }
   .guided .layout { grid-template-columns: minmax(0,1fr); gap: 14px; }
   #steps { display: flex; overflow: auto; }
   #steps button { flex-shrink: 0; width: auto; min-height: 40px; }
   .guided .content, .guided footer { padding: 16px; }
   .guided .target-details, .guided .pair { grid-template-columns: minmax(0,1fr); }
+}
+
+#configurations small { display: block; margin-top: 5px; color: var(--muted); }
+
+@media (max-width: 760px) {
+  #configurations table { min-width: 0; }
+  #configurations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  #configurations :is(th,td):nth-child(n+2):nth-child(-n+4), #configurations th:last-child { display: none; }
+  #configurations :is(th,td) { min-width: 0; max-width: none; padding: 10px 12px; }
+  #configurations td:last-child { grid-column: span 2; border-top: 0; padding-top: 0; }
+  #configurations .inspect { overflow-wrap: anywhere; height: auto; }
 }

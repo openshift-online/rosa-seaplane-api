@@ -1,12 +1,11 @@
-<main id="console" class="wrap guided" data-token="{{.Token}}" data-account="{{.Account}}" data-profile="{{.Profile}}" data-region="{{.Region}}" data-arn="{{.ARN}}" data-endpoint="{{.Target}}">
-  <a id="back" href="/">← All clusters</a>
+<dialog id="preparation" class="guided" aria-labelledby="prepare-title">
   <div class="toolbar">
-    <div class="heading"><h1>Guided Create</h1><span id="draft-name" class="count"></span></div>
-    <div class="heading"><span id="saved"></span><button id="restart">Start over</button></div>
+    <div class="heading"><h2 id="prepare-title">Prepare infrastructure</h2><span id="draft-name" class="count"></span></div>
+    <div class="heading"><span id="saved"></span><button id="close-setup">Close</button></div>
   </div>
   <div class="layout">
     <aside>
-      <nav class="panel" aria-label="Provisioning steps" id="steps"></nav>
+      <nav class="panel" aria-label="Infrastructure steps" id="steps"></nav>
       <details class="panel" id="record">
         <summary>Resource history</summary>
         <p>Keep this list for cleanup. AWS resources can outlive a cluster.</p>
@@ -32,10 +31,8 @@
               <p class="hint">Each step pauses for review. You can leave and return to this browser. No resources are created by opening this page or clicking Continue.</p>
             </div>
             <div data-step="configuration" hidden>
-              <label>Cluster name<input name="name" maxlength="18" placeholder="my-cluster" required></label>
-              <p class="hint">Start with a letter. Use up to 18 lowercase letters, digits or hyphens.</p>
-              <label>Release channel<select name="channel" required></select></label>
-              <p class="hint">Channels come from this account. Candidate releases require PrivateUpgradeChannels access.</p>
+              <label>Configuration name<input name="name" maxlength="18" placeholder="my-cluster" required></label>
+              <p class="hint">Use up to 18 lowercase letters, digits or hyphens, starting with a letter. This name suggests a cluster name and resource prefix.</p>
             </div>
             <div data-step="oidc" hidden>
               <label>OIDC configuration<select name="issuerMode"><option value="new">Create a managed issuer</option><option value="existing">Use an existing issuer</option></select></label>
@@ -53,7 +50,7 @@
               <label>Network<select name="networkMode"><option value="new">Create an HCP network</option><option value="existing">Use an existing VPC</option></select></label>
               <div id="stack-new">
                 <label>CloudFormation stack name<input name="stack" maxlength="128" required></label>
-                <p class="hint">One availability zone, one NAT gateway and a private hosted zone. The VPC uses 10.0.0.0/16. AWS charges apply.</p>
+                <p class="hint">One availability zone and one NAT gateway. The private hosted zone requires the internal cluster name <strong id="zone-binding"></strong>. The VPC uses 10.0.0.0/16. AWS charges apply.</p>
               </div>
               <div id="vpc-existing">
                 <label>VPC ID<input name="vpc" list="vpc-options" required placeholder="Select or enter a VPC ID"></label>
@@ -63,23 +60,14 @@
                 <p class="hint">Use a network prepared for HCP. We check the subnet’s VPC and routes. Verify private DNS and egress before continuing.</p>
               </div>
             </div>
-            <div data-step="cluster" hidden>
-              <p class="hint">This creates the control plane. AWS resources require separate cleanup.</p>
+            <div data-step="verify" hidden>
+              <dl class="target-details" id="prepared-values"></dl>
             </div>
-            <div data-step="pool" hidden>
-              <label>Machine pool name<input name="pool" required maxlength="32"></label>
-              <div class="pair">
-                <label>Instance type<input name="instance" required list="types"></label>
-                <datalist id="types"><option>m5.xlarge</option><option>m5.2xlarge</option><option>m6i.xlarge</option></datalist>
-                <label>Replicas<input type="number" name="replicas" min="1" max="100" required></label>
-              </div>
-            </div>
-            <div data-step="access" hidden><a id="cluster-link">View cluster and conditions →</a></div>
           </fieldset>
         </form>
         <p id="lookup" class="hint" role="status"></p>
         <div id="outcome" role="status" aria-live="polite"></div>
-        <div id="error" role="alert" hidden></div>
+        <div id="setup-error" role="alert" hidden></div>
         <div id="preview" hidden>
           <div class="toolbar"><strong id="command-title">ROSA command</strong><button id="copy-command">Copy command</button></div>
           <pre id="command"></pre>
@@ -91,11 +79,10 @@
       <footer>
         <button id="previous">← Back</button>
         <button id="change" hidden>Change selection</button>
-        <button id="review" class="primary" hidden>Review step</button>
+        <button id="review-step" class="primary" hidden>Review step</button>
         <button id="execute" class="primary" hidden></button>
         <button id="next" class="primary" hidden>Continue →</button>
       </footer>
     </section>
   </div>
-</main>
-<script type="module" src="/guided.js" nonce="{{.Nonce}}"></script>
+</dialog>
