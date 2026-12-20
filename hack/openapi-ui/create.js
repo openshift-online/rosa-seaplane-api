@@ -3,6 +3,8 @@ import {settings, validateRegistries} from "./fields.js";
 import {claim, clusterDeletionBlock} from "./resources.js";
 import {phaseOf} from "./ui.js";
 import {suggestAWS} from "./aws.js";
+import {prepare} from "./guided.js";
+import {configurations, newDraft, prepared, resources, verifySaved} from "./configurations.js";
 // Follow test/e2e-lifecycle/infra_test.go for both suggestions and generated ARNs.
 import roleSuffixes from "./roles.json" with {type: "json"};
 
@@ -208,6 +210,165 @@ export async function verifyClusterDeletion(api, path, original) {
   }
 }
 
+// Bind a prepared CloudFormation zone to the hosted cluster name. A DNS
+// reservation can supply a different internal name from metadata.name.
+export function checkBinding(config, name, dns, reservations) {
+  if (!config.stack) return;
+  const hosted = dns ? reservations.get(dns) : name;
+  if (dns && !hosted) throw new Error("Choose a listed DNS reservation so the private zone can be verified.");
+  if (hosted !== config.name) {
+    throw new Error("The private zone for " + config.stack + " requires the internal name " + config.name +
+      ". Check the cluster name and DNS reservation, or use a different network.");
+  }
+}
+
+export function matchesInfrastructure(draft, spec, target) {
+  const r = resources(draft);
+  const aws = spec?.hostedCluster?.platform?.aws;
+  const network = aws?.cloudProviderConfig;
+  return spec?.oidcConfigId === r.oidcUID && aws?.region === target.region &&
+    network?.vpc === r.vpc && network?.subnet?.id === r.subnet && network?.zone === draft.done[4].zone &&
+    Object.entries(roleSuffixes).every(([key, suffix]) =>
+      aws.rolesRef?.[key] === "arn:aws:iam::" + target.account + ":role/" + r.prefix + "-" + suffix);
+}
+
+function infrastructureForm(form, signal, choicesReady, generate) {
+  const target = form.closest("dialog").dataset;
+  const $ = selector => form.querySelector(selector);
+  const choice = $("#infra-choice");
+  const status = $("#infra-status");
+  const start = $("#new-infra");
+  const field = name => form.elements.namedItem(name);
+  const value = name => field(name).value.trim();
+  const reservations = () => new Map(Array.from($("#reservations").options, o => [o.value, o.dataset.internal]));
+  let active, lookup;
+  function refreshOptions() {
+    choice.replaceChildren(new Option("Enter manually", ""));
+    try {
+      for (const draft of configurations().list()) {
+        const note = draft.claimedBy ? " · In use" : prepared(draft) ? "" : " · Resume setup";
+        choice.add(new Option(draft.values.name + note, draft.id));
+      }
+    } catch { status.textContent = "Browser storage unavailable. Enter the resources manually."; }
+    choice.value = active?.id || "";
+  }
+  function stopLookup() {
+    lookup?.abort();
+    lookup = null;
+    start.disabled = false;
+  }
+  async function apply(draft) {
+    stopLookup();
+    lookup = new AbortController();
+    const pending = AbortSignal.any([signal, lookup.signal]);
+    start.disabled = true;
+    status.textContent = "Verifying the issuer, IAM roles and network…";
+    try {
+      const [result] = await Promise.all([verifySaved(draft, pending), choicesReady]);
+      if (pending.aborted) return;
+      if (!result.ready) throw new Error(result.message);
+      const r = resources(draft);
+      checkBinding(r, value("name") || r.name, value("dns"), reservations());
+      const updates = {oidc:r.oidcUID, prefix:r.prefix, vpc:r.vpc, subnet:r.subnet, zone:result.zone};
+      const replaces = Object.entries(updates).some(([k,v]) => value(k) && value(k) !== v);
+      if (replaces && !confirm("Replace the current OIDC and AWS fields with “" + r.name + "”? Your other settings will be kept.")) {
+        status.textContent = "Original fields kept.";
+        return;
+      }
+      // A newly prepared issuer may be newer than the initial list request.
+      if (![...field("oidc").options].some(o => o.value === r.oidcUID)) {
+        field("oidc").add(new Option(r.oidc + " · managed", r.oidcUID));
+      }
+      $("#issuer-status").textContent = "";
+      if (!value("name")) field("name").value = r.name;
+      field("vpc").value = r.vpc;
+      field("vpc").dispatchEvent(new Event("input"));
+      for (const [k,v] of Object.entries(updates)) field(k).value = v;
+      field("subnet").dispatchEvent(new Event("input"));
+      active = draft;
+      stopLookup();
+      refreshOptions();
+      generate();
+    } catch (e) {
+      if (!pending.aborted) status.textContent = e.message;
+    } finally {
+      if (!pending.aborted) {
+        stopLookup();
+        refreshOptions();
+      }
+    }
+  }
+  async function setup(draft) {
+    stopLookup();
+    choice.value = active?.id || "";
+    const result = await prepare(draft, "Use in cluster form");
+    if (signal.aborted) return;
+    refreshOptions();
+    if (result) await apply(result);
+  }
+  function select(id) {
+    stopLookup();
+    if (!id) {
+      active = null;
+      status.textContent = "Manual configuration. Existing fields kept.";
+      return;
+    }
+    const draft = configurations().read(id);
+    if (!draft) {
+      status.textContent = "Configuration unavailable in this browser for this account and profile.";
+      return;
+    }
+    choice.value = id;
+    if (prepared(draft)) apply(draft);
+    else setup(draft);
+  }
+  status.textContent = "";
+  start.disabled = false;
+  refreshOptions();
+  choice.onchange = () => select(choice.value);
+  start.onclick = () => {
+    const proposed = value("dns") ? reservations().get(value("dns")) : value("name");
+    setup(newDraft(proposed?.length <= 18 ? proposed : ""));
+  };
+  form.addEventListener("input", event => {
+    if (event.target === choice) return;
+    if (lookup) {
+      stopLookup();
+      choice.value = active?.id || "";
+      status.textContent = "Form changed. Select the configuration again to apply it.";
+    }
+  }, {signal});
+  return {
+    select, stopLookup,
+    describe(spec) {
+      if (!active || lookup) return;
+      const r = resources(active);
+      status.textContent = !matchesInfrastructure(active, spec, target) ? "Customized fields. Check your resources before sending." :
+        r.stack ? "Verified · Private zone " + r.name + ".hypershift.local" :
+        "Verified · Check private DNS and egress for this network.";
+    },
+    async recheck(text) {
+      if (!active) return;
+      const {spec} = JSON.parse(text);
+      if (!matchesInfrastructure(active, spec, target)) return;
+      const result = await verifySaved(active, signal);
+      if (!result.ready) throw new Error(result.message);
+      if (!matchesInfrastructure(active, spec, target)) {
+        throw new Error("Infrastructure changed. Review the configuration before creating a cluster.");
+      }
+    },
+    review(text) {
+      if (lookup) throw new Error("Wait for the infrastructure check to finish.");
+      if (!active) return;
+      const body = JSON.parse(text);
+      const config = resources(active);
+      if (body.spec?.hostedCluster?.platform?.aws?.cloudProviderConfig?.vpc === config.vpc)
+        checkBinding(config, body.metadata?.name, body.spec.dnsReservationId, reservations());
+      return !matchesInfrastructure(active, body.spec, target);
+    }
+  };
+}
+
 export function setupCreate({api, collection, copyButton, refresh, schedule, comparison}) {
   const dialog = document.querySelector("#create");
   const $ = selector => dialog.querySelector(selector);
@@ -217,7 +378,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   const send = $("#send");
   const success = document.querySelector("#created");
   const kinds = {clusters: "cluster", nodepools: "node pool", oidc_configs: "OIDC config", dns_reservations:"DNS reservation", image_mirrors: "image mirror"};
-  let path, cluster, current, endpoint, method, readSettings, lookups, manual, original, reviewed, armTimer;
+  let infrastructure, path, cluster, current, endpoint, method, readSettings, lookups, manual, original, reviewed, armTimer;
 
   function group(id, enabled) {
     const fieldset = $("#" + id);
@@ -247,6 +408,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
         if (Object.keys(changes).length) draft.spec.nodePool = changes;
       }
       readSettings(draft.spec);
+      infrastructure?.describe(draft.spec);
       editor.value = JSON.stringify(draft, null, 2);
       error.hidden = true;
     } catch (e) {
@@ -262,6 +424,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     const action = deleting ? "Delete " : current ? "Edit " : "Create ";
     $("#create-title").textContent = reviewed ? "Review " + kinds[path] + " · " + reviewed.name :
       action + kinds[path] + (current ? " · " + (current.id || current.metadata.name) : "");
+    $("#custom-infra").hidden = !reviewed?.custom;
     $("#patch-review").hidden = !reviewed?.changes;
     if (reviewed?.changes) $("#patch-review").replaceChildren(comparison(reviewed.changes, ["Current", "Patch"]));
     form.hidden = deleting || manual || !!reviewed;
@@ -339,7 +502,9 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
       for (const {metadata, status} of reservations.value) {
         if (metadata.deletionTimestamp || metadata.labels?.["seaplane.io/claimed-by-cluster-uid"]) continue;
         if (status?.phase !== "Ready" || !status.baseDomain || !status.internalHostedClusterName) continue;
-        $("#reservations").append(new Option(status.baseDomain, metadata.uid));
+        const option = new Option(status.baseDomain, metadata.uid);
+        option.dataset.internal = status.internalHostedClusterName;
+        $("#reservations").append(option);
       }
     } else hints.push("Could not load DNS reservations. You can enter a UID.");
     $("#lookup-status").textContent = hints.join(" ");
@@ -351,6 +516,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
   editor.oninput = () => { error.hidden = true; };
   $("#edit-json").onclick = () => {
     if (manual && editor.value !== original && !confirm("Discard your JSON edits and regenerate from the form?")) return;
+    infrastructure?.stopLookup();
     manual = !manual;
     if (manual) original = editor.value;
     else generate();
@@ -361,6 +527,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     if (!manual && method !== "DELETE" && !form.reportValidity()) return;
     try {
       const text = editor.value;
+      const custom = infrastructure?.review(text);
       if (!manual && !text) return showError(error.textContent);
       if (path === "image_mirrors") {
         reviewed = method === "DELETE" ? {name: current.id} : reviewMirror(text, current);
@@ -372,7 +539,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
         checkEdit(draft.spec);
         reviewed = {text, name: current.metadata.name, changes};
       } else {
-        reviewed = {text, name: validateBody(path, text, cluster)};
+        reviewed = {text, custom, name: validateBody(path, text, cluster)};
       }
       display();
       // A double-click on Review must not also press Create.
@@ -414,6 +581,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
           throw new Error("The resource changed while you were editing. Copy your draft, refresh and review the new values.");
         }
       }
+      await infrastructure?.recheck(reviewed.text);
       result = await api(endpoint, {method, body: reviewed.text});
     } catch (e) {
       reviewed = null;
@@ -430,6 +598,12 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
       link.href = "#cluster/" + encodeURIComponent(reviewed.name);
       link.textContent = "View cluster";
       message.append(link);
+      if (!current && result?.metadata?.uid) {
+        const pool = document.createElement("button");
+        pool.textContent = "Create node pool";
+        pool.onclick = () => openPool(result);
+        message.append(" ", pool);
+      }
     }
     if (path === "oidc_configs") {
       if (result?.metadata?.uid) message.append("UID " + result.metadata.uid);
@@ -440,7 +614,21 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     if (path !== "oidc_configs" || !document.querySelector("#inventory")) refresh();
   };
 
-  return (resource, parent, existing, remove = false) => {
+  function openPool(parent) {
+    open("nodepools", parent);
+    form.elements.namedItem("name").value = "workers";
+    const arn = parent.spec?.hostedCluster?.platform?.aws?.rolesRef?.nodePoolManagementARN;
+    const prefix = arn?.match(/:role\/([^/]+)-node-pool-management$/)?.[1];
+    if (prefix) {
+      form.elements.aws.checked = true;
+      form.elements.aws.dispatchEvent(new Event("change"));
+      form.elements.instanceProfile.value = prefix + "-ROSA-Worker-Role";
+      form.elements.instanceType.value = "m5.xlarge";
+    }
+    generate();
+  }
+
+  function open(resource, parent, existing, remove = false) {
     path = resource;
     current = existing;
     const mirror = path === "image_mirrors";
@@ -454,6 +642,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     reviewed = null;
     $("#endpoint").textContent = method + " /api/v0/" + endpoint;
     $("#name-label").textContent = mirror ? "Mirror ID" : parent ? "Pool name for " + parent.metadata.name : "Name";
+    group("infra-fields", !current && path === "clusters");
     group("cluster-fields", !current && path === "clusters");
     group("pool-fields", path === "nodepools");
     group("mirror-fields", mirror);
@@ -472,6 +661,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     group("cluster-zone", path === "clusters");
     group("pool-aws", path === "nodepools");
     form.scrollTop = 0;
+    infrastructure = null;
     lookups = new AbortController();
     if (!current && (path === "clusters" || path === "nodepools")) {
       suggestAWS(form, parent, lookups.signal, generate);
@@ -484,11 +674,15 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
       $("#reservations").replaceChildren();
       $("#lookup-status").textContent = current ? "Loading eligible channels…" : "Loading channels, OIDC configs and DNS reservations…";
       grants(lookups.signal);
-      choices(lookups.signal);
+      const ready = choices(lookups.signal);
+      if (!current) infrastructure = infrastructureForm(form, lookups.signal, ready, generate);
     }
     display();
     generate();
     dialog.showModal();
     schedule();
-  };
+    return infrastructure;
+  }
+
+  return open;
 }

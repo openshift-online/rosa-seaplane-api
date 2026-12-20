@@ -25,21 +25,16 @@ import (
 // The browser supplies form values only. Neither commands, flags, credentials
 // nor endpoints can be selected by the request to run a reviewed step.
 type guidedInput struct {
-	Step       string `json:"step"`
-	Name       string `json:"name"`
-	Channel    string `json:"channel"`
-	OIDC       string `json:"oidc"`
-	OIDCUID    string `json:"oidcUID"`
-	Prefix     string `json:"prefix"`
-	Stack      string `json:"stack"`
-	VPC        string `json:"vpc"`
-	Subnet     string `json:"subnet"`
-	Pool       string `json:"pool"`
-	Instance   string `json:"instance"`
-	Replicas   int    `json:"replicas"`
-	ClusterUID string `json:"clusterUID"`
-	PoolUID    string `json:"poolUID"`
-	Existing   bool   `json:"existing"`
+	Step     string `json:"step"`
+	Name     string `json:"name"`
+	OIDC     string `json:"oidc"`
+	OIDCUID  string `json:"oidcUID"`
+	Prefix   string `json:"prefix"`
+	Stack    string `json:"stack"`
+	StackID  string `json:"stackID"`
+	VPC      string `json:"vpc"`
+	Subnet   string `json:"subnet"`
+	Existing bool   `json:"existing"`
 }
 
 type guidedResult struct {
@@ -48,6 +43,8 @@ type guidedResult struct {
 	UID         string   `json:"uid,omitempty"`
 	VPC         string   `json:"vpc,omitempty"`
 	Subnet      string   `json:"subnet,omitempty"`
+	Zone        string   `json:"zone,omitempty"`
+	ClaimedBy   string   `json:"claimedBy,omitempty"`
 	Details     []string `json:"details,omitempty"`
 	Command     string   `json:"command,omitempty"`
 	Ticket      string   `json:"ticket,omitempty"`
@@ -222,22 +219,6 @@ func displayCommand(args []string) string {
 		quoted = append(quoted, arg)
 	}
 	return strings.Join(quoted, " ")
-}
-
-// The shared launchers create temporary profile files. Keep those paths scoped
-// to this subshell so other terminals and the user's default profile are untouched.
-func accessCommand(s session, path, name string) string {
-	lines := []string{"(", "  set -eC", "  umask 077"}
-	for _, k := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
-		if value := os.Getenv(k); value != "" {
-			lines = append(lines, "  export "+k+"="+displayCommand([]string{value}))
-		}
-	}
-	command := displayCommand([]string{path, "create", "kubeconfig", "--cluster", name,
-		"--seaplane-url", s.Target.String(), "--region", s.Region, "--profile", s.Profile})
-	file := "kubeconfig." + name
-	lines = append(lines, "  "+command+" > "+file, "  oc --kubeconfig "+file+" get nodes", ")")
-	return strings.Join(lines, "\n")
 }
 
 func cliPath() (string, error) {

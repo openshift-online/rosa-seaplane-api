@@ -137,6 +137,9 @@ func (e *guidedEnvironment) checkRoles(ctx context.Context, in guidedInput) (gui
 	if err != nil {
 		return guidedResult{}, err
 	}
+	if issuer.ClaimedBy != "" {
+		return issuer, nil
+	}
 	if !issuer.Ready {
 		return guidedResult{}, errors.New("complete the OIDC provider step first")
 	}
@@ -191,6 +194,7 @@ func (e *guidedEnvironment) checkRoles(ctx context.Context, in guidedInput) (gui
 		}
 		result := e.create("Create operator roles", "Creates seven operator roles, the EC2 worker role and its instance profile.", "operator-roles", "--hosted-cp", "--oidc-config-id", issuer.UID, "--prefix", in.Prefix, "--mode", "auto", "--yes")
 		result.Details = details
+		result.UID = issuer.UID
 		return result, nil
 	}
 	if slices.Contains(exists, false) || profile == nil || profile.InstanceProfile == nil || len(profile.InstanceProfile.Roles) != 1 || aws.ToString(profile.InstanceProfile.Roles[0].RoleName) != worker {
@@ -212,12 +216,18 @@ func (e *guidedEnvironment) checkNetwork(ctx context.Context, in guidedInput) (g
 	resp, err := e.cf.DescribeStacks(ctx, &cloudformation.DescribeStacksInput{StackName: aws.String(in.Stack)})
 	var api smithy.APIError
 	if errors.As(err, &api) && api.ErrorCode() == "ValidationError" && strings.Contains(api.ErrorMessage(), "does not exist") {
+		if in.StackID != "" || in.Step == "verify" {
+			return guidedResult{}, errors.New("the saved network stack is missing")
+		}
 		return e.create("Create network", "Creates a CloudFormation stack with a VPC, subnets, hosted zone and a billable NAT gateway. This may take several minutes.", "network", "--mode", "auto", "--param", "Name="+in.Stack, "--param", "ClusterName="+in.Name, "--param", "Region="+e.s.Region, "--param", "VpcCidr=10.0.0.0/16", "--param", "AvailabilityZoneCount=1", "--param", "SingleNatGateway=true"), nil
 	}
 	if err != nil || len(resp.Stacks) != 1 {
 		return guidedResult{}, errors.New("could not check the network stack. Check cloudformation:DescribeStacks access")
 	}
 	stack := resp.Stacks[0]
+	if in.StackID != "" && aws.ToString(stack.StackId) != in.StackID {
+		return guidedResult{}, errors.New("the saved network stack was replaced. Review the network step")
+	}
 	if stack.StackStatus != "CREATE_COMPLETE" && stack.StackStatus != "UPDATE_COMPLETE" {
 		return guidedResult{Message: "Network stack · " + string(stack.StackStatus) + ". Check CloudFormation and refresh. Do not retry creation while this stack exists."}, nil
 	}
@@ -253,7 +263,7 @@ func (e *guidedEnvironment) verifySubnet(ctx context.Context, vpc, subnet string
 		return guidedResult{}, errors.New("the subnet has a direct internet gateway route or its route table is missing. Choose a private subnet or create an HCP network")
 	}
 	result := verified("Subnet and routing checked. Verify DNS and egress separately for reused networks.", vpc, subnet, aws.ToString(sub.Subnets[0].AvailabilityZone))
-	result.VPC, result.Subnet = vpc, subnet
+	result.VPC, result.Subnet, result.Zone = vpc, subnet, aws.ToString(sub.Subnets[0].AvailabilityZone)
 	return result, nil
 }
 
