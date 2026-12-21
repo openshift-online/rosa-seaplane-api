@@ -1,13 +1,13 @@
-import {age, api, badge, collection, comparison, copyButton, el, facts, link, phase, table} from "./ui.js";
+import {age, api, badge, collection, comparison, copyButton, el, facts, link, phase, rawJSON, table} from "./ui.js";
 import {setupCreate, verifyIdentity} from "./create.js";
 import {action, button, inspect, inventory, mount, reload} from "./manage.js";
-import {claim, deletable, registerRole, segment} from "./resources.js";
+import {claim, deletable, getResource, registerRole, resourcePath} from "./resources.js";
 
 const create = setupCreate({api, collection, comparison, copyButton, refresh:reload, schedule:() => {}});
 
 function remove(kind, noun, item) {
   const name = item.metadata.name;
-  const path = kind + "/" + segment(name);
+  const path = resourcePath(kind, name);
   action({
     title:"Delete " + noun + " · " + name, submit:"Delete " + noun,
     warning:"This requests permanent deletion of " + name + ". Check the account and UID before proceeding.",
@@ -22,15 +22,22 @@ function remove(kind, noun, item) {
 }
 
 function resources(kind, noun) {
+  const oidc = kind === "oidc_configs";
+  const base = oidc ? "#oidc" : "#dns";
   return async ctx => {
-    const oidc = kind === "oidc_configs";
+    if (ctx.params.has("name")) {
+      ctx.tools.append(link("← All " + noun + "s", base));
+      const item = await getResource(kind, ctx.params.get("name"), ctx.signal);
+      ctx.tools.append(el("strong", "", item.metadata.name), phase(item));
+      ctx.content.replaceChildren(facts([["UID", item.metadata.uid], ["Claimed by cluster UID", claim(item)]]), rawJSON(item));
+      return;
+    }
     ctx.tools.append(button("Create " + noun, () => create(kind), "primary"));
     const items = await collection(kind, ctx.signal);
     const columns = ["Name", "Phase", ...(oidc ? ["Type", "Issuer URL"] : ["Base domain", "Internal name"]), "Claim", "Age", "Actions"];
     inventory(ctx, columns, items, item => {
       const {metadata, spec, status = {}} = item;
-      const name = button(metadata.name, () => inspect(metadata.name, item,
-        facts([["UID", metadata.uid], ["Claimed by cluster UID", claim(item)]])), "as-link");
+      const name = link(metadata.name, base + "?" + new URLSearchParams({name:metadata.name}));
       const actions = el("div", "actions", link("Labels", "/access#labels?" + new URLSearchParams({kind, name:metadata.name})));
       if (deletable(item)) actions.append(button("Delete", () => remove(kind, noun, item), "danger"));
       else if (metadata.deletionTimestamp) actions.append("Deleting");

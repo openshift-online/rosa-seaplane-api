@@ -1,6 +1,6 @@
 import {patchChanges, differences} from "./changes.js";
 import {settings, validateRegistries} from "./fields.js";
-import {claim, clusterDeletionBlock} from "./resources.js";
+import {checkPoolParent, claim, clusterDeletionBlock, resourcePath, segment} from "./resources.js";
 import {phaseOf} from "./ui.js";
 import {suggestAWS} from "./aws.js";
 import {prepare} from "./guided.js";
@@ -195,7 +195,8 @@ export function reviewMirror(text, current) {
 // A name can be reused after deletion. Check the original UID immediately before writing.
 export async function verifyIdentity(api, path, original) {
   const latest = await api(path);
-  if (!original.metadata.uid || latest.metadata?.uid !== original.metadata.uid || latest.metadata.deletionTimestamp) {
+  if (!original.metadata.uid || latest.metadata?.uid !== original.metadata.uid ||
+      latest.metadata.name !== original.metadata.name || latest.metadata.deletionTimestamp) {
     throw new Error("The resource was replaced or is being deleted. Refresh before continuing.");
   }
   return latest;
@@ -205,8 +206,8 @@ export async function verifyClusterDeletion(api, path, original) {
   const latest = await verifyIdentity(api, path, original);
   const blocked = clusterDeletionBlock(latest);
   if (blocked) throw new Error(blocked);
-  if (latest.metadata.name !== original.metadata.name || phaseOf(latest) !== phaseOf(original)) {
-    throw new Error("The cluster name or phase changed. Refresh and review it again.");
+  if (phaseOf(latest) !== phaseOf(original)) {
+    throw new Error("The cluster phase changed. Refresh and review it again.");
   }
 }
 
@@ -570,12 +571,13 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     send.textContent = "Sending…";
     let result;
     try {
-      if (path === "image_mirrors" || (path === "nodepools" && !current)) {
-        await verifyIdentity(api, "clusters/" + encodeURIComponent(cluster.metadata.name), cluster);
+      if (path === "image_mirrors" || path === "nodepools") {
+        await verifyIdentity(api, resourcePath("clusters", cluster.metadata.name), cluster);
       }
       if (current) {
         const mirror = path === "image_mirrors";
         const latest = mirror ? await api(endpoint) : await verifyIdentity(api, endpoint, current);
+        if (path === "nodepools") checkPoolParent(latest, cluster);
         const changed = mirror ? differences(current, latest).length : differences(current.spec, latest.spec).length;
         if (changed) {
           throw new Error("The resource changed while you were editing. Copy your draft, refresh and review the new values.");
@@ -633,8 +635,8 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     current = existing;
     const mirror = path === "image_mirrors";
     method = mirror && remove ? "DELETE" : current ? "PATCH" : "POST";
-    endpoint = mirror ? "clusters/" + encodeURIComponent(parent.metadata.name) + "/" + path : path;
-    if (current) endpoint += "/" + encodeURIComponent(mirror ? current.id : current.metadata.name);
+    endpoint = mirror ? resourcePath("clusters", parent.metadata.name) + "/" + path : path;
+    if (current) endpoint = mirror ? endpoint + "/" + segment(current.id) : resourcePath(path, current.metadata.name);
     readSettings = settings($("#settings"), path, current);
     $("#name-field").hidden = form.elements.namedItem("name").disabled = !!current;
     cluster = parent;

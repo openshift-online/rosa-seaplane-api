@@ -1,3 +1,5 @@
+import {api, collection} from "./ui.js";
+
 // Only use API resource names and IDs as single path segments.
 export function segment(name) {
   if (typeof name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error("Enter a valid resource name or ID.");
@@ -23,7 +25,7 @@ export function deleteClusterRequest(cluster, confirmation) {
   const blocked = clusterDeletionBlock(cluster);
   if (blocked) throw new Error(blocked);
   if (confirmation !== cluster.metadata.name) throw new Error("Type the exact cluster name to continue.");
-  return {method:"DELETE", path:"clusters/" + segment(cluster.metadata.name)};
+  return {method:"DELETE", path:resourcePath("clusters", cluster.metadata.name)};
 }
 
 export function registerRole({prefix, path, configurationRevision}) {
@@ -40,9 +42,44 @@ export function registerRole({prefix, path, configurationRevision}) {
 
 export const resourceKinds = {clusters:"Cluster", nodepools:"Node pool", oidc_configs:"OIDC config", dns_reservations:"DNS reservation"};
 
-export function labelPath(kind, name) {
+export function resourcePath(kind, name) {
   if (!Object.hasOwn(resourceKinds, kind)) throw new Error("Choose a resource type.");
-  return kind + "/" + segment(name) + "/labels";
+  return kind + "/" + segment(name);
+}
+
+export function labelPath(kind, name) {
+  return resourcePath(kind, name) + "/labels";
+}
+
+export async function getResource(kind, name, signal) {
+  const item = await api(resourcePath(kind, name), {signal});
+  if (item.metadata?.name !== name) throw new Error("The API returned a different resource. Refresh and try again.");
+  return item;
+}
+
+// List and Describe have separate Cedar permissions. A detail link must work
+// without first loading the account inventory or searching a list for the item.
+export async function loadClusterView(name, page, child, signal) {
+  if (!name) return {clusters:await collection("clusters", signal)};
+  const cluster = await getResource("clusters", name, signal);
+  if (page !== "pools") return {cluster};
+
+  const uid = cluster.metadata.uid;
+  if (!uid) throw new Error("Cannot load node pools without a cluster UID.");
+  if (!child) return {cluster, pools:await collection("nodepools", signal, {clusterId:uid})};
+
+  // The item endpoint takes the full cluster.pool name. Check the same parent
+  // UID as the filtered list, even if a cluster was deleted and recreated.
+  if (!child.startsWith(name + ".")) throw new Error("Node pool not found in this cluster.");
+  const pool = await getResource("nodepools", child, signal);
+  checkPoolParent(pool, cluster);
+  return {cluster, pool};
+}
+
+export function checkPoolParent(pool, cluster) {
+  if (!cluster.metadata.uid || pool.metadata.labels?.["seaplane.io/cluster-uid"] !== cluster.metadata.uid) {
+    throw new Error("Node pool not found in this cluster.");
+  }
 }
 
 export function labelPatch(key, value) {
@@ -62,6 +99,12 @@ function policyRef(type, id) {
 export function policyPath(type, id) {
   const ref = policyRef(type, id);
   return "authz/policies/" + segment(ref.id) + "?type=" + ref.type;
+}
+
+export async function getPolicy({type, id}, signal) {
+  const policy = await api(policyPath(type, id), {signal});
+  if (policy.type !== type || policy.id !== id) throw new Error("The API returned a different policy. Refresh and try again.");
+  return policy;
 }
 
 function revisionOf(item) {

@@ -15,6 +15,9 @@ import (
 
 func TestSignedRequest(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/v0/clusters/dev", ""},
+		{"GET", "/api/v0/nodepools?clusterId=parent&limit=100&offset=0", ""},
+		{"GET", "/api/v0/nodepools/dev.workers", ""},
 		{"PUT", "/api/v0/authz/policies/abc?type=custom", `{"name":"example"}`},
 		{"DELETE", "/api/v0/clusters/dev", ""},
 		{"POST", "/api/v0/clusters", `{"metadata":{"name":"dev"},"spec":{"channel":"stable"}}`},
