@@ -27,6 +27,8 @@ Set `RH_SSO_ENVIRONMENT=stage` explicitly when testing with stage SSO. The defau
 
 ## Build and test
 
+The [Containerfile](Containerfile) pins both base images by digest and builds a single Linux x86_64 image for Lambda.
+
 Run from the repository root. Tests use synthetic tokens, generated keys, a fake clock and local substitutes for JWKS and SSM. No AWS credentials or SSO tokens are needed.
 
 ```sh
@@ -38,9 +40,3 @@ make test-image-sso
 `make test-sso` runs under the race detector and is part of `make test-unit`. It covers policy JSON, token selection and validation, key rotation, concurrent requests, stale caches, dependency failures and credential disclosure.
 
 `make test-image-sso` runs `make image-sso` and starts a local mock Lambda Runtime API inside the resulting read-only container with external networking disabled. It invokes the packaged authorizer, checks the error and deny responses and inspects process logs for a synthetic token. It requires Podman or Docker with Linux amd64 support. The default local tag is `localhost/rosa-seaplane-sso:<short-git-sha>`.
-
-## Release
-
-The [pull request](../.tekton/rosa-seaplane-sso-pull-request.yaml) and [push](../.tekton/rosa-seaplane-sso-push.yaml) pipelines prefetch this module's dependencies for a hermetic build. The target is a single Linux x86_64 image for Lambda. Both base images are pinned by digest.
-
-Follow the [Konflux onboarding guide](https://github.com/openshift-online/rosa-seaplane/blob/main/docs/konflux-onboarding.md) to register the `rosa-seaplane-sso` component and ImageRepository under `rosa-seaplane`, configure the path-scoped PR check and arrange release to ECR. Verify the PR build before merging. Before switching API Gateway in `rosa-seaplane`, check the merged image's provenance, scan results and single-platform manifest, and pin the released image digest in the Lambda region's ECR repository.
