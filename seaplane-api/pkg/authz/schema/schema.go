@@ -17,8 +17,12 @@ var schemaContent []byte
 
 // Load resolves the embedded Cedar schema and creates its strict validator.
 func Load() (*resolved.Schema, *validate.Validator, error) {
+	return parseSchema(schemaContent)
+}
+
+func parseSchema(content []byte) (*resolved.Schema, *validate.Validator, error) {
 	var parsed schema.Schema
-	if err := parsed.UnmarshalCedar(schemaContent); err != nil {
+	if err := parsed.UnmarshalCedar(content); err != nil {
 		return nil, nil, fmt.Errorf("schema parsing: %w", err)
 	}
 	model, err := parsed.Resolve()
