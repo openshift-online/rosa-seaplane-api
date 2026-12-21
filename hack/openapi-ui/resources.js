@@ -28,11 +28,17 @@ export function deleteClusterRequest(cluster, confirmation) {
   return {method:"DELETE", path:resourcePath("clusters", cluster.metadata.name)};
 }
 
+// Match seaplane-common.DeriveRole, including the root path.
+export function validIAMPath(path) {
+  return typeof path === "string" && path.length <= 512 && path.startsWith("/") && path.endsWith("/") &&
+    path !== "//" && /^[\x21-\x7e]+$/.test(path) && !/[?*]/.test(path);
+}
+
 export function registerRole({prefix, path, configurationRevision}) {
   if (!/^[A-Za-z0-9_+=,.@-]+$/.test(prefix) || (prefix + "-HCP-ROSA-Installer-Role").length > 64) {
     throw new Error("Enter a valid installer role prefix.");
   }
-  if (!path.startsWith("/") || !path.endsWith("/") || path === "//" || path.length > 512 || /[?*\s]/.test(path)) {
+  if (!validIAMPath(path)) {
     throw new Error("Use an IAM path such as / or /rosa/.");
   }
   if (!/^[a-f0-9]{64}$/.test(configurationRevision)) throw new Error("Enter the 64-character configuration revision from installer role setup.");
@@ -82,9 +88,20 @@ export function checkPoolParent(pool, cluster) {
   }
 }
 
-export function labelPatch(key, value) {
-  if (!key || key.startsWith("seaplane.io/") || (value !== null && typeof value !== "string")) {
-    throw new Error("Use a customer label key and a string or null. The seaplane.io/ prefix is reserved.");
+export function labelPatch(key, value, labels) {
+  if (typeof key !== "string" || key.startsWith("seaplane.io/")) throw new Error("Use a customer label key. The seaplane.io/ prefix is reserved.");
+  const parts = key.split("/");
+  const name = parts.pop();
+  const valid = s => typeof s === "string" && /^[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/.test(s);
+  if (parts.length && (parts.length !== 1 || parts[0].length > 253 ||
+      !parts[0].split(".").every(p => /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/.test(p)))) {
+    throw new Error("Use a lowercase DNS prefix of up to 253 characters before the slash.");
+  }
+  if (!valid(name)) throw new Error("Use a 1–63 character label name with letters, digits, dots, underscores or hyphens. Start and end with a letter or digit.");
+  if (value !== null && value !== "" && !valid(value)) throw new Error("Use a valid label value of up to 63 characters, or leave it empty.");
+  if (labels && value !== null && !Object.hasOwn(labels, key) &&
+      Object.keys(labels).filter(k => !k.startsWith("seaplane.io/")).length >= 50) {
+    throw new Error("A resource may have at most 50 customer labels.");
   }
   return {[key]:value};
 }

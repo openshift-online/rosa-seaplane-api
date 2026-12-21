@@ -46,7 +46,7 @@ function attach(policy, checkRevision) {
   action({
     title:policy ? "Attach " + policy.type + " policy · " + policy.id : "Attach policy", submit:"Attach policy", fields,
     current:policy?.revision ? policy : undefined,
-    warning:"This changes the principal’s access. Global attachments apply across regions. An STS attachment persists for the exact ARN until detached, even if a session name is reused.",
+    warning:"Attachments follow the policy ID. Policy changes during or after review can change the principal’s access. Global attachments apply across regions. An STS attachment persists for the exact ARN until detached, even if a session name is reused.",
     build:values => attachmentWrite({...values, id:policy?.id ?? values.id, type:policy?.type ?? values.type}, target.account),
     check:checkRevision,
     success:"Policy attached."
@@ -176,14 +176,15 @@ function changeLabel(path, labels, key, remove = false) {
   const value = key && labels[key];
   if (!remove) fields.push({key:"value", label:"Label value", optional:true, value, hint:"An empty string sets an empty label. Choose Remove to delete a key."});
   const submit = remove ? "Remove label" : "Set label";
-  const caution = labels ? "" : "This caller cannot read the labels. An existing value may be overwritten or removed without a comparison. ";
+  const caution = labels ? "A concurrent change to the same key after the last check can be overwritten. " :
+    "This caller cannot read the labels. An existing value may be overwritten or removed without a comparison. ";
   action({
     title:submit + (key ? " · " + key : ""), submit, fields,
     current:key ? {[key]:value} : undefined,
     warning:caution + "Cedar can use these labels for authorization. Changing them can affect access immediately.",
     build:values => {
       if (!key && labels && Object.hasOwn(labels, values.key)) throw new Error("This key exists. Use Edit to review its current value.");
-      return {path, method:"PATCH", body:labelPatch(key || values.key, remove ? null : values.value)};
+      return {path, method:"PATCH", body:labelPatch(key || values.key, remove ? null : values.value, labels)};
     },
     check:labels ? async draft => {
       const latest = await api(path);

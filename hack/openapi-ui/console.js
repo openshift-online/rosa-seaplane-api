@@ -47,7 +47,7 @@ function deleteCluster(cluster) {
     title:"Delete cluster · " + name, submit:"Delete cluster",
     fields:[{key:"confirmation", label:"Type " + name + " to confirm deletion",
       hint:"This permanently deletes the cluster in account " + target.account + " (" + target.region + ")."}],
-    warning:"Deleting this cluster is permanent. Check the account, region and cluster UID before proceeding.",
+    warning:"Deletion is permanent. Check the account, region and cluster UID. The API deletes by name. If the name is reused after the UID check, the replacement could be deleted.",
     current:{account:target.account, region:target.region, name, uid, phase:phaseOf(cluster)},
     build:({confirmation}) => deleteClusterRequest(cluster, confirmation),
     check:async ({path}) => {

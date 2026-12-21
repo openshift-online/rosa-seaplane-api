@@ -29,6 +29,13 @@ test("unchanged empty objects and arrays do not signal concurrent edits", () => 
   const spec = {hostedCluster: {networking: {}, platform: {roles: ["a"]}}};
   assert.deepEqual(differences(spec, structuredClone(spec)), []);
 });
+test("review ignores object key order inside arrays but preserves list order", () => {
+  const old = {taints:[{key:"zone", value:"east", effect:"NoSchedule"}], mirrors:["a","b"]};
+  const draft = {spec:{taints:[{effect:"NoSchedule", value:"east", key:"zone"}]}};
+  assert.throws(() => patchChanges(old, draft), /Change a setting/);
+  draft.spec.mirrors = ["b","a"];
+  assert.deepEqual(patchChanges(old, draft).map(row => row.path), ["mirrors"]);
+});
 test("pasted node label replacements show removals", () => {
   const old = {nodePool: {nodeLabels: {a:"x", b:"y"}}};
   const rows = patchChanges(old, {spec: {nodePool: {nodeLabels:{a:"x"}}}});
@@ -47,8 +54,10 @@ test("compare AWS tags by key with pool overrides and preserve the raw snapshot"
   const resource = {spec:{tags:{team:"dev"}, nodePool:{platform:{aws:{}}}}};
   const tags = [{key:"team",value:"dev"}, {key:"env",value:"int"}, {key:"system",value:"default"}];
   const snapshot = {spec:{platform:{aws:{resourceTags:tags}}}};
+  const original = structuredClone(snapshot);
   const rows = renderedChanges(resource, snapshot, true, cluster).filter(row => row.path.includes("resourceTags"));
   assert.deepEqual(rows.map(row => [row.path.split(".").pop(), row.kind]),
     [["env","Match"], ["system","Added"], ["team","Match"]]);
   assert.equal(snapshot.spec.platform.aws.resourceTags, tags);
+  assert.deepEqual(snapshot, original);
 });

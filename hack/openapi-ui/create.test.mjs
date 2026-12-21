@@ -70,6 +70,19 @@ test("require every role in edited JSON and accept an individual ARN override", 
   const aws = draft.spec.hostedCluster.platform.aws;
   aws.rolesRef.storageARN = "arn:aws:iam::123456789012:role/ops/custom-storage";
   assert.equal(reviewCluster(draft), "dev");
+  const override = storageARN => ({hostedCluster:{platform:{aws:{rolesRef:{storageARN}}}}});
+  checkEdit(override(aws.rolesRef.storageARN));
+  const misCased = structuredClone(draft);
+  misCased.spec.hostedCluster.platform.aws.rolesRef.storageArn = "invalid";
+  assert.throws(() => reviewCluster(misCased), /storageArn/);
+  assert.throws(() => checkEdit({hostedCluster:{platform:{aws:{rolesRef:{storageArn:"invalid"}}}}}), /storageArn/);
+  for (const name of ["dev*", "ops/", "a".repeat(65), "ops/role:bad"]) {
+    const arn = "arn:aws:iam::123456789012:role/" + name;
+    assert.throws(() => checkEdit(override(arn)), /storageARN/);
+    const invalid = structuredClone(draft);
+    invalid.spec.hostedCluster.platform.aws.rolesRef.storageARN = arn;
+    assert.throws(() => reviewCluster(invalid), /storageARN/);
+  }
   for (const key of ["ingressARN", "imageRegistryARN", "storageARN", "networkARN",
     "kubeCloudControllerARN", "nodePoolManagementARN", "controlPlaneOperatorARN"]) {
     const original = aws.rolesRef[key];
@@ -140,6 +153,41 @@ test("scale to zero and explicitly clear the previous mode only when switching",
   assert.throws(() => validatePool({nodePool:{replicas:0}}, {maxUnavailable:1}));
 });
 
+test("the operator renders two replicas when scaling is omitted", () => {
+  assert.deepEqual(scaling({replicas:"2"}, {}), {});
+  assert.deepEqual(scaling({replicas:"0"}, {}), {replicas:0});
+  assert.deepEqual(scaling({replicas:"2"}), {replicas:2});
+});
+
+test("validate upgrade budgets against saved settings and defaults", () => {
+  for (const maxSurge of [0, "0%"]) {
+    for (const maxUnavailable of [null, 0, "0%"]) {
+      assert.throws(() => validatePool({maxSurge}, {maxUnavailable}), /cannot both be 0/);
+      assert.throws(() => validatePool({maxUnavailable}, {maxSurge}), /cannot both be 0/);
+    }
+    assert.throws(() => validatePool({maxSurge}), /cannot both be 0/);
+    validatePool({maxSurge}, {maxUnavailable:1});
+    validatePool({maxSurge:null}, {maxSurge});
+  }
+  validatePool({maxUnavailable:0});
+});
+
+test("placement edits merge reservation fields and require explicit resets", () => {
+  const pool = placement => ({nodePool:{platform:{aws:{placement}}}});
+  const blocks = pool({marketType:"CapacityBlocks", capacityReservation:{id:"cr-0123456789abcdef0"}});
+  validatePool(pool({capacityReservation:{preference:"CapacityReservationsOnly"}}), blocks);
+  assert.throws(() => validatePool(pool({capacityReservation:{preference:"Open"}}), blocks), /incompatible/);
+  validatePool(pool({marketType:"OnDemand", capacityReservation:{id:null, preference:"Open"}}), blocks);
+  assert.throws(() => validatePool(pool({capacityReservation:null}), blocks), /reservation ID/);
+  assert.throws(() => validatePool(pool({marketType:"Spot"}), blocks), /no capacity reservation/);
+  validatePool(pool({marketType:"Spot", capacityReservation:null}), blocks);
+  const spot = pool({marketType:"Spot", spot:{maxPrice:"0.20"}});
+  assert.throws(() => validatePool(pool({marketType:"OnDemand"}), spot), /Spot options/);
+  assert.throws(() => validatePool(pool({marketType:"OnDemand", spot:null}), spot), /Spot options/);
+  assert.throws(() => validatePool(pool({marketType:"Spot", spot:{maxPrice:""}})), /Spot price/);
+  validatePool(pool({marketType:"OnDemand", spot:{maxPrice:""}}), spot);
+});
+
 test("guard worker disk size and conflicting placement requests", () => {
   const check = aws => validatePool({nodePool: {platform: {aws}}});
   assert.throws(() => check({rootVolume: {size: 4}}));
@@ -164,7 +212,13 @@ test("reject immutable fields and redacted trust placeholders in pasted edits", 
     {additionalTrustBundle:"REDACTED"}, {nodePool:{platform:{aws:{imageType:"Windows"}}}}]) {
     assert.throws(() => checkEdit(spec));
   }
-  checkEdit({nodePool:{replicas:0}});
+  checkEdit({nodePool:{replicas:0}}, "nodepools");
+});
+
+test("reject misspelled patch fields before review and allow free-form tag keys", () => {
+  assert.throws(() => checkEdit({deleteProtecion:true}, "clusters"), /spec.deleteProtecion/);
+  assert.throws(() => checkEdit({deleteProtection:true}, "nodepools"), /spec.deleteProtection/);
+  checkEdit({deleteProtection:true, tags:{deleteProtecion:"customer"}}, "clusters");
 });
 test("validate autoscaling patches against unchanged bounds", () => {
   const current = {nodePool: {autoScaling:{min:1, max:5}}};

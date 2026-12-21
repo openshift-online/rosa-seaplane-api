@@ -92,15 +92,17 @@ async function api(path, {query = "", signal, body, revision, method = body === 
     throw e;
   }
   if (!response.ok) {
-    let message = await response.text();
+    // Headers may have arrived even when reading the error body fails.
+    let message = await response.text().catch(() => "");
     try {
       const status = JSON.parse(message);
       const causes = status.details?.causes?.map(c => [c.field, c.message].filter(Boolean).join(" · ")) || [];
       message = [status.message || message, ...causes].join("\n");
     } catch { /* Local proxy errors are text. */ }
-    if (method !== "GET" && response.status >= 500) message += "\n" + uncertain;
+    if (method !== "GET" && (response.status === 408 || response.status >= 500)) message += "\n" + uncertain;
     if (response.status === 409 && revision) message += " Refresh to review the latest revision.";
-    throw Object.assign(new Error(method + " /" + path + " returned " + response.status + " · " + message), {status: response.status});
+    const detail = message.trim();
+    throw Object.assign(new Error(method + " /" + path + " returned " + response.status + (detail ? " · " + detail : "")), {status: response.status});
   }
   // An empty or truncated success response must not prompt a second create.
   if (method !== "GET") return response.json().catch(() => null);

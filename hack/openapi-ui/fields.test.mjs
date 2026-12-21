@@ -6,7 +6,7 @@ import {clusterGroups, format, parse, poolGroups, validateRegistries} from "./fi
 test("classify every writable cluster and node pool registry path for the console checklist", () => {
   const file = new URL("../api-codegen/pkg/registry/field_metadata.json", import.meta.url);
   const registry = JSON.parse(readFileSync(file, "utf8"));
-  const paths = groups => Object.values(groups).flat().map(([path]) => path);
+  const paths = groups => Object.values(groups).flat().filter(([, , type]) => !["reset","resetSpot"].includes(type)).map(([path]) => path);
   const fields = {
     Cluster: [...paths(clusterGroups), "oidcConfigId", "dnsReservationId",
       "hostedCluster.platform.type", "hostedCluster.platform.aws.region"],
@@ -19,14 +19,42 @@ test("classify every writable cluster and node pool registry path for the consol
     "nodePool.clusterName", // Derived from the selected parent.
     "nodePool.nodeLabels" // The renderer uses spec.labels.
   ]);
+  // A single writable object may require several independent controls.
+  const children = {
+    "hostedCluster.autoscaling": ["scaling", "maxNodesTotal", "maxNodeProvisionTime", "maxPodGracePeriod",
+      "podPriorityThreshold", "balancingIgnoredLabels", "expanders", "maxFreeDifferenceRatioPercent",
+      "kubeClientBurst", "kubeClientQPS", "scaleDown.delayAfterAddSeconds", "scaleDown.delayAfterDeleteSeconds",
+      "scaleDown.delayAfterFailureSeconds", "scaleDown.unneededDurationSeconds", "scaleDown.utilizationThresholdPercent"],
+    "hostedCluster.configuration.image": ["allowedRegistriesForImport", "registrySources.allowedRegistries",
+      "registrySources.blockedRegistries", "registrySources.insecureRegistries"],
+    "hostedCluster.configuration.ingress": ["componentRoutes"],
+    "hostedCluster.configuration.proxy": ["httpProxy", "httpsProxy", "noProxy"],
+    "hostedCluster.configuration.scheduler": ["profile"],
+    "hostedCluster.networking.apiServer": ["allowedCIDRBlocks", "advertiseAddress", "port"],
+    "hostedCluster.platform.aws.cloudProviderConfig": ["vpc", "zone", "subnet.id"],
+    "hostedCluster.release": ["image"],
+    "nodePool.platform.aws.placement": ["marketType", "spot.maxPrice", "tenancy",
+      "capacityReservation.id", "capacityReservation.preference"],
+    "nodePool.platform.aws.subnet": ["id"],
+    "nodePool.release": ["image"]
+  };
+  // These parsers produce several registry fields from one control.
+  const compound = {
+    "hostedCluster.configuration.image.allowedRegistriesForImport": ["domainName", "insecure"],
+    "hostedCluster.configuration.ingress.componentRoutes": ["hostname", "name", "namespace", "servingCertKeyPairSecret"],
+    "hostedCluster.etcd.managed.backup": ["aws.kmsKeyARN", "platform"]
+  };
+  for (const [key, parts] of Object.entries(compound)) {
+    if (fields.Cluster.includes(key)) fields.Cluster.push(...parts.map(part => key + "." + part));
+  }
   const missing = [];
   for (const {ownerType, fieldPath, writeMode} of registry) {
     if (!Object.hasOwn(fields, ownerType) || !["mutable", "immutable"].includes(writeMode)) continue;
     const path = fieldPath.replace(/^spec\./, "");
-    // The registry includes both object containers and children of compound inputs.
-    const covered = fields[ownerType].some(key =>
-      key === path || key.startsWith(path + ".") || path.startsWith(key + "."));
-    if (!covered && !special.has(path)) missing.push(fieldPath);
+    if (special.has(path)) continue;
+    for (const key of children[path]?.map(child => path + "." + child) ?? [path]) {
+      if (!fields[ownerType].includes(key)) missing.push(key);
+    }
   }
   assert.deepEqual(missing, [], "Review new fields and update the Features guide in features.go");
 });
@@ -47,6 +75,11 @@ test("preserve types for node pool management settings", () => {
   assert.equal(parse("0", "budget"), 0);
   assert.equal(parse("25%", "budget"), "25%");
   assert.throws(() => parse("101%", "budget"));
+  const surge = poolGroups["Repair and upgrades"].find(([key]) => key === "maxSurge")[2];
+  assert.equal(parse("125%", surge), "125%");
+  assert.equal(parse("2", surge), 2);
+  assert.throws(() => parse("01%", surge));
+  assert.throws(() => parse("125%", "budget"));
   assert.equal(parse("1h30m", "duration"), "1h30m");
   assert.throws(() => parse("5", "duration"));
 });
@@ -55,6 +88,13 @@ test("AWS IDs are objects and Spot prices stay decimal strings", () => {
   assert.deepEqual(parse("sg-a, sg-b", "ids"), [{id:"sg-a"}, {id:"sg-b"}]);
   assert.equal(parse("0.50", "price"), "0.50");
   assert.throws(() => parse("-0.01", "price"));
+  assert.throws(() => parse("", "price"));
+  assert.equal(parse("Remove", "reset"), null);
+  assert.deepEqual(parse("Remove", "resetSpot"), {maxPrice:""});
+  assert.throws(() => parse("1".repeat(21), "price"));
+  assert.equal(parse("", "reservation"), null);
+  assert.throws(() => parse("cr-123", "reservation"));
+  assert.equal(parse("cr-0123456789abcdef0", "reservation"), "cr-0123456789abcdef0");
 });
 
 test("build typed network and backup objects", () => {
@@ -72,7 +112,10 @@ test("protect redacted trust and validate registry combinations", () => {
   assert.throws(() => parse("-----BEGIN PRIVATE KEY-----", "pem"));
   assert.deepEqual(parse("corp.example insecure", "imports"), [{domainName:"corp.example", insecure:true}]);
   const policy = registrySources => ({hostedCluster:{configuration:{image:{registrySources}}}});
-  assert.throws(() => validateRegistries(policy({allowedRegistries:["a"]}), policy({blockedRegistries:["b"]})));
+  const allowedRegistries = ["image-registry.openshift-image-registry.svc:5000", "quay.io", "registry.redhat.io", "registry.access.redhat.com"];
+  validateRegistries(policy({allowedRegistries}));
+  assert.throws(() => validateRegistries(policy({allowedRegistries}), policy({blockedRegistries:["b"]})), /either allowed or blocked/);
+  assert.throws(() => validateRegistries(policy({allowedRegistries:["a"]})), /required platform registries/);
 });
 
 test("lifecycle timestamps are UTC and cluster properties respect zero egress", () => {
@@ -110,6 +153,13 @@ test("clearing or shifting a route explicitly resets a previous certificate name
 test("cluster timeout clears to a string and pool durations clear to null", () => {
   const field = clusterGroups["Cluster autoscaler"].find(([key]) => key.endsWith(".maxNodeProvisionTime"));
   assert.equal(parse("", field[2]), "");
-  assert.equal(parse("", "duration"), null);
+  const timeouts = poolGroups["Repair and upgrades"].filter(([key]) => key.endsWith("Timeout"));
+  assert.equal(timeouts.length, 2);
+  for (const [, , type] of timeouts) assert.equal(parse("", type), null);
+  for (const [, , type] of [field, ...timeouts]) {
+    assert.equal(parse("1m1.5s", type), "1m1.5s");
+    assert.equal(parse("250.5ms", type), "250.5ms");
+    assert.throws(() => parse("1.2.3s", type));
+  }
   assert.throws(() => parse("5", field[2]));
 });
