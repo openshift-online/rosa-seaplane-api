@@ -10,11 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -325,9 +325,17 @@ var _ = Describe("OIDC Config Lifecycle: Cross-Account Isolation", Label("oidcco
 		baseURL := os.Getenv("E2E_BASE_URL")
 		Expect(baseURL).NotTo(BeEmpty(), "E2E_BASE_URL must be set")
 
-		accountA := e2eAccountID()
+		rcProfile := os.Getenv("RC_AWS_PROFILE")
+		if rcProfile == "" {
+			Skip("RC_AWS_PROFILE is not set — cross-account isolation needs a second real AWS identity")
+		}
+		accountA := stsAccountID(rcProfile)
 		accountB := stsAccountID(customerProfile)
+		if accountA == accountB {
+			Skip("platform and customer AWS identities must be different")
+		}
 		apiClientA := NewAPIClient(baseURL)
+		apiClientA.AWSProfile = rcProfile
 		apiClientB := NewAPIClient(baseURL)
 		apiClientB.AWSProfile = customerProfile
 
@@ -398,7 +406,7 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 			fixture.cleanup(cleanupCtx)
 		})
 
-		cfg, err := awsconfig.LoadDefaultConfig(ctx)
+		cfg, err := platformAWSConfig(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		smClient = secretsmanager.NewFromConfig(cfg)
 	})
@@ -470,11 +478,11 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 	})
 })
 
-// e2eAccountID mirrors the account-resolution fallback used throughout this suite.
-func e2eAccountID() string {
-	accountID := os.Getenv("E2E_ACCOUNT_ID")
-	if accountID != "" {
-		return accountID
-	}
+var e2eAccountIDOnce = sync.OnceValue(func() string {
 	return stsIdentityValue("", "Account", "AWS account ID")
+})
+
+// e2eAccountID returns the account of the ambient AWS profile.
+func e2eAccountID() string {
+	return e2eAccountIDOnce()
 }

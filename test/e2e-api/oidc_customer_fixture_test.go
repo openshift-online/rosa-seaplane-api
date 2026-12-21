@@ -55,8 +55,16 @@ func isPermissionDenied(err error) bool {
 
 // provisionCustomerOidcFixture provisions a Secrets Manager secret + IAM role standing in for a customer account.
 // Returns (nil, skipReason) only on a permission error; other failures fail the spec directly, not as a skip.
+// platformAWSConfig loads AWS config for the platform (RC) account.
+func platformAWSConfig(ctx context.Context) (aws.Config, error) {
+	if profile := os.Getenv("RC_AWS_PROFILE"); profile != "" {
+		return awsconfig.LoadDefaultConfig(ctx, awsconfig.WithSharedConfigProfile(profile))
+	}
+	return awsconfig.LoadDefaultConfig(ctx)
+}
+
 func provisionCustomerOidcFixture(ctx context.Context, name string) (*customerOidcFixture, string) {
-	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	cfg, err := platformAWSConfig(ctx)
 	if err != nil {
 		// Missing AWS config/credentials is a prerequisite issue, still skip-worthy.
 		return nil, fmt.Sprintf("loading AWS config: %v", err)

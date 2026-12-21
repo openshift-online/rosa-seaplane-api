@@ -4,13 +4,14 @@
 # Standard contract for the rosa-seaplane parallel e2e runner:
 #   - cwd may be anywhere; the repository root is resolved via git
 #   - inputs come from the environment (e2e.env / E2E_SUITE_ENV), e.g.:
-#       BASE_URL, E2E_ACCOUNT_ID
+#       BASE_URL, CUSTOMER_AWS_PROFILE, RC_AWS_PROFILE
 #       E2E_LABEL_FILTER (optional ginkgo label filter)
 #   - exit 0 = pass, non-zero = fail; junit/logs go to $ARTIFACT_DIR
 #     (TEST_OUTPUT_DIR honors ARTIFACT_DIR)
 #   - must be isolated: no reliance on other suites, no ordering assumptions
 #
-# Requires: BASE_URL   Optional: E2E_LABEL_FILTER (api ginkgo filter)
+# Requires: BASE_URL, CUSTOMER_AWS_PROFILE
+# Optional: E2E_LABEL_FILTER (api ginkgo filter)
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).
@@ -20,4 +21,8 @@ cd "${REPO_ROOT}"
 
 # Fail fast on missing required inputs.
 : "${BASE_URL:?BASE_URL is required}"
+: "${CUSTOMER_AWS_PROFILE:?CUSTOMER_AWS_PROFILE is required}"
+
+export AWS_PROFILE="${CUSTOMER_AWS_PROFILE}"
+
 exec make test-e2e-api

@@ -46,8 +46,12 @@ var _ = Describe("AccountFeatureGate API", Ordered, Label("accountfeaturegate"),
 			Skip("CUSTOMER_AWS_PROFILE is not set; AccountFeatureGate cross-account tests require a customer identity")
 		}
 
-		platformAccountID = e2eAccountID()
-		platformProfile := os.Getenv("AWS_PROFILE")
+		platformProfile := os.Getenv("RC_AWS_PROFILE")
+		if platformProfile == "" {
+			Skip("RC_AWS_PROFILE is not set; AccountFeatureGate admin tests require the platform identity")
+		}
+
+		platformAccountID = stsAccountID(platformProfile)
 		customerAccountID = stsAccountID(customerProfile)
 		if customerAccountID == platformAccountID {
 			Skip("customer and platform AWS identities must be different")
@@ -55,9 +59,7 @@ var _ = Describe("AccountFeatureGate API", Ordered, Label("accountfeaturegate"),
 
 		platformClient = NewAPIClient(baseURL)
 		platformClient.CallerARN = stsCallerARN(platformProfile)
-		if platformProfile != "" {
-			platformClient.AWSProfile = platformProfile
-		}
+		platformClient.AWSProfile = platformProfile
 		customerClient = NewAPIClient(baseURL)
 		customerClient.CallerARN = stsCallerARN(customerProfile)
 		customerClient.AWSProfile = customerProfile

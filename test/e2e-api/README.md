@@ -24,9 +24,9 @@ go test -v
 
 - `E2E_BASE_URL`: Base URL of the API server (default: `http://localhost:8000`)
 - `E2E_TOKEN`: Authentication token for API requests
-- `E2E_ACCOUNT_ID`: Platform/RC account ID used by the default API E2E client
-- `CUSTOMER_AWS_PROFILE`: Optional second AWS profile used by cross-account tests,
-  including AccountFeatureGate management and customer-read coverage
+- `AWS_PROFILE`: identity the suite signs as; `ci/e2e/api/run` sets it from `CUSTOMER_AWS_PROFILE`
+- `CUSTOMER_AWS_PROFILE`: customer identity, for cross-account specs
+- `RC_AWS_PROFILE`: platform/RC identity, for specs needing it
 - `E2E_RHOBS_API_URL`: RHOBS API Gateway URL for observability tests (optional — tests are skipped if unset)
 
 ## Local authorization test
