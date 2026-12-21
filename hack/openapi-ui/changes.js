@@ -1,9 +1,17 @@
+// Arrays are ordered. Objects nested inside them still compare by key.
+function sameJSON(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameJSON(a[k], b[k]));
+}
+
 // Treat lists as a single value. Object keys and map entries have no ordering.
 export function differences(before, after, {partial = false, matches = false} = {}) {
   const rows = [];
   const object = v => v && typeof v === "object" && !Array.isArray(v);
   function visit(a, b, path) {
-    if (a === b || (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b))) {
+    if (a === b || (Array.isArray(a) && sameJSON(a, b))) {
       if (matches) rows.push({path, before:a, after:b, kind:"Match"});
       return;
     }

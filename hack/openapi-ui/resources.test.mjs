@@ -16,7 +16,10 @@ test("installer association only sends the selection and revision", () => {
   const spec = {prefix:"demo", path:"/", configurationRevision:"a".repeat(64)};
   assert.deepEqual(registerRole({...spec, accountId:"untrusted"}).body, {metadata:{name:"installer"}, spec});
   assert.throws(() => registerRole({...spec, configurationRevision:"bad"}));
-  assert.throws(() => registerRole({...spec, path:"no-slash"}));
+  for (const path of ["/", "/rosa/", "/" + "a".repeat(510) + "/"]) registerRole({...spec, path});
+  for (const path of ["no-slash", "//", "/café/", "/?/", "/*/", "/a b/", "/\u007f/", "/" + "a".repeat(511) + "/"]) {
+    assert.throws(() => registerRole({...spec, path}), /IAM path/);
+  }
 });
 
 test("cluster deletion uses the confirmed name, with no request body or readiness requirement", () => {

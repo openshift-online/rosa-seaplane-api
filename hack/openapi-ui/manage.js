@@ -96,18 +96,26 @@ export function action({title, submit, fields = [], warning, current, build, che
     if (!draft || send.disabled) return;
     send.disabled = cancel.disabled = back.disabled = true;
     send.textContent = "Sending…";
-    let result;
+    let result, submitted = false;
     try {
       if (check) await check(draft);
+      submitted = true;
       result = await api(draft.path, draft);
     } catch (e) {
       problem.textContent = e.message;
       send.textContent = submit;
-      cancel.disabled = back.disabled = false;
-      // A stale decision requires a fresh read. Other failures allow correction.
-      if (editable && e.status !== 409) {
+      cancel.disabled = false;
+      const transient = e.status === 408 || e.status === 429 || e.status >= 500 || e instanceof TypeError;
+      const uncertain = submitted && (!e.status || e.status === 408 || e.status >= 500);
+      // Only retry a failed read. A retry runs the entire preflight again.
+      if (!submitted && transient) {
+        back.disabled = send.disabled = false;
+      } else if (editable && e.status !== 409 && !uncertain) {
+        back.disabled = false;
         edit();
         problem.textContent = e.message;
+      } else {
+        problem.textContent += " Close this dialog and refresh before trying again.";
       }
       problem.scrollIntoView({block:"nearest"});
       return;

@@ -1,6 +1,6 @@
 import {patchChanges, differences} from "./changes.js";
-import {settings, validateRegistries} from "./fields.js";
-import {checkPoolParent, claim, clusterDeletionBlock, resourcePath, segment} from "./resources.js";
+import {clusterGroups, poolGroups, settings, validateRegistries} from "./fields.js";
+import {checkPoolParent, claim, clusterDeletionBlock, resourcePath, segment, validIAMPath} from "./resources.js";
 import {phaseOf} from "./ui.js";
 import {suggestAWS} from "./aws.js";
 import {prepare} from "./guided.js";
@@ -47,6 +47,9 @@ export function buildBody(path, fields, target, cluster) {
   return {metadata: {name}, spec};
 }
 
+// Keep in sync with the operator's internal/render/nodepool.go fallback.
+const defaultReplicas = 2;
+
 export function scaling(fields, old) {
   const auto = fields.scaling === "auto";
   const values = auto ? {autoScaling: {min: Number(fields.min), max: Number(fields.max)}} :
@@ -54,7 +57,7 @@ export function scaling(fields, old) {
   if (old) {
     if (auto && old.replicas != null) values.replicas = null;
     if (!auto && old.autoScaling != null) values.autoScaling = null;
-    if (old.replicas == null && !old.autoScaling && !auto && values.replicas === 2) return {};
+    if (old.replicas == null && !old.autoScaling && !auto && values.replicas === defaultReplicas) return {};
     if (!differences(old, values, {partial: true}).length) return {};
   }
   return values;
@@ -73,17 +76,47 @@ export function validatePool(spec, existing = {}) {
   const aws = pool?.platform?.aws;
   if (aws?.rootVolume && (!valid(aws.rootVolume.size) || aws.rootVolume.size < 8)) throw new Error("Use at least 8 GiB for the root volume.");
   if (aws?.placement) {
-    const placement = {...existing.nodePool?.platform?.aws?.placement, ...aws.placement};
-    const {marketType, tenancy, spot, capacityReservation} = placement;
-    if (spot?.maxPrice && marketType !== "Spot") throw new Error("A Spot price requires Spot placement.");
+    const saved = existing.nodePool?.platform?.aws?.placement;
+    const placement = {...saved, ...aws.placement};
+    // MergeSpecJSON preserves omitted members and clears pointers on null.
+    if (aws.placement.capacityReservation) {
+      placement.capacityReservation = {...saved?.capacityReservation, ...aws.placement.capacityReservation};
+    }
+    const {marketType, tenancy, capacityReservation} = placement;
+    // SpotOptions is a value struct. Null leaves its saved price in place.
+    const price = aws.placement.spot?.maxPrice ?? saved?.spot?.maxPrice;
+    if (price && marketType !== "Spot") throw new Error("Remove Spot options before leaving Spot placement.");
+    if (price === "" && !saved?.spot?.maxPrice) throw new Error("Provide a Spot price or omit Spot options.");
+    if (capacityReservation?.id && ["Open","None"].includes(capacityReservation.preference)) {
+      throw new Error("A reservation ID is incompatible with Open or None.");
+    }
     if (marketType === "Spot" && (capacityReservation || (tenancy && tenancy !== "default"))) {
       throw new Error("Spot requires default tenancy and no capacity reservation.");
     }
     if (marketType === "CapacityBlocks" && !capacityReservation?.id) throw new Error("Capacity blocks require a reservation ID.");
     if (capacityReservation && tenancy === "host") throw new Error("Host tenancy cannot use a capacity reservation.");
   }
-  const budget = {...existing, ...spec}.maxUnavailable;
-  if (replicas != null && typeof budget === "number" && budget > replicas) throw new Error("Max unavailable exceeds replicas.");
+  const {maxUnavailable, maxSurge} = {...existing, ...spec};
+  const zero = v => v === 0 || v === "0%";
+  if (zero(maxUnavailable ?? 0) && zero(maxSurge ?? 1)) {
+    throw new Error("maxUnavailable and maxSurge cannot both be 0. An upgrade would never make progress. maxUnavailable defaults to 0 when omitted.");
+  }
+  if (replicas != null && typeof maxUnavailable === "number" && maxUnavailable > replicas) throw new Error("Max unavailable exceeds replicas.");
+}
+
+function validateRoles(roles, partial = false) {
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) throw new Error("Provide a rolesRef object.");
+  for (const key of Object.keys(roles)) {
+    if (!Object.hasOwn(roleSuffixes, key)) throw new Error("Unknown role field rolesRef." + key + ".");
+  }
+  for (const field of Object.keys(roleSuffixes)) {
+    if (partial && !Object.hasOwn(roles, field)) continue;
+    const arn = roles[field];
+    const match = typeof arn === "string" && /^arn:[a-z0-9-]+:iam::\d{12}:role(\/(?:.*\/)?)[A-Za-z0-9_+=,.@-]{1,64}$/.exec(arn);
+    if (!match || !validIAMPath(match[1])) {
+      throw new Error("Provide a role ARN for rolesRef." + field + ".");
+    }
+  }
 }
 
 function validateClusterInputs(spec) {
@@ -98,12 +131,7 @@ function validateClusterInputs(spec) {
   required(network?.vpc, "a VPC ID in cloudProviderConfig.vpc");
   required(network?.zone, "an availability zone in cloudProviderConfig.zone");
   required(network?.subnet?.id, "a subnet ID in cloudProviderConfig.subnet.id");
-  for (const field of Object.keys(roleSuffixes)) {
-    const arn = aws.rolesRef?.[field];
-    if (typeof arn !== "string" || !/^arn:[\w-]+:iam::\d{12}:role\/\S+$/.test(arn)) {
-      throw new Error("Provide a role ARN for rolesRef." + field + ".");
-    }
-  }
+  validateRoles(aws.rolesRef);
   required(spec.oidcConfigId, "an OIDC config UID in spec.oidcConfigId");
 }
 
@@ -161,14 +189,24 @@ export function validateBody(path, text, cluster) {
   return name;
 }
 
-export function checkEdit(spec) {
+// Restrict top-level fields in pasted patches. Nested tag and property keys are customer-defined.
+const patchFields = groups => new Set(Object.values(groups).flat().map(([path]) => path.split(".")[0]));
+const clusterFields = patchFields(clusterGroups).add("controlPlaneUpgradePolicy");
+const poolFields = patchFields(poolGroups);
+
+export function checkEdit(spec, path) {
   const hc = spec.hostedCluster;
+  if (hc?.platform?.aws?.rolesRef !== undefined) validateRoles(hc.platform.aws.rolesRef, true);
   const pool = spec.nodePool;
   const immutable = [spec.dnsReservationId, spec.oidcConfigId, spec.properties?.zero_egress,
     hc?.networking, hc?.dns, hc?.capabilities, hc?.etcd, hc?.platform?.type, hc?.release,
     spec.ec2InstanceMetadataHttpTokens, pool?.platform?.type, pool?.platform?.aws?.imageType,
     pool?.platform?.aws?.rootVolume, pool?.clusterName];
   if (immutable.some(v => v !== undefined)) throw new Error("Remove install-only fields from the patch.");
+  const allowed = path === "nodepools" ? poolFields : clusterFields;
+  for (const key of Object.keys(spec)) {
+    if (!allowed.has(key)) throw new Error("Unknown update field spec." + key + ".");
+  }
   if (spec.additionalTrustBundle === "REDACTED") throw new Error("Omit the redacted trust bundle to preserve it.");
 }
 
@@ -466,16 +504,10 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
 
   async function choices(signal) {
     if (current) {
-      try {
-        const cluster = await api(endpoint, {signal});
-        if (signal.aborted) return;
-        const eligible = Object.entries(cluster.status?.eligibleChannels || {});
-        for (const [name, version] of eligible) $("#channels").append(new Option(version, name));
-        $("#lookup-status").textContent = eligible.length ? "Eligible channels · " + eligible.map(([k,v]) => k + " (" + v + ")").join(", ") :
-          "No eligible channel changes reported.";
-      } catch {
-        if (!signal.aborted) $("#lookup-status").textContent = "Could not load eligible channels.";
-      }
+      const eligible = Object.entries(current.status?.eligibleChannels || {});
+      for (const [name, version] of eligible) $("#channels").append(new Option(version, name));
+      $("#lookup-status").textContent = eligible.length ? "Eligible channels · " + eligible.map(([k,v]) => k + " (" + v + ")").join(", ") :
+        "No eligible channel changes reported.";
       return;
     }
     const [channels, configs, reservations] = await Promise.allSettled([
@@ -537,7 +569,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
         const changes = patchChanges(current.spec, draft);
         if (path === "nodepools") validatePool(draft.spec, current.spec);
         if (path === "clusters") validateRegistries(draft.spec, current.spec);
-        checkEdit(draft.spec);
+        checkEdit(draft.spec, path);
         reviewed = {text, name: current.metadata.name, changes};
       } else {
         reviewed = {text, custom, name: validateBody(path, text, cluster)};
@@ -653,7 +685,7 @@ export function setupCreate({api, collection, copyButton, refresh, schedule, com
     form.elements.mirrors.value = mirror && current ? current.mirrors.join("\n") : "";
     const np = current?.spec?.nodePool;
     form.elements.scaling.value = np?.autoScaling ? "auto" : "fixed";
-    form.elements.replicas.value = np?.replicas ?? 2;
+    form.elements.replicas.value = np?.replicas ?? defaultReplicas;
     form.elements.min.value = np?.autoScaling?.min ?? 0;
     form.elements.max.value = np?.autoScaling?.max ?? 3;
     group("oidc-fields", path === "oidc_configs");

@@ -52,6 +52,21 @@ test("labels use one safe resource segment and distinguish empty values from del
   assert.throws(() => labelPatch("seaplane.io/internal","bad"));
   assert.deepEqual(labelPatch("team", ""), {team:""});
   assert.deepEqual(labelPatch("team", null), {team:null});
+  const labels = Object.fromEntries(Array.from({length:50}, (_, i) => ["key" + i, ""]));
+  assert.throws(() => labelPatch("new", "", labels), /50 customer labels/);
+  labelPatch("key0", "new", labels);
+  labelPatch("key0", null, labels);
+  delete labels.key0;
+  labels["seaplane.io/uid"] = "id";
+  labelPatch("new", "", labels);
+  const key = "test.example.org/Team_1.dev";
+  assert.deepEqual(labelPatch(key, "x".repeat(63)), {[key]:"x".repeat(63)});
+  for (const invalid of ["team owner", "/name", "a/b/c", "A.dev/key", "a..b/key", "a".repeat(254)+"/key", "_key", "x-", "a".repeat(64)]) {
+    assert.throws(() => labelPatch(invalid, null));
+  }
+  for (const invalid of [42, "a b", "a/b", "-x", "x.", "x".repeat(64)]) {
+    assert.throws(() => labelPatch(key, invalid));
+  }
 });
 
 test("the browser sends exactly one quoted If-Match and keeps conflict responses visible", async t => {
@@ -65,4 +80,19 @@ test("the browser sends exactly one quoted If-Match and keeps conflict responses
   assert.equal(url, "/api/v0/authz/attachments/a1?scope=regional");
   assert.equal(options.headers["If-Match"], '"' + revision + '"');
   assert.equal(options.body, undefined);
+});
+
+test("a truncated error body preserves the HTTP status and write guidance", async t => {
+  const previous = globalThis.document;
+  globalThis.document = {querySelector:() => ({dataset:{token:"test"}})};
+  t.after(() => { globalThis.document = previous; });
+  const codes = [409, 503, 408, 404];
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok:false, status:codes.shift(), text:async () => { throw new TypeError("disconnected"); }
+  }));
+  const draft = policyWrite({}, current, true);
+  await assert.rejects(api(draft.path, draft), {status:409, message:/Refresh to review/});
+  await assert.rejects(api(draft.path, draft), {status:503, message:/Could not confirm the write/});
+  await assert.rejects(api(draft.path, draft), {status:408, message:/Could not confirm the write/});
+  await assert.rejects(api("clusters/dev"), {status:404, message:"GET /clusters/dev returned 404"});
 });

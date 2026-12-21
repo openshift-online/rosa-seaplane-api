@@ -100,7 +100,7 @@ export const poolGroups = {
   "Repair and upgrades": [
     ["autoRepair", "Auto-repair", "bool", "Defaults to enabled."],
     ["maxUnavailable", "Max unavailable", "budget", "Node count or percentage, e.g. 25%"],
-    ["maxSurge", "Max surge", "budget", "For replacement upgrades only."],
+    ["maxSurge", "Max surge", "surge", "For replacement upgrades only."],
     ["nodePool.nodeDrainTimeout", "Node drain timeout", "duration", "For example, 30m or 1h30m"],
     ["nodePool.nodeVolumeDetachTimeout", "Volume detach timeout", "duration", "For example, 5m"]
   ],
@@ -113,9 +113,11 @@ export const poolGroups = {
   ],
   "Placement and Spot": [
     [poolAWS + "placement.marketType", "Market", ["OnDemand","Spot","CapacityBlocks"]],
+    [poolAWS + "placement.spot", "Saved Spot options", "resetSpot"],
     [poolAWS + "placement.spot.maxPrice", "Spot maximum price", "price", "Optional hourly price in USD."],
     [poolAWS + "placement.tenancy", "Tenancy", ["default","dedicated","host"]],
-    [poolAWS + "placement.capacityReservation.id", "Capacity reservation ID", "text"],
+    [poolAWS + "placement.capacityReservation", "Saved capacity reservation", "reset"],
+    [poolAWS + "placement.capacityReservation.id", "Capacity reservation ID", "reservation", "Clear the ID to use an untargeted preference."],
     [poolAWS + "placement.capacityReservation.preference", "Reservation preference", ["Open","None","CapacityReservationsOnly"]]
   ],
   "Release and configuration": [
@@ -234,7 +236,13 @@ export function parse(value, type) {
     return value.split(",").map(v => v.trim()).filter(Boolean).map(id => ({id}));
   }
   if (type === "price") {
-    if (value && (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) < 0.001)) throw new Error("Use a decimal price of at least 0.001.");
+    if (!value) throw new Error("Enter a price or remove the saved Spot options.");
+    if (value.length > 20 || !/^\d+(?:\.\d+)?$/.test(value) || Number(value) < 0.001) throw new Error("Use a decimal price of at least 0.001 with at most 20 characters.");
+    return value;
+  }
+  if (type === "reservation") {
+    if (!value) return null;
+    if (!/^cr-[a-f0-9]{17}$/.test(value)) throw new Error("Use cr- followed by 17 lowercase hexadecimal characters.");
     return value;
   }
   if (type === "tags" && value.startsWith("{")) {
@@ -261,11 +269,15 @@ export function parse(value, type) {
   if (type === "duration" || type === "timeout") {
     // The cluster timeout is a string. Node pool durations are pointers.
     if (!value) return type === "timeout" ? "" : null;
-    if (!/^(?:\d+(?:ms|s|m|h))+$/.test(value)) throw new Error("Enter a duration such as 15m.");
+    if (!/^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/.test(value)) throw new Error("Enter a duration such as 15m or 1.5s.");
   }
-  if (type === "budget") {
+  if (type === "reset" && value === "Remove") return null;
+  // The merged Go struct omits Spot options when maxPrice is empty.
+  if (type === "resetSpot" && value === "Remove") return {maxPrice:""};
+  if (type === "budget" || type === "surge") {
     if (!value) return null;
-    if (/^(?:100|[1-9]?\d)%$/.test(value)) return value;
+    const percent = type === "surge" ? /^(?:0|[1-9]\d*)%$/ : /^(?:100|[1-9]?\d)%$/;
+    if (percent.test(value)) return value;
     return parse(value, "integer");
   }
   if (type === "integer") {
@@ -294,14 +306,17 @@ export function settings(container, path, current) {
     section.append(summary);
     for (const [key, label, type, hint, mode, gate] of fields) {
       if ((current && mode === "create") || (!current && mode === "edit")) continue;
+      const stored = at(current?.spec, key);
+      const reset = type === "reset" || type === "resetSpot";
+      if (reset && stored == null) continue;
       const wrap = document.createElement("label");
-      const options = type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
+      const options = reset ? ["Remove"] : type === "bool" ? ["true","false"] : Array.isArray(type) ? type : null;
       const multiline = ["map","tags","taints","list","imports","pem","certificates","routes","properties","array","object"].includes(type);
       const input = document.createElement(options ? "select" : multiline ? "textarea" : "input");
       if (options) {
         // JSON null cannot reset a non-pointer Go boolean.
         if (!current || !["disableUpgrades", clusterAWS + "multiArch"].includes(key)) {
-          input.add(new Option("Default", ""));
+          input.add(new Option(reset ? "Keep" : "Default", ""));
         } else {
           input.add(new Option("Disabled", "false"));
         }
@@ -323,8 +338,7 @@ export function settings(container, path, current) {
       input.spellcheck = false;
       input.dataset.field = key;
       input.autocomplete = "off";
-      const stored = at(current?.spec, key);
-      const initial = format(stored, type);
+      const initial = reset ? "" : format(stored, type);
       if (options && initial && !options.includes(initial)) input.add(new Option(initial, initial));
       input.value = initial || input.value;
       if (key === "channel") input.setAttribute("list", "channels");
@@ -337,6 +351,13 @@ export function settings(container, path, current) {
       section.append(wrap);
       // Read back the browser-normalized value (notably for datetime-local).
       controls.push({key, label, type, initial:input.value, input});
+      if (reset) {
+        input.oninput = () => {
+          for (const child of controls) {
+            if (child.key.startsWith(key + ".")) child.input.disabled = input.value === "Remove";
+          }
+        };
+      }
     }
     if (section.childElementCount > 1) container.append(section);
   }
