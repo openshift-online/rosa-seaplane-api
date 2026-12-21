@@ -49,11 +49,16 @@ func testSignedRequest(t *testing.T, method, path, payload string) {
 			}
 		}
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, "conflict")
+		if _, err := io.WriteString(w, "conflict"); err != nil {
+			t.Errorf("write upstream conflict response: %v", err)
+		}
 	}))
 	defer upstream.Close()
 
-	target, _ := url.Parse(upstream.URL + "/prod")
+	target, err := url.Parse(upstream.URL + "/prod")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := session{Target: target, Host: "127.0.0.1:8282", Region: "us-east-1", Token: "local"}
 	cfg := aws.Config{Credentials: credentials.NewStaticCredentialsProvider("test", "secret", "session")}
 	signer := transport.New(upstream.Client().Transport, cfg, s.Region, "", "")
@@ -100,7 +105,11 @@ func TestLocalUI(t *testing.T) {
 			if !strings.Contains(w.Body.String(), s.Profile) {
 				t.Errorf("%s is missing the AWS profile", path)
 			}
-			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+			policy := w.Header().Get("Content-Security-Policy")
+			if !strings.Contains(policy, "style-src 'self'") || strings.Contains(policy, "'unsafe-inline'") {
+				t.Errorf("%s should allow only local stylesheets", path)
+			}
+			if !strings.Contains(policy, "frame-ancestors 'none'") {
 				t.Errorf("%s is missing the page security policy", path)
 			}
 		}
@@ -119,6 +128,7 @@ func TestLocalUI(t *testing.T) {
 		{"GET", s.Host, "", ""},
 		{"POST", s.Host, "", ""},
 		{"POST", s.Host, "", "stale"},
+		{"GET", s.Host, "", "locax"},
 		{"POST", s.Host, "https://other.example", s.Token},
 		{"POST", "other.example", "", s.Token},
 	} {
