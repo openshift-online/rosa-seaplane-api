@@ -16,7 +16,7 @@ limitations under the License.
 
 // Lifecycle E2E - the core rosa-seaplane acceptance test.
 //
-// Provisions its own hosted cluster from scratch through the platform API (Go
+// Provisions its own hosted cluster from scratch through the Seaplane API (Go
 // clientset), using the rosa CLI for the customer-account AWS prerequisites,
 // and asserts the live-cluster behaviours nothing else covers: DNS reservation,
 // managed ingress DNS + DNS01 serving cert, KAS reachability, lifecycle alert
@@ -27,7 +27,7 @@ limitations under the License.
 //
 // Required environment variables:
 //
-//	E2E_BASE_URL / BASE_URL   - platform API base URL (seaplane URL)
+//	E2E_BASE_URL / BASE_URL   - Seaplane API base URL
 //	ROSA_CLI_BIN              - path to the built rosa binary (the ci/e2e run
 //	                            script builds it; set it for local runs)
 //	CUSTOMER_AWS_PROFILE      - AWS profile for customer-account operations
@@ -60,7 +60,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -86,7 +85,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -537,42 +536,38 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 	// are covered against a real kube-apiserver by the operator's
 	// TestClusterTokenAcceptedByKubeAPIServer, without a second cluster.
 	It("lets the cluster creator log in with their AWS IAM identity", func() {
-		// Opt-in: the regional issuer and the platform-api chart that consumes
-		// it land separately, so an environment can legitimately be running a
-		// build that has the endpoint but no issuer configured. Set this once
-		// the chart bump is deployed.
-		if os.Getenv("E2E_AWS_IAM_LOGIN") == "" {
-			Skip("E2E_AWS_IAM_LOGIN is not set; the environment has no regional login issuer configured")
-		}
-		// End to end: the CLI exec plugin asks the Platform API for a token,
-		// the API signs it with the regional KMS key, and the hosted
-		// kube-apiserver verifies it against the JWKS it fetches from the
-		// regional issuer. Reaching the API at all proves that whole chain.
-		kubeconfigPath := filepath.Join(GinkgoT().TempDir(), "kubeconfig")
-		// The suite context has no deadline; a stalled CLI must not hang the run.
-		kubeconfigCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(kubeconfigCtx, rosaBin, "create", "kubeconfig",
-			"--cluster", clusterName, "--seaplane-url", baseURL,
-			"--profile", customerProfile, "--region", region)
-		cmd.Stderr = GinkgoWriter
-		kubeconfig, err := cmd.Output()
-		Expect(err).ToNot(HaveOccurred())
 
-		config, err := clientcmd.Load(kubeconfig)
+		cluster, err := cs.SeaplaneV1alpha1().Clusters().Get(requestCtx, clusterName, platform.GetOptions{})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(config.AuthInfos).To(HaveKey(clusterName))
-		credential := config.AuthInfos[clusterName].Exec
-		Expect(credential).ToNot(BeNil(), "the kubeconfig must use the exec credential plugin")
-		Expect(credential.Command).To(Equal("rosa"))
-		// The suite's binary is not on PATH as "rosa".
-		credential.Command = rosaBin
-		Expect(clientcmd.WriteToFile(*config, kubeconfigPath)).To(Succeed())
+		endpoint := cluster.Status.ControlPlaneEndpoint
+		Expect(endpoint.Host).ToNot(BeEmpty(), "controlPlaneEndpoint.host should be set once Ready")
+		port := "6443"
+		if endpoint.Port > 0 {
+			port = fmt.Sprintf("%d", endpoint.Port)
+		}
 
-		restConfig, err := clientcmd.NewDefaultClientConfig(*config, &clientcmd.ConfigOverrides{}).ClientConfig()
-		Expect(err).ToNot(HaveOccurred())
-		restConfig.Timeout = 30 * time.Second
-		kube, err := kubernetes.NewForConfig(restConfig)
+		By("requesting a login token with the creator's AWS credentials")
+		// Stream the response so client-go's verbose body logging skips the issued token.
+		body, err := cs.SeaplaneV1alpha1().RESTClient().Post().
+			Resource("clusters").Name(clusterName).SubResource("token").Stream(requestCtx)
+		Expect(err).ToNot(HaveOccurred(), "issuing a hosted cluster login token")
+		defer body.Close()
+
+		var login struct {
+			Token string `json:"token"`
+		}
+		Expect(json.NewDecoder(body).Decode(&login)).To(Succeed())
+		if login.Token == "" {
+			Fail("the Seaplane API returned an empty login token")
+		}
+
+		kube, err := kubernetes.NewForConfig(&rest.Config{
+			Host:        "https://" + net.JoinHostPort(endpoint.Host, port),
+			BearerToken: login.Token,
+			Timeout:     30 * time.Second,
+		})
 		Expect(err).ToNot(HaveOccurred())
 
 		By("authenticating as the creator's IAM identity")
