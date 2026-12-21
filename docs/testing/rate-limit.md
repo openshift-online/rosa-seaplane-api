@@ -101,7 +101,7 @@ Tests use concurrent goroutines with a start-gate channel pattern to fire reques
 | Variable                | Required | Default                 | Description                                                                         |
 | ----------------------- | -------- | ----------------------- | ----------------------------------------------------------------------------------- |
 | `E2E_BASE_URL`          | Yes      | —                       | Deployed API URL                                                                    |
-| `E2E_ACCOUNT_ID`        | No       | AWS STS caller identity | Account ID for rate-limited requests                                                |
+| `AWS_PROFILE`           | No       | AWS default credential chain | Profile whose STS caller identity supplies the account ID for rate-limited requests. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` take precedence over the selected profile; unset conflicting environment credentials to use `AWS_PROFILE`. |
 | `RATE_LIMIT_TEST_MODE`  | No       | —                       | If `true`, assumes rate=3; otherwise auto-discovers from `X-RateLimit-Limit` header |
 | `E2E_EXEMPT_ACCOUNT_ID` | No       | —                       | Exempt account to test; test skipped if unset                                       |
 

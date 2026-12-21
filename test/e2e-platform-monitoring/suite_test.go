@@ -28,6 +28,9 @@ func TestE2EMonitoring(t *testing.T) {
 var _ = BeforeSuite(func() {
 	rhobsAPIURL = os.Getenv("E2E_RHOBS_API_URL")
 	rhobsClient = awstest.NewAPIClient(rhobsAPIURL)
+	rcProfile := os.Getenv("RC_AWS_PROFILE")
+	Expect(rcProfile).NotTo(BeEmpty(), "RC_AWS_PROFILE is required for monitoring tests")
+	rhobsClient.AWSProfile = rcProfile
 
 	By("Verifying Thanos query endpoint is reachable")
 	Eventually(func() int {
