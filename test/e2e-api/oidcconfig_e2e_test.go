@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -51,14 +50,7 @@ var _ = Describe("OIDC Config", Ordered, Label("oidcconfig"), func() {
 		baseURL = os.Getenv("E2E_BASE_URL")
 		Expect(baseURL).NotTo(BeEmpty(), "E2E_BASE_URL must be set")
 
-		accountID = os.Getenv("E2E_ACCOUNT_ID")
-		if accountID == "" {
-			GinkgoWriter.Printf("No E2E_ACCOUNT_ID set, using AWS STS caller identity\n")
-			cmd := exec.Command("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
-			output, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "Failed to get AWS account ID via STS")
-			accountID = strings.TrimSpace(string(output))
-		}
+		accountID = e2eAccountID()
 
 		apiClient = NewAPIClient(baseURL)
 	})

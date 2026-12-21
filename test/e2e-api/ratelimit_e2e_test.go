@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -75,13 +73,7 @@ var _ = Describe("Rate Limiting", Ordered, Label("ratelimit"), func() {
 		baseURL = os.Getenv("E2E_BASE_URL")
 		Expect(baseURL).NotTo(BeEmpty(), "E2E_BASE_URL must be set")
 
-		accountID = os.Getenv("E2E_ACCOUNT_ID")
-		if accountID == "" {
-			cmd := exec.Command("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
-			output, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "Failed to get AWS account ID via STS")
-			accountID = strings.TrimSpace(string(output))
-		}
+		accountID = e2eAccountID()
 
 		apiClient = NewAPIClient(baseURL)
 
