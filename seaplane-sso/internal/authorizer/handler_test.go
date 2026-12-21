@@ -38,6 +38,7 @@ type fixture struct {
 	status, fetches, reads int
 	list                   string
 	failure, keyFailure    error
+	closeFailure           error
 	t                      *testing.T
 }
 
@@ -88,6 +89,13 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
+type keyResponseBody struct {
+	io.Reader
+	closeErr error
+}
+
+func (b keyResponseBody) Close() error { return b.closeErr }
+
 // Mock the transport, keeping request construction, redirects and response
 // parsing in the real client. No credential may leave with a key request.
 func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -103,7 +111,8 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	if f.status == http.StatusFound {
 		header.Set("Location", "https://example.invalid/keys")
 	}
-	return &http.Response{StatusCode: f.status, Header: header, Body: io.NopCloser(strings.NewReader(f.jwks)), Request: req}, nil
+	body := keyResponseBody{Reader: strings.NewReader(f.jwks), closeErr: f.closeFailure}
+	return &http.Response{StatusCode: f.status, Header: header, Body: body, Request: req}, nil
 }
 
 func (f *fixture) GetParameter(_ context.Context, in *ssm.GetParameterInput, _ ...func(*ssm.Options)) (*ssm.GetParameterOutput, error) {
@@ -268,12 +277,50 @@ func TestInvalidARNsRejectedBeforeLookup(t *testing.T) {
 	}
 }
 
-func TestNoCredentialDisclosure(t *testing.T) {
-	f := setup(t)
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logs
+}
+
+func TestAllowLogOmitsCallerIdentity(t *testing.T) {
+	f := setup(t)
+	logs := captureLogs(t)
+	const org = "9876543210"
+	const session = "alice@example.com"
+	const caller = "arn:aws:sts::123456789012:assumed-role/reader/" + session
+	f.list = `["` + org + `"]`
+	req := event(f.sign(f.key, "primary", map[string]any{"org_id": org}))
+	for _, arn := range []string{userARN, caller} {
+		req.Headers["X-Amz-Caller-Arn"] = arn
+		checkDecision(t, f.Authorizer, req, "Allow")
+	}
+	for _, value := range []string{org, "123456789012", userARN, caller, session, "org_id", "caller_arn"} {
+		if strings.Contains(logs.String(), value) {
+			t.Error("identity in authorization logs")
+		}
+	}
+	if !strings.Contains(logs.String(), "SSO authorizer allowed") || !strings.Contains(logs.String(), "request-1") {
+		t.Error("missing allow decision or request ID")
+	}
+}
+
+func TestKeyResponseCloseFailure(t *testing.T) {
+	f := setup(t)
+	logs := captureLogs(t)
+	f.closeFailure = errors.New("upstream detail " + marker)
+	checkDecision(t, f.Authorizer, event(f.sign(f.key, "primary", nil)), "Allow")
+	if !strings.Contains(logs.String(), "failed to close SSO signing key response") || strings.Contains(logs.String(), marker) {
+		t.Error("expected a sanitized close warning")
+	}
+}
+
+func TestNoCredentialDisclosure(t *testing.T) {
+	f := setup(t)
+	logs := captureLogs(t)
 	token := f.sign(f.key, "primary", nil)
 	req := event(token)
 	req.Headers["Authorization"] = "Bearer " + token

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -34,18 +36,30 @@ func TestLambdaRuntime(t *testing.T) {
 	var mu sync.Mutex
 	next := 0
 	done := make(chan struct{})
+	signalDone := sync.OnceFunc(func() { close(done) })
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const path = "/2018-06-01/runtime/invocation/"
+		poll := r.Method == http.MethodGet && r.URL.Path == path+"next"
 		mu.Lock()
-		defer mu.Unlock()
 		if next == len(events) {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			mu.Unlock()
+			// The final poll confirms the runtime accepted both responses.
+			if !poll {
+				t.Error("expected another invocation poll")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			signalDone()
+			<-r.Context().Done()
 			return
 		}
-		const path = "/2018-06-01/runtime/invocation/"
-		if r.Method == http.MethodGet && r.URL.Path == path+"next" {
+		defer mu.Unlock()
+		if poll {
 			w.Header().Set("Lambda-Runtime-Aws-Request-Id", fmt.Sprint(next))
 			w.Header().Set("Lambda-Runtime-Deadline-Ms", fmt.Sprint(time.Now().Add(time.Minute).UnixMilli()))
-			fmt.Fprintln(w, events[next])
+			if _, err := fmt.Fprintln(w, events[next]); err != nil {
+				t.Errorf("write Lambda event %d: %v", next, err)
+			}
 			return
 		}
 		body, err := io.ReadAll(r.Body)
@@ -77,9 +91,6 @@ func TestLambdaRuntime(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusAccepted)
 		next++
-		if next == len(events) {
-			close(done)
-		}
 	}))
 	defer runtime.Close()
 
@@ -107,12 +118,25 @@ func TestLambdaRuntime(t *testing.T) {
 	select {
 	case <-done:
 		cancel()
-		<-exit
+		checkRuntimeShutdown(t, ctx, <-exit)
 	case err := <-exit:
 		t.Fatalf("Lambda exited before processing both events: %v", err)
 	}
 	if strings.Contains(logs.String(), "synthetic-marker") {
 		t.Error("credential in Lambda logs")
+	}
+}
+
+func checkRuntimeShutdown(t *testing.T, ctx context.Context, err error) {
+	t.Helper()
+	// CommandContext kills the long-polling runtime on cancellation.
+	var exitErr *exec.ExitError
+	if !errors.Is(ctx.Err(), context.Canceled) || !errors.As(err, &exitErr) {
+		t.Fatalf("unexpected Lambda shutdown: %v (context: %v)", err, ctx.Err())
+	}
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	if !ok || status.Signal() != syscall.SIGKILL {
+		t.Fatalf("unexpected Lambda exit after processing events: %v", err)
 	}
 }
 

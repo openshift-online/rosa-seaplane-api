@@ -1,6 +1,8 @@
 FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:5d07a33078f3fa58bd972607c8744ac6c705d796161d90223b0ee0d399997334 AS builder
-USER root
-WORKDIR /app
+# The base image owns /go and its caches as UID 65532.
+USER 65532:65532
+ENV HOME=/go GOCACHE=/go/.cache/go-build
+WORKDIR /go/src/seaplane-sso
 
 COPY seaplane-sso/go.mod seaplane-sso/go.sum ./
 RUN go mod download && go mod verify
@@ -10,7 +12,7 @@ COPY seaplane-sso/internal/ ./internal/
 # Lambda accepts a single architecture. Target the existing x86_64 function.
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly \
     -tags lambda.norpc -trimpath -buildvcs=false -ldflags="-w -s" \
-    -o /app/rosa-seaplane-sso ./cmd
+    -o /go/bin/rosa-seaplane-sso ./cmd
 
 FROM registry.access.redhat.com/hi/go:latest-fips@sha256:5b2ccba6181a2a8fe58cd59b03c6a22a2b9aaffc67773e95194288203b0ffcd7
 
@@ -29,6 +31,7 @@ LABEL name="rosa-seaplane-sso" \
       url="https://github.com/openshift-online/rosa-seaplane-api"
 
 WORKDIR /app
-COPY --from=builder /app/rosa-seaplane-sso /app/rosa-seaplane-sso
+COPY --from=builder /go/bin/rosa-seaplane-sso /app/rosa-seaplane-sso
 USER 65534:65534
+# Lambda polls the Runtime API. The image smoke test exercises that loop.
 ENTRYPOINT ["/app/rosa-seaplane-sso"]

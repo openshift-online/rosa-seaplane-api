@@ -10,7 +10,9 @@ This Go Lambda handles API Gateway REST `REQUEST` events for the Seaplane `/sso`
 
 **Authorization boundary** — The selected ARN is caller supplied. The organization allowlist does not establish ownership of an AWS account or permission to act as the selected principal.
 
-The authorizer rejects conflicting header values, malformed cookie headers and dot-only ARN path segments. It refuses JWKS redirects. If public keys or the allowlist cannot be loaded, the invocation fails without using expired data. Only public keys and organization IDs are cached. Logs contain a request ID and a decision reason or the allowed organization ID and ARN. The token stays out of logs, policy context and outbound requests.
+The authorizer rejects conflicting header values, malformed cookie headers and dot-only ARN path segments. It refuses JWKS redirects. If public keys or the allowlist cannot be loaded, the invocation fails without using expired data. Only public keys and organization IDs are cached. Decision logs contain the request ID, the outcome and a fixed reason for denials. They omit organization IDs, AWS account IDs, caller ARNs and session names. The token stays out of logs, policy context and outbound requests.
+
+The authorizer uses `go-jose` for JWT and JWK parsing. It accepts only RS256 signatures, which the library verifies through Go's `crypto/rsa`.
 
 ## Configuration
 
@@ -27,7 +29,7 @@ Set `RH_SSO_ENVIRONMENT=stage` explicitly when testing with stage SSO. The defau
 
 ## Build and test
 
-The [Containerfile](Containerfile) pins both base images by digest and builds a single Linux x86_64 image for Lambda.
+The [Containerfile](Containerfile) builds a single Linux x86_64 image for Lambda. Both stages run as non-root users. The Red Hat base images are pinned by digest for repeatable builds, and [Renovate](../renovate.json) tracks digest updates.
 
 Run from the repository root. Tests use synthetic tokens, generated keys, a fake clock and local substitutes for JWKS and SSM. No AWS credentials or SSO tokens are needed.
 
@@ -38,5 +40,7 @@ make test-image-sso
 ```
 
 `make test-sso` runs under the race detector and is part of `make test-unit`. It covers policy JSON, token selection and validation, key rotation, concurrent requests, stale caches, dependency failures and credential disclosure.
+
+The authorizer polls the Lambda Runtime API and exposes no HTTP health endpoint. Use the runtime smoke test to check the packaged executable.
 
 `make test-image-sso` runs `make image-sso` and starts a local mock Lambda Runtime API inside the resulting read-only container with external networking disabled. It invokes the packaged authorizer, checks the error and deny responses and inspects process logs for a synthetic token. It requires Podman or Docker with Linux amd64 support. The default local tag is `localhost/rosa-seaplane-sso:<short-git-sha>`.

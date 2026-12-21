@@ -83,7 +83,7 @@ func (a *Authorizer) Handle(ctx context.Context, event request) (Response, error
 	if !allowed {
 		return deny("organization_not_allowlisted")
 	}
-	log.Info("SSO authorizer allowed", "org_id", org, "caller_arn", caller)
+	log.Info("SSO authorizer allowed")
 	result := policy(event.MethodArn, "Allow", org)
 	result.Context = map[string]string{"orgId": org, "callerArn": caller, "accountId": account}
 	return result, nil

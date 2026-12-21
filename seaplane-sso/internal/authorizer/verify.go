@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -64,7 +65,11 @@ func (a *Authorizer) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKey, 
 	if err != nil {
 		return nil, errKeys
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Warn("failed to close SSO signing key response")
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, errKeys
 	}
