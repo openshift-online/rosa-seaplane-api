@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"flag"
 	"fmt"
@@ -54,17 +55,17 @@ func main() {
 	}
 	cfg, err := config.LoadDefaultConfig(context.Background(), config.WithSharedConfigProfile(s.Profile), config.WithRegion(s.Region))
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal("Could not load AWS configuration. Check AWS_PROFILE and AWS_REGION.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	caller, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	cancel()
 	if err != nil {
-		log.Fatalf("check AWS credentials for %s: %v", s.Profile, err)
+		log.Fatal("Could not verify the AWS caller. Check your credentials and STS connectivity.")
 	}
 	s.Account, s.ARN = aws.ToString(caller.Account), aws.ToString(caller.Arn)
 	if expected := os.Getenv("EXPECTED_ACCOUNT_ID"); expected != "" && s.Account != expected {
-		log.Fatalf("profile %s resolved to account %s, expected %s", s.Profile, s.Account, expected)
+		log.Fatal("The AWS caller account does not match EXPECTED_ACCOUNT_ID. Check AWS_PROFILE.")
 	}
 
 	s.discovery = newAWSDiscovery(cfg)
@@ -78,7 +79,7 @@ func main() {
 	signer := transport.New(nil, cfg, s.Region, "", "")
 	s.guided = newGuidedServer(s, cfg, signer)
 	server := &http.Server{Handler: s.handler(*spec, signer), ReadHeaderTimeout: 5 * time.Second}
-	log.Printf("http://%s → %s (%s, %s)\nCaller: %s", s.Host, s.Target, s.Region, s.Profile, s.ARN)
+	log.Printf("Local OpenAPI UI at http://%s (%s)", s.Host, s.Region)
 	log.Fatal(server.Serve(listener))
 }
 
@@ -87,7 +88,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	mux := http.NewServeMux()
 	render := func(w http.ResponseWriter, r *http.Request) {
 		nonce := rand.Text()
-		policy := "default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+		policy := "default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
 		if r.URL.Path == "/features" {
 			policy += "; connect-src 'none'"
 		}
@@ -138,7 +139,7 @@ func (s session) handler(spec string, signer http.RoundTripper) http.Handler {
 	}
 	protected := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if s.Token == "" || r.Header.Get("X-OpenAPI-Token") != s.Token {
+			if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-OpenAPI-Token")), []byte(s.Token)) != 1 {
 				http.Error(w, "Reload the local OpenAPI UI", http.StatusForbidden)
 				return
 			}
