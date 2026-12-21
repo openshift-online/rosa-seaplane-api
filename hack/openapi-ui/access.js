@@ -1,7 +1,7 @@
 import {api, badge, el, link, table} from "./ui.js";
 import {policyBuilder} from "./builder.js";
-import {action, button, inspect, inventory, mount, select, target} from "./manage.js";
-import {attachmentWrite, detachRequest, forCaller, labelPatch, labelPath, policyPath, policyWrite, resourceKinds, scopes} from "./resources.js";
+import {action, button, inspect, inventory, mount, reload, select, target} from "./manage.js";
+import {attachmentWrite, detachRequest, forCaller, getPolicy, labelPatch, labelPath, policyWrite, resourceKinds, scopes} from "./resources.js";
 
 const types = {custom:"Custom", managed:"Managed"};
 const globalAndRegional = Object.keys(scopes);
@@ -10,6 +10,7 @@ const samePolicy = (a,b) => a.type === b.type && a.id === b.id;
 const policyQuery = ({type, id}) => new URLSearchParams({type, id}).toString();
 
 function policyEditor(policy, remove = false) {
+  const route = location.hash;
   const fields = [];
   if (!policy) fields.push({key:"id", label:"Policy ID"});
   const submit = remove ? "Delete policy" : policy ? "Update policy" : "Create policy";
@@ -26,7 +27,11 @@ function policyEditor(policy, remove = false) {
         throw new Error("This policy still has attachments. Detach it before deleting.");
       }
     } : undefined,
-    success:remove ? "Custom policy deleted." : "Custom policy saved."
+    success:remove ? "Custom policy deleted." : "Custom policy saved.",
+    refresh:remove ? () => {
+      if (location.hash === route) history.replaceState(null, "", "#policies");
+      reload();
+    } : undefined
   });
 }
 
@@ -48,29 +53,17 @@ function attach(policy, checkRevision) {
   });
 }
 
-async function findPolicy(policy) {
-  return (await api("authz/policies")).items.find(p => samePolicy(p,policy));
-}
-
-async function readPolicy(policy) {
-  try { return await api(policyPath(policy.type, policy.id)); }
-  catch (e) {
-    if (e.status !== 403) throw e;
-    return findPolicy(policy);
-  }
-}
-
-function attachSelected(policy, loadPolicy = readPolicy) {
+function attachSelected(policy) {
   attach(policy, async () => {
-    const latest = await loadPolicy(policy);
-    if (!policy.revision || latest?.revision !== policy.revision || !samePolicy(latest, policy)) {
+    const latest = await getPolicy(policy);
+    if (!policy.revision || latest.revision !== policy.revision) {
       throw new Error("The selected policy changed. Refresh and review it again before attaching.");
     }
   });
 }
 
-function policyActions(policy, loadPolicy) {
-  const actions = el("div", "actions", button("Attach", () => attachSelected(policy, loadPolicy)),
+function policyActions(policy) {
+  const actions = el("div", "actions", button("Attach", () => attachSelected(policy)),
     link("Attachments", "#attachments?" + policyQuery(policy)));
   if (policy.type === "custom") {
     actions.append(button("Edit", () => policyEditor(policy)), button("Delete", () => policyEditor(policy, true), "danger"));
@@ -84,9 +77,9 @@ async function policies(ctx) {
   const id = params.get("id");
   if (id) {
     tools.append(link("← All policies", "#policies"));
-    const path = policyPath(type,id);
-    const policy = await api(path, {signal});
-    tools.append(el("strong", "", policy.id), badge(types[policy.type]), policyActions(policy, () => api(path)));
+    const policy = await getPolicy({type,id}, signal);
+    tools.append(el("strong", "", policy.id), badge(types[policy.type]), policyActions(policy),
+      button("View JSON", () => inspect(policy.id, policy)));
     content.replaceChildren(el("pre", "cedar", policy.content), el("p", "section-note", "Revision · " + policy.revision));
     return;
   }
@@ -115,9 +108,9 @@ async function policies(ctx) {
     throw e;
   }
   filter.onchange = inventory(ctx, ["Policy ID", "Type", "Owner account", "Actions"], items, p => [
-    button(p.id, () => inspect(p.id, p, el("pre", "cedar", p.content)), "as-link"),
+    link(p.id, "#policies?" + policyQuery(p)),
     badge(types[p.type], p.type === "managed" ? "blue" : "gray"), p.ownerAccountId,
-    policyActions(p, findPolicy)
+    policyActions(p)
   ], "policies", p => !filter.value || p.type === filter.value);
 }
 
@@ -139,7 +132,22 @@ async function attachments(ctx) {
     location.hash = "attachments?" + params;
   };
   const caller = select("Principal filter", {"":"All principals", mine:"My caller"});
-  tools.append(scope, caller, button("Attach policy", () => attach(policy.id ? policy : null), "primary"));
+  const start = button("Attach policy", async () => {
+    if (!policy.id) return attach();
+    start.disabled = true;
+    problem.textContent = "";
+    try {
+      const selected = await getPolicy(policy, signal);
+      if (!signal.aborted) attachSelected(selected);
+    } catch (e) {
+      if (!signal.aborted) problem.textContent = e.message;
+    } finally {
+      start.disabled = false;
+    }
+  }, "primary");
+  const problem = el("span", "problem");
+  problem.setAttribute("role", "alert");
+  tools.append(scope, caller, start, problem);
   if (policy.id) note.append("Showing " + policy.type + " policy " + policy.id + ". ", link("Clear policy filter", "#attachments"));
   else note.append("My caller matches the current ARN and its IAM role. A matching attachment alone does not establish effective permissions.");
   const requested = scope.value ? [scope.value] : globalAndRegional;

@@ -80,7 +80,7 @@ You need Seaplane permissions to list, read and create the selected resources an
 
 Open [Account](http://127.0.0.1:8282/account) to list OIDC configs. Expand the account in the header to verify the API endpoint and caller ARN. You can open Account and Access directly, even without permission to list clusters.
 
-**Getting `AUTHZ-DENIED-001`?** STS confirms your identity. Cedar checks each action separately, including `ListOIDCConfigs` and `ListClusters`. If you can list attachments, open [Access → Attachments](http://127.0.0.1:8282/access#attachments) and select **My caller**. Check both global and regional grants. A matching attachment alone does not establish effective permissions.
+**Getting `AUTHZ-DENIED-001`?** STS confirms your identity. Cedar checks list and detail requests separately. For example, the cluster table uses `ListClusters`, while a cluster link uses `DescribeCluster`. Opening a node pool requires `DescribeCluster` and `DescribeNodePool` so the console can verify its parent. If you can list attachments, open [Access → Attachments](http://127.0.0.1:8282/access#attachments) and select **My caller**. Check both global and regional grants. A matching attachment alone does not establish effective permissions.
 
 If you cannot inspect the grants or the action is still denied, ask whoever enrolled the account to check the caller ARN and the requested action in that environment. An IAM user does not inherit a role’s grant in the same account.
 
@@ -102,7 +102,7 @@ Open **Clusters → your cluster → Shell** and try `whoami`, `version`, `get n
 
 Select **Describe** in a results table or run `describe pod/NAME -n NAMESPACE`. The console summarizes supported objects and shows up to 50 related events per object. Use `describe pods -A -l app=web` to inspect up to 10 matches. Add `--show-events=false` to skip event lookups.
 
-Your machine must be able to reach the cluster API over HTTPS. The region needs an IAM login issuer. The console uses `ListClusters` to show the cluster, `DescribeCluster` to check its identity and endpoint before each query, and `ClusterAuthenticate` to obtain a login token. Your IAM user or role needs the corresponding Cedar grants. If `whoami` succeeds but a query is forbidden, check Kubernetes RBAC for the reported identity.
+Your machine must be able to reach the cluster API over HTTPS. The region needs an IAM login issuer. The shell uses `DescribeCluster` to check the cluster identity and endpoint before each query and `ClusterAuthenticate` to obtain a login token. You only need `ListClusters` to browse the inventory. If `whoami` succeeds but a query is forbidden, check Kubernetes RBAC for the reported identity.
 
 The browser tab remembers successful commands and your namespace per cluster. `clear` removes the displayed output. Avoid entering credentials or sharing sensitive object data and logs.
 

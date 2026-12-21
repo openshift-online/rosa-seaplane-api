@@ -3,7 +3,7 @@ import {shell} from "./shell.js";
 import {renderedChanges} from "./changes.js";
 import {setupCreate, verifyClusterDeletion} from "./create.js";
 import {action, target} from "./manage.js";
-import {clusterDeletionBlock, deleteClusterRequest} from "./resources.js";
+import {clusterDeletionBlock, deleteClusterRequest, loadClusterView, resourcePath, segment} from "./resources.js";
 
 const $ = selector => document.querySelector(selector);
 const commonTabs = {configuration: "Configuration", conditions: "Conditions", json: "Raw JSON", rendered: "Rendered HyperShift"};
@@ -111,15 +111,12 @@ async function configuration(resource, pool, signal) {
     kind:pool ? "nodepools" : "clusters", name:resource.metadata.name
   }));
   if (pool) return el("div", "configuration", labels, el("h2", "", "Saved configuration"), rawJSON(resource.spec));
-  const [detail, gates] = await Promise.allSettled([
-    api("clusters/" + encodeURIComponent(resource.metadata.name), {signal}), api("feature_gate", {signal})
-  ]);
-  const available = detail.value?.status?.eligibleChannels || {};
-  const cfg = gates.value?.spec;
+  const available = resource.status?.eligibleChannels || {};
+  const gates = await api("feature_gate", {signal}).catch(() => null);
+  const cfg = gates?.spec;
   const summary = facts([
     ["Release channel", resource.spec.channel],
-    ["Eligible channels", detail.status === "rejected" ? "Unavailable" :
-      Object.entries(available).map(([name, version]) => name + " (" + version + ")").join(", ") || "None reported"],
+    ["Eligible channels", Object.entries(available).map(([name, version]) => name + " (" + version + ")").join(", ") || "None reported"],
     ["Account feature set", cfg ? cfg.featureSet || "Default" : "Unavailable"],
     ["Explicit overrides", cfg ? Object.entries(cfg.featureGates || {}).map(([key, enabled]) =>
       key + " " + (enabled ? "on" : "off")).join(", ") || "None" : "Unavailable"]
@@ -128,7 +125,7 @@ async function configuration(resource, pool, signal) {
 }
 
 async function mirrors(cluster, signal) {
-  const path = "clusters/" + encodeURIComponent(cluster.metadata.name) + "/image_mirrors";
+  const path = resourcePath("clusters", cluster.metadata.name) + "/image_mirrors";
   const {items} = await api(path, {signal});
   const ready = phaseOf(cluster) === "Ready" && !cluster.metadata.deletionTimestamp;
   function action(label, item, remove) {
@@ -149,7 +146,7 @@ async function renderedView(resource, pool, signal, cluster) {
   const path = pool ? "renderednodepools" : "renderedhostedclusters";
   let snapshot;
   try {
-    snapshot = await api(path + "/" + encodeURIComponent(resource.metadata.name), {signal});
+    snapshot = await api(path + "/" + segment(resource.metadata.name), {signal});
   } catch (e) {
     if (e.status !== 404) throw e;
     return el("p", "panel notice", "No rendered snapshot available. It may still be pending. Refresh to check again.");
@@ -184,55 +181,35 @@ function show(container, view) {
 
 async function render(signal) {
   const [, name, page, child, subpage] = location.hash.split("/");
-  const cluster = clusters.find(c => encodeURIComponent(c.metadata.name) === name);
   const pool = page === "pools" && !!child;
   const base = "#cluster/" + name;
   const tab = pool ? subpage : page;
   const tabs = pool ? poolTabs : clusterTabs;
   const back = $("#back");
+  const nav = $("#tabs");
+  const prefix = pool ? base + "/pools/" + child : base;
+  if (nav.dataset.resource !== prefix) nav.replaceChildren();
   back.href = pool ? base + "/pools" : "#";
   back.textContent = pool ? "← Node pools" : "← All clusters";
-  $("#edit-actions").hidden = $("#pool-actions").hidden = true;
   $("#inventory").hidden = !!name;
   $("#details").hidden = $("#back").hidden = !name;
-  $("h1").textContent = name ? cluster?.metadata.name || "Cluster not found" : "Clusters";
+  $("h1").textContent = (pool ? child : name) || "Clusters";
   document.title = $("h1").textContent + " · ROSA Seaplane";
+  const data = await loadClusterView(name, page, child, signal);
+  if (signal.aborted) return;
   $("#summary").replaceChildren();
   if (!name) {
+    clusters = data.clusters;
     $("#summary").append(el("span", "count", clusters.length));
     renderList();
     return;
   }
   const content = $("#content");
-  if (!cluster) {
-    $("#content .shell")?.dispose();
-    $("#tabs").replaceChildren();
-    content.replaceChildren(el("p", "notice", "This cluster is no longer in the list for this account."));
-    return;
-  }
-  let resource = cluster;
-  let pools;
-  if (page === "pools") {
-    const uid = cluster.metadata.uid;
-    if (!uid) throw new Error("Cannot load node pools without a cluster UID.");
-    pools = await collection("nodepools", signal, {clusterId: uid});
-    if (signal.aborted) return;
-    if (pool) {
-      resource = pools.find(p => encodeURIComponent(p.metadata.name) === child);
-      if (!resource) {
-        $("#tabs").replaceChildren();
-        content.replaceChildren(el("p", "notice", "Node pool not found in this cluster."));
-        return;
-      }
-      $("h1").textContent = resource.metadata.name;
-      document.title = resource.metadata.name + " · ROSA Seaplane";
-    }
-  }
+  const {cluster, pools} = data;
+  const resource = data.pool || cluster;
   $("#summary").append(phase(resource));
   const active = Object.hasOwn(tabs, tab) ? tab : "overview";
-  const nav = $("#tabs");
-  const prefix = pool ? base + "/pools/" + child : base;
-  if (!nav.childElementCount || nav.dataset.resource !== prefix) {
+  if (!nav.childElementCount) {
     nav.dataset.resource = prefix;
     nav.replaceChildren(...Object.entries(tabs).map(([id, title]) => link(title, prefix + "/" + id)));
   }
@@ -291,38 +268,34 @@ async function refresh(navigating = false) {
   const {signal} = request;
   $("#refresh").disabled = true;
   if (navigating) {
+    clusters = undefined;
+    $("#edit-actions").hidden = $("#pool-actions").hidden = true;
+    $("#list").replaceChildren(el("p", "notice", "Loading…"));
+    $("#summary").replaceChildren();
+    $("#updated").textContent = "";
+    $("#error").hidden = true;
     $("#content .shell")?.dispose();
     $("#content").replaceChildren(el("p", "notice", "Loading…"));
   }
   try {
-    if (!navigating || !clusters) {
-      clusters = undefined;
-      const data = await collection("clusters", signal);
-      if (signal.aborted) return;
-      clusters = data;
-      $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
-    }
     await render(signal);
     if (signal.aborted) return;
+    $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
     $("#error").hidden = true;
   } catch (error) {
     if (signal.aborted) return;
     $("#edit-actions").hidden = $("#pool-actions").hidden = true;
     $("#error").textContent = error.message;
     $("#error").hidden = false;
-    // A failed inventory poll doesn't invalidate a shell. Its next command
-    // verifies the selected cluster UID on the server before doing any work.
-    if (!navigating && !clusters && $("#content .shell")) return;
+    // A transient failure needn't discard an active shell. The server verifies
+    // the selected cluster UID again before running any command.
+    if (!navigating && (!error.status || error.status >= 500) && $("#content .shell")) return;
     $("#content .shell")?.dispose();
     $("#content").replaceChildren();
-    if (!clusters) {
-      $("#list").replaceChildren();
-      $("#summary").replaceChildren();
-      $("#updated").textContent = "";
-      $("#tabs").replaceChildren();
-      $("h1").textContent = "Clusters";
-      document.title = "Clusters · ROSA Seaplane";
-    }
+    clusters = undefined;
+    $("#list").replaceChildren();
+    $("#summary").replaceChildren();
+    $("#updated").textContent = "";
   } finally {
     if (!signal.aborted) {
       $("#refresh").disabled = false;
