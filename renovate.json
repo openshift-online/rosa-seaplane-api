@@ -15,6 +15,7 @@
   "dockerfile": {
     "managerFilePatterns": [
       "/^seaplane-api\\/Containerfile$/",
+      "/^seaplane-sso\\/Containerfile$/",
       "/^ci\\/Containerfile$/"
     ]
   },

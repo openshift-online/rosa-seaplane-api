@@ -1,0 +1,34 @@
+FROM registry.access.redhat.com/hi/go:latest-fips-builder@sha256:5d07a33078f3fa58bd972607c8744ac6c705d796161d90223b0ee0d399997334 AS builder
+USER root
+WORKDIR /app
+
+COPY seaplane-sso/go.mod seaplane-sso/go.sum ./
+RUN go mod download && go mod verify
+COPY seaplane-sso/cmd/ ./cmd/
+COPY seaplane-sso/internal/ ./internal/
+
+# Lambda accepts a single architecture. Target the existing x86_64 function.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly \
+    -tags lambda.norpc -trimpath -buildvcs=false -ldflags="-w -s" \
+    -o /app/rosa-seaplane-sso ./cmd
+
+FROM registry.access.redhat.com/hi/go:latest-fips@sha256:5b2ccba6181a2a8fe58cd59b03c6a22a2b9aaffc67773e95194288203b0ffcd7
+
+ARG VERSION=0.0.1
+ARG RELEASE=1
+LABEL name="rosa-seaplane-sso" \
+      vendor="Red Hat, Inc." \
+      version="${VERSION}" \
+      release="${RELEASE}" \
+      summary="ROSA Seaplane SSO authorizer" \
+      description="API Gateway Lambda authorizer for Red Hat SSO" \
+      io.k8s.display-name="rosa-seaplane-sso" \
+      io.k8s.description="ROSA Seaplane SSO authorizer" \
+      com.redhat.component="rosa-seaplane-sso-container" \
+      distribution-scope="public" \
+      url="https://github.com/openshift-online/rosa-seaplane-api"
+
+WORKDIR /app
+COPY --from=builder /app/rosa-seaplane-sso /app/rosa-seaplane-sso
+USER 65534:65534
+ENTRYPOINT ["/app/rosa-seaplane-sso"]

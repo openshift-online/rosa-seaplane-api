@@ -2,23 +2,28 @@
 
 This repository builds container images on Konflux (`rosa-tenant` on `kflux-prd-rh02`). Builds are defined under [`.tekton/`](../../.tekton/).
 
-| Component             | Quay repository                                                 | PipelineRun names                                                              |
-| --------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Component                | Quay repository                                                    | PipelineRun names                                                          |
+| ------------------------ | ------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `rosa-seaplane-api`      | `quay.io/redhat-user-workloads/rosa-tenant/rosa-seaplane-api`      | `rosa-seaplane-api-on-pull-request`, `rosa-seaplane-api-on-push`           |
 | `rosa-seaplane-operator` | `quay.io/redhat-user-workloads/rosa-tenant/rosa-seaplane-operator` | `rosa-seaplane-operator-on-pull-request`, `rosa-seaplane-operator-on-push` |
+| `rosa-seaplane-sso`      | `quay.io/redhat-user-workloads/rosa-tenant/rosa-seaplane-sso`      | `rosa-seaplane-sso-on-pull-request`, `rosa-seaplane-sso-on-push`           |
 
 Pull-request and push builds **share the same Quay repository** (one ImageRepository per component). That is expected Konflux behavior, not a separate “PR” vs “release” repo.
 
-Each Quay repository is named after its Konflux **component** (`rosa-seaplane-api`, `rosa-seaplane-operator`).
+Each Quay repository is named after its Konflux **component**.
 
 ## When pipelines run
 
-| Pipeline                                   | Trigger (summary)                                                                                               |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `rosa-seaplane-api-on-push`              | Every push to `main`                                                                                            |
-| `rosa-seaplane-api-on-pull-request`      | Pull requests targeting `main`                                                                                  |
+| Pipeline                                 | Trigger (summary)                                                                                           |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `rosa-seaplane-api-on-push`              | Every push to `main`                                                                                        |
+| `rosa-seaplane-api-on-pull-request`      | Pull requests targeting `main`                                                                              |
 | `rosa-seaplane-operator-on-push`         | Push to `main` only when `seaplane-operator/`, `seaplane-db/`, or related Tekton/Containerfile paths change |
-| `rosa-seaplane-operator-on-pull-request` | Same path filter on pull requests                                                                               |
+| `rosa-seaplane-operator-on-pull-request` | Same path filter on pull requests                                                                           |
+| `rosa-seaplane-sso-on-push`              | Push to `main` changing `seaplane-sso/`, either SSO PipelineRun or `force_konflux_release`                  |
+| `rosa-seaplane-sso-on-pull-request`      | Pull requests targeting `main` changing `seaplane-sso/` or either SSO PipelineRun                           |
+
+The [SSO authorizer](../../seaplane-sso/README.md) uses a single Linux x86_64 image manifest for Lambda. Verify the released ECR digest before deployment.
 
 A commit SHA tag for `rosa-seaplane-operator` exists on Quay **only if** that commit triggered the operator on-push (or on-pull-request) pipeline. A `seaplane-api`-only merge still produces a new `rosa-seaplane-api:<sha>` image on every push to `main`, but does not necessarily rebuild the operator image at that SHA.
 
@@ -32,9 +37,9 @@ A commit SHA tag for `rosa-seaplane-operator` exists on Quay **only if** that co
 
 ### Merges to `main` (on-push)
 
-- **Primary tag:** `<full-git-commit-sha>` — the **deployable container image** (manifest list / image index)
+- **Primary tag:** `<full-git-commit-sha>` — the **deployable container image**
 - **Expiration:** none (tags are retained)
-- **Revision:** the push pipeline sets `output-image` to `…/seaplane-api:{{revision}}` (or `seaplane-operator:{{revision}}`), where `revision` is the commit on `main`
+- **Revision:** the push pipeline sets `output-image` to `…/<component>:{{revision}}`, where `revision` is the commit on `main`
 
 Do **not** use Quay `:latest` as the source of truth. Konflux push pipelines tag by git SHA; `latest` in the UI is not a reliable pointer to “what main built last.”
 
@@ -53,6 +58,12 @@ Source images may be enabled (`build-source-image: true`). Quay’s tag list can
 PR builds use the same suffix pattern under `on-pr-<sha>` (for example `on-pr-<sha>.git`).
 
 ## Choosing an image to pin
+
+### SSO Lambda
+
+Confirm `rosa-seaplane-sso-on-push` succeeded for the merged commit. Verify the release to ECR in the Lambda region and pin that image by digest.
+
+### API and operator Helm values
 
 Use this when updating deployment repos (for example `argocd/config/regional-cluster/seaplane-api/values.yaml` in `rosa-seaplane`) or when debugging e2e that depend on a specific binary.
 
@@ -82,8 +93,8 @@ If e2e or regional tests fail after a change merges to `seaplane-api` on `main` 
 
 ## Related configuration
 
-- Pipeline definitions: [`.tekton/rosa-seaplane-api-pull-request.yaml`](../../.tekton/rosa-seaplane-api-pull-request.yaml), [`.tekton/rosa-seaplane-api-push.yaml`](../../.tekton/rosa-seaplane-api-push.yaml), and the matching `rosa-seaplane-operator-*` files
+- Pipeline definitions: [`.tekton/rosa-seaplane-api-pull-request.yaml`](../../.tekton/rosa-seaplane-api-pull-request.yaml), [`.tekton/rosa-seaplane-api-push.yaml`](../../.tekton/rosa-seaplane-api-push.yaml), and the matching `rosa-seaplane-operator-*` and `rosa-seaplane-sso-*` files
 - Tenant ImageRepository registration: [`konflux-release-data`](https://gitlab.cee.redhat.com/releng/konflux-release-data) overlays under `tenants-config/.../rosa-tenant/`
 - Deployment pins today: `openshift-online/rosa-seaplane` (`argocd/config/regional-cluster/seaplane-api/values.yaml`, `…/seaplane/values.yaml`)
 
-Automated bump PRs (for example after each merge to `main`) should update pins to the plain `<sha>` tag only.
+Automated API and operator bump PRs should update Helm pins to the plain `<sha>` tag only.
