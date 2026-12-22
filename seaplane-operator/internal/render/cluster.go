@@ -17,14 +17,13 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/imagecontent"
-	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
 )
 
 // ClusterResources generates the Kubernetes resources for a cluster on the MC.
 // baseDomain is the fully assembled DNS base domain from the DNSReservation
 // (e.g. "f7a3.0.openshiftapps.com"). hcpSlot is the Placement's HCP slot the
 // control plane runs on.
-func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal bool,
+func ClusterResources(cluster *seaplanev1alpha1.Cluster, signingKeyPath string,
 	baseDomain, controlPlaneOperatorImage string, ecrMirror ECRMirrorConfig, hcpSlot int32,
 	serviceImageContentSources []hypershiftv1beta1.ImageContentSource, protectedPrefixes ...[]string) ([]Resource, error) {
 	prefixes := protectedPrefixesFrom(protectedPrefixes)
@@ -38,7 +37,7 @@ func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal 
 		return nil, fmt.Errorf("cluster %s/%s has no valid HostedCluster name", cluster.Namespace, cluster.Name)
 	}
 
-	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, oidcSigningKeyExternal, baseDomain, controlPlaneOperatorImage, ecrMirror, hcpSlot, serviceImageContentSources, prefixes)
+	hc, err := hostedCluster(cluster, clusterID, ns, hostedClusterName, signingKeyPath != "", baseDomain, controlPlaneOperatorImage, ecrMirror, hcpSlot, serviceImageContentSources, prefixes)
 	if err != nil {
 		return nil, err
 	}
@@ -71,8 +70,8 @@ func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal 
 			registryAdditionalCA(clusterID, ns, cluster.Spec.RegistryAdditionalTrustedCA))
 	}
 
-	if oidcSigningKeyExternal {
-		resources = append(resources, oidcSigningKeySecret(cluster.Spec.AccountID, cluster.Spec.OidcConfigID, clusterID, ns))
+	if signingKeyPath != "" {
+		resources = append(resources, oidcSigningKeySecret(signingKeyPath, clusterID, ns))
 	}
 
 	return resources, nil
@@ -82,44 +81,41 @@ func ClusterResources(cluster *seaplanev1alpha1.Cluster, oidcSigningKeyExternal 
 // HostedCluster.Spec.ServiceAccountSigningKey references this same name.
 const oidcSigningKeyName = "oidc-signing-key"
 
-// oidcSigningKeySecretStorePath is the AWS Secrets Manager path the OidcConfig
-// controller writes the signing key to and the ExternalSecret reads from.
-func oidcSigningKeySecretStorePath(accountID, oidcConfigID string) string {
-	return oidc.SecretName(accountID, oidcConfigID)
+// OIDCSigningKeyTarget identifies the ExternalSecret even if its source config has been deleted.
+func OIDCSigningKeyTarget(ns string) Resource {
+	return Resource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets", Name: oidcSigningKeyName, Namespace: ns}
 }
 
 // oidcSigningKeySecret renders the ExternalSecret pulling the cluster's OIDC
 // signing key from the RC's Secrets Manager into a Secret on the MC.
-func oidcSigningKeySecret(accountID, oidcConfigID, clusterID, ns string) Resource {
-	return Resource{
-		Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets",
-		Name: oidcSigningKeyName, Namespace: ns,
-		Object: &ExternalSecret{
-			TypeMeta: metav1.TypeMeta{APIVersion: "external-secrets.io/v1", Kind: "ExternalSecret"},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      oidcSigningKeyName,
-				Namespace: ns,
-				Labels:    clusterResourceLabels(clusterID, "oidc-signing-key"),
+func oidcSigningKeySecret(signingKeyPath, clusterID, ns string) Resource {
+	target := OIDCSigningKeyTarget(ns)
+	target.Object = &ExternalSecret{
+		TypeMeta: metav1.TypeMeta{APIVersion: "external-secrets.io/v1", Kind: "ExternalSecret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      oidcSigningKeyName,
+			Namespace: ns,
+			Labels:    clusterResourceLabels(clusterID, "oidc-signing-key"),
+		},
+		Spec: ExternalSecretSpec{
+			RefreshInterval: "1h",
+			SecretStoreRef: SecretStoreRef{
+				Name: "rc-secrets-manager",
+				Kind: "ClusterSecretStore",
 			},
-			Spec: ExternalSecretSpec{
-				RefreshInterval: "1h",
-				SecretStoreRef: SecretStoreRef{
-					Name: "rc-secrets-manager",
-					Kind: "ClusterSecretStore",
-				},
-				Target: ExternalSecretTarget{
-					Name:           oidcSigningKeyName,
-					CreationPolicy: "Owner",
-				},
-				Data: []ExternalSecretDataEntry{
-					{
-						SecretKey: "key",
-						RemoteRef: ExternalRemoteRef{Key: oidcSigningKeySecretStorePath(accountID, oidcConfigID)},
-					},
+			Target: ExternalSecretTarget{
+				Name:           oidcSigningKeyName,
+				CreationPolicy: "Owner",
+			},
+			Data: []ExternalSecretDataEntry{
+				{
+					SecretKey: "key",
+					RemoteRef: ExternalRemoteRef{Key: signingKeyPath},
 				},
 			},
 		},
 	}
+	return target
 }
 
 func namespace(clusterID, ns string) Resource {

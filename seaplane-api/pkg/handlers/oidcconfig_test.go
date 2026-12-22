@@ -456,10 +456,10 @@ func TestOidcConfigHandler_Create_InvalidFieldsForType(t *testing.T) {
 			},
 		},
 		{
-			name: "unmanaged missing installerRoleArn",
+			name: "unmanaged secret belongs to another account",
 			spec: map[string]any{
 				"type":      "unmanaged",
-				"secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+				"secretArn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:foo-AbCd12",
 				"issuerUrl": "https://example.com/oidc",
 			},
 		},
@@ -467,7 +467,7 @@ func TestOidcConfigHandler_Create_InvalidFieldsForType(t *testing.T) {
 			name: "unmanaged missing issuerUrl",
 			spec: map[string]any{
 				"type":             "unmanaged",
-				"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+				"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 				"installerRoleArn": "arn:aws:iam::123456789012:role/installer",
 			},
 		},
@@ -475,7 +475,7 @@ func TestOidcConfigHandler_Create_InvalidFieldsForType(t *testing.T) {
 			name: "managed with secretArn set",
 			spec: map[string]any{
 				"type":      "managed",
-				"secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+				"secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 			},
 		},
 		{
@@ -523,7 +523,7 @@ func TestOidcConfigHandler_Create_UnmanagedSuccess(t *testing.T) {
 
 	body := oidcConfigCreateBody("unmanaged-config", map[string]any{
 		"type":             "unmanaged",
-		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 		"installerRoleArn": "arn:aws:iam::123456789012:role/installer",
 		"issuerUrl":        "https://example.com/oidc",
 	})
@@ -541,6 +541,9 @@ func TestOidcConfigHandler_Create_UnmanagedSuccess(t *testing.T) {
 	var result map[string]any
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	spec := result["spec"].(map[string]any)
+	if role := spec["installerRoleArn"]; role != nil && role != "" {
+		t.Fatal("new config retained legacy role")
+	}
 	if spec["type"] != "unmanaged" {
 		t.Errorf("expected spec.type=unmanaged, got %v", spec["type"])
 	}
@@ -556,10 +559,9 @@ func TestOidcConfigHandler_Create_UnmanagedNormalizesIssuerUrl(t *testing.T) {
 	handler.generateID = func() string { return "generated-config-id" }
 
 	body := oidcConfigCreateBody("normalized-config", map[string]any{
-		"type":             "unmanaged",
-		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
-		"installerRoleArn": "arn:aws:iam::123456789012:role/installer",
-		"issuerUrl":        "https://EXAMPLE.com:443/oidc/?foo=bar#frag",
+		"type":      "unmanaged",
+		"secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
+		"issuerUrl": "https://EXAMPLE.com:443/oidc/?foo=bar#frag",
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v0/oidc_configs", bytes.NewReader(body))
@@ -612,7 +614,7 @@ func TestOidcConfigHandler_Create_UnmanagedInvalidIssuerUrl(t *testing.T) {
 
 			body := oidcConfigCreateBody("invalid-config", map[string]any{
 				"type":             "unmanaged",
-				"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+				"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 				"installerRoleArn": "arn:aws:iam::123456789012:role/installer",
 				"issuerUrl":        tt.issuerUrl,
 			})
@@ -642,7 +644,7 @@ func TestOidcConfigHandler_Create_UnmanagedDuplicateIssuerUrlSameAccount(t *test
 	existingSpec := seaplanev1alpha1.OidcConfigSpec{
 		Type:             seaplanev1alpha1.OidcConfigTypeUnmanaged,
 		IssuerUrl:        "https://example.com/oidc",
-		SecretArn:        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+		SecretArn:        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 		InstallerRoleArn: "arn:aws:iam::123456789012:role/installer",
 		AccountID:        testAccountID,
 	}
@@ -656,7 +658,7 @@ func TestOidcConfigHandler_Create_UnmanagedDuplicateIssuerUrlSameAccount(t *test
 
 	body := oidcConfigCreateBody("duplicate-config", map[string]any{
 		"type":             "unmanaged",
-		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:bar",
+		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:bar-AbCd12",
 		"installerRoleArn": "arn:aws:iam::123456789012:role/installer2",
 		"issuerUrl":        "https://example.com/oidc",
 	})
@@ -686,7 +688,7 @@ func TestOidcConfigHandler_Create_UnmanagedDuplicateIssuerUrlDifferentAccountRej
 	existingSpec := seaplanev1alpha1.OidcConfigSpec{
 		Type:             seaplanev1alpha1.OidcConfigTypeUnmanaged,
 		IssuerUrl:        "https://example.com/oidc",
-		SecretArn:        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
+		SecretArn:        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
 		InstallerRoleArn: "arn:aws:iam::123456789012:role/installer",
 		AccountID:        otherAccount,
 	}
@@ -698,7 +700,7 @@ func TestOidcConfigHandler_Create_UnmanagedDuplicateIssuerUrlDifferentAccountRej
 	handler := NewOidcConfigHandler(seaplanedb.NewClientFrom(fc, logger), testOidcIssuerBaseURL, clusterAuthorizer(t, lifecyclePermit), logger)
 	body := oidcConfigCreateBody("duplicate-config", map[string]any{
 		"type":             "unmanaged",
-		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:bar",
+		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:bar-AbCd12",
 		"installerRoleArn": "arn:aws:iam::123456789012:role/installer2",
 		"issuerUrl":        "https://example.com/oidc",
 	})
@@ -730,8 +732,8 @@ func TestOidcConfigHandler_Create_UnmanagedSameIssuerUrlBothSucceedWithoutIndexY
 
 	spec := map[string]any{
 		"type":             "unmanaged",
-		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo",
-		"installerRoleArn": "arn:aws:iam::123456789012:role/installer",
+		"secretArn":        "arn:aws:secretsmanager:us-east-1:123456789012:secret:foo-AbCd12",
+		"installerRoleArn": "",
 		"issuerUrl":        "https://example.com/oidc-racy",
 	}
 

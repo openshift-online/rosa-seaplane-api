@@ -309,7 +309,7 @@ func init() {
 	ErrOidcConfigCreateNameConflict = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-010", HTTPStatus: http.StatusConflict, Message: "An OIDC config with this name already exists"}
 	ErrOidcConfigCreateNamespaceMismatch = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-011", HTTPStatus: http.StatusBadRequest, Message: "metadata.namespace must match the authenticated account namespace"}
 	ErrOidcConfigCreateInvalidType = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-004", HTTPStatus: http.StatusBadRequest, Message: "spec.type must be 'managed' or 'unmanaged'"}
-	ErrOidcConfigCreateInvalidFields = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-005", HTTPStatus: http.StatusBadRequest, Message: "unmanaged type requires secretArn and installerRoleArn; managed type must not set them"}
+	ErrOidcConfigCreateInvalidFields = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-005", HTTPStatus: http.StatusBadRequest, Message: "unmanaged configs require issuerUrl and an owned secretArn. Managed configs must omit secretArn and installerRoleArn"}
 	ErrOidcConfigCreateDuplicateIssuerUrl = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-006", HTTPStatus: http.StatusConflict, Message: "An OIDC config with this issuerUrl already exists"}
 	ErrOidcConfigCreateIssuerNotConfigured = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-007", HTTPStatus: http.StatusInternalServerError, Message: "Server is not configured with an OIDC issuer base URL"}
 	ErrOidcConfigCreateInvalidIssuerUrl = APIError{Code: "OIDCCONFIGS-MGMT-CREATE-008", HTTPStatus: http.StatusBadRequest, Message: "spec.issuerUrl is invalid", Reason: "%s"}

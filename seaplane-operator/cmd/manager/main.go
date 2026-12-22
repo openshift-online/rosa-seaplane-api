@@ -141,14 +141,14 @@ func main() {
 		setupLog.Error(err, "Failed to load AWS config")
 		os.Exit(1)
 	}
-	preflightRuntime, err := setupPreflightRuntime(awsCfg)
+	installerRoles, err := setupInstallerRoleRuntime(awsCfg)
 	if err != nil {
-		setupLog.Error(err, "Failed to configure installer-role preflight")
+		setupLog.Error(err, "Failed to configure installer-role access")
 		os.Exit(1)
 	}
-	preflightEnabled := preflightRuntime.runner != nil
+	preflightEnabled := installerRoles.runner != nil
 	if !preflightEnabled {
-		setupLog.Info("installer-role preflight is disabled because no config file was provided")
+		setupLog.Info("No installer-role configuration provided. Preflight is disabled and new unmanaged OIDC imports require setup.")
 	}
 	preflightPolicy := preflight.DefaultPolicy()
 
@@ -240,15 +240,15 @@ func main() {
 		StatusEvents:               clusterStatusEvents,
 		EventRouter:                eventRouter,
 		PreflightPolicy:            preflightPolicy,
-		PreflightConfigFingerprint: preflightRuntime.config.Fingerprint(),
-		PreflightAssociationStore:  preflightRuntime.associationStore,
+		PreflightConfigFingerprint: installerRoles.config.Fingerprint(),
+		PreflightAssociationStore:  installerRoles.associationStore,
 		DisablePreflight:           !preflightEnabled,
 		MaxConcurrentReconciles:    maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "cluster")
 		os.Exit(1)
 	}
-	if err := setupPreflightController(mgr, preflightRuntime, signalCtx, maxConcurrentReconciles); err != nil {
+	if err := setupPreflightController(mgr, installerRoles, signalCtx, maxConcurrentReconciles); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "preflight")
 		os.Exit(1)
 	}
@@ -283,7 +283,7 @@ func main() {
 		os.Exit(1)
 	}
 	metrics.NewHCPSlotCollector(crmetrics.Registry, mgr.GetClient(), hcpSlotCount)
-	oidcClient := oidc.NewAWSClient(awsCfg)
+	oidcClient := oidc.NewAWSClient(awsCfg, installerRoles.associationStore, installerRoles.assumer)
 	if err := (&controller.OidcConfigReconciler{
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
@@ -443,19 +443,20 @@ func startMetricsServer(ctx context.Context, addr string) error {
 	return nil
 }
 
-type preflightDependencies struct {
+type installerRoleRuntime struct {
 	config           preflight.Config
-	associationStore preflight.AssociationStore
+	associationStore seaplanecommon.AssociationReader
+	assumer          oidc.InstallerRoleAssumer
 	runner           *preflight.Runner
 }
 
-func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
+func setupInstallerRoleRuntime(awsCfg aws.Config) (installerRoleRuntime, error) {
 	cfg, err := preflight.ConfigFromEnv()
 	if err != nil {
-		return preflightDependencies{}, fmt.Errorf("load installer-role preflight configuration: %w", err)
+		return installerRoleRuntime{}, fmt.Errorf("load installer-role preflight configuration: %w", err)
 	}
 	if cfg.InstallerRole == nil {
-		return preflightDependencies{}, nil
+		return installerRoleRuntime{}, nil
 	}
 
 	tableAWSConfig := awsCfg.Copy()
@@ -463,7 +464,7 @@ func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
 	associationDB := dynamodb.NewFromConfig(tableAWSConfig)
 	associationReader, err := seaplanecommon.NewDynamoDBAssociationReader(associationDB, *cfg.InstallerRole)
 	if err != nil {
-		return preflightDependencies{}, fmt.Errorf("configure installer-role association reader: %w", err)
+		return installerRoleRuntime{}, fmt.Errorf("configure installer-role association reader: %w", err)
 	}
 
 	roleAssumer, err := seaplanecommon.NewAssumerWithLogger(
@@ -473,23 +474,24 @@ func setupPreflightRuntime(awsCfg aws.Config) (preflightDependencies, error) {
 		ctrl.Log.WithName("installer-role-assumption"),
 	)
 	if err != nil {
-		return preflightDependencies{}, fmt.Errorf("configure installer-role assumption: %w", err)
+		return installerRoleRuntime{}, fmt.Errorf("configure installer-role assumption: %w", err)
 	}
 	runner, err := preflight.NewRunner(*cfg.InstallerRole, roleAssumer)
 	if err != nil {
-		return preflightDependencies{}, fmt.Errorf("configure preflight runner: %w", err)
+		return installerRoleRuntime{}, fmt.Errorf("configure preflight runner: %w", err)
 	}
 
-	return preflightDependencies{
+	return installerRoleRuntime{
 		config:           cfg,
 		associationStore: associationReader,
+		assumer:          roleAssumer,
 		runner:           runner,
 	}, nil
 }
 
 func setupPreflightController(
 	mgr ctrl.Manager,
-	dependencies preflightDependencies,
+	dependencies installerRoleRuntime,
 	workerContext context.Context,
 	maxConcurrentReconciles int,
 ) error {

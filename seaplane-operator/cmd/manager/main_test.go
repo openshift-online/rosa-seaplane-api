@@ -2,11 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
 )
 
 func TestRegionalUpgradesRejectNonpositiveLimit(t *testing.T) {
@@ -241,20 +249,64 @@ func TestParseECRMirrorConfig_URITooLong(t *testing.T) {
 	}
 }
 
-func TestSetupPreflightRuntimeWithoutConfigDisablesPreflight(t *testing.T) {
+func TestInstallerRoleRuntimeWithoutConfig(t *testing.T) {
 	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", "")
 
-	got, err := setupPreflightRuntime(aws.Config{Region: "us-east-1"})
+	got, err := setupInstallerRoleRuntime(aws.Config{Region: "us-east-1"})
 	if err != nil {
-		t.Fatalf("setupPreflightRuntime() without config: %v", err)
+		t.Fatalf("setupInstallerRoleRuntime() without config: %v", err)
 	}
-	if got.config.InstallerRole != nil || got.associationStore != nil || got.runner != nil {
+	if got.config.InstallerRole != nil || got.associationStore != nil || got.assumer != nil || got.runner != nil {
 		t.Fatalf("preflight runtime should be disabled without config: %+v", got)
 	}
 }
 
 func TestSetupPreflightControllerSkipsWithoutRunner(t *testing.T) {
-	if err := setupPreflightController(nil, preflightDependencies{}, context.Background(), 1); err != nil {
+	if err := setupPreflightController(nil, installerRoleRuntime{}, context.Background(), 1); err != nil {
 		t.Fatalf("disabled preflight controller setup returned error: %v", err)
+	}
+}
+
+type tableTransport func(*http.Request) (*http.Response, error)
+
+func (f tableTransport) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestInstallerRoleRuntimeSharesTableRegion(t *testing.T) {
+	const config = `formatVersion: 1
+environmentId: test
+jumpRoleArn: arn:aws:iam::123456789012:role/test-jump
+installerManagedPolicyArn: arn:aws:iam::aws:policy/service-role/ROSAInstallerPolicy
+trustTemplateVersion: "1"
+accountAccess:
+  tableArn: arn:aws:dynamodb:ap-southeast-2:210987654321:table/account-access
+  tableRegion: ap-southeast-2
+`
+	path := filepath.Join(t.TempDir(), "installer.yaml")
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INSTALLER_ROLE_CONFIG_FILE", path)
+	reads := 0
+	workload := aws.Config{Region: "us-west-2", Credentials: credentials.NewStaticCredentialsProvider("WORKLOAD", "fixture", ""),
+		HTTPClient: tableTransport(func(req *http.Request) (*http.Response, error) {
+			reads++
+			auth := req.Header.Get("Authorization")
+			if !strings.Contains(req.URL.Hostname(), ".ap-southeast-2.") || !strings.Contains(auth, "Credential=WORKLOAD/") || !strings.Contains(auth, "/ap-southeast-2/dynamodb/aws4_request") {
+				t.Fatalf("expected a workload-signed lookup in the table region, got host %q", req.URL.Hostname())
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})}
+	runtime, err := setupInstallerRoleRuntime(workload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.runner == nil || runtime.assumer == nil {
+		t.Fatal("missing installer-role dependencies")
+	}
+	// The empty table result stops reconciliation before STS or customer Secrets Manager.
+	importer := oidc.NewAWSClient(workload, runtime.associationStore, runtime.assumer)
+	_, err = importer.ReadCustomerSecret(t.Context(), "123456789012", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:test-aBc123")
+	if !errors.Is(err, seaplanecommon.ErrSetupRequired) || reads != 1 {
+		t.Fatalf("lookup count=%d, error=%v", reads, err)
 	}
 }

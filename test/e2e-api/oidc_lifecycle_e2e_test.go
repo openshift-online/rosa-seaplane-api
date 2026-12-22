@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -390,36 +391,37 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 	BeforeAll(func() {
 		baseURL = os.Getenv("E2E_BASE_URL")
 		Expect(baseURL).NotTo(BeEmpty(), "E2E_BASE_URL must be set")
-		accountID = e2eAccountID()
+		customerProfile := os.Getenv("CUSTOMER_AWS_PROFILE")
+		rcProfile := os.Getenv("RC_AWS_PROFILE")
+		Expect(customerProfile).NotTo(BeEmpty(), "set CUSTOMER_AWS_PROFILE to the account with a registered installer role")
+		Expect(rcProfile).NotTo(BeEmpty(), "set RC_AWS_PROFILE for regional-copy verification")
+		accountID = stsAccountID(customerProfile)
+		Expect(accountID).NotTo(Equal(stsAccountID(rcProfile)), "cross-account import needs distinct AWS accounts")
 		apiClient = NewAPIClient(baseURL)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+		apiClient.AWSProfile = customerProfile
+		apiClient.CallerARN = stsCallerARN(customerProfile)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		var skipReason string
-		fixture, skipReason = provisionCustomerOidcFixture(ctx, fmt.Sprintf("oidc-e2e-%d", time.Now().Unix()))
-		if skipReason != "" {
-			Skip("cannot provision self-contained customer OIDC fixture: " + skipReason)
-		}
+		fixture = provisionCustomerOidcFixture(ctx, fmt.Sprintf("oidc-e2e-%d", time.Now().UnixNano()), customerProfile)
 		DeferCleanup(func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 			defer cancel()
 			fixture.cleanup(cleanupCtx)
 		})
 
-		cfg, err := platformAWSConfig(ctx)
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithSharedConfigProfile(rcProfile))
 		Expect(err).NotTo(HaveOccurred())
 		smClient = secretsmanager.NewFromConfig(cfg)
 	})
 
 	It("copies the customer's signing key into local Secrets Manager and binds a cluster once Ready", func() {
 		var clusterName string // set once the cluster below is created; read by the DeferCleanup below
-		By("creating an unmanaged config pointing at our own reachable HTTPS host (TLS-only check) and the fixture's ARNs")
+		By("creating an unmanaged config pointing at our own reachable HTTPS host (TLS-only check) and the customer's signing-key ARN")
 		issuerURL := strings.TrimSuffix(baseURL, "/") + fmt.Sprintf("/e2e-unmanaged-issuer-%d", time.Now().UnixNano())
 		created := createOidcConfig(apiClient, accountID, map[string]any{
-			"type":             "unmanaged",
-			"issuerUrl":        issuerURL,
-			"secretArn":        fixture.Secret,
-			"installerRoleArn": fixture.RoleArn,
+			"type":      "unmanaged",
+			"issuerUrl": issuerURL,
+			"secretArn": fixture.Secret,
 		})
 		configID := metaUID(created)
 		configName := metaName(created)
@@ -431,6 +433,13 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 			}
 			deleteOidcConfigAndWait(apiClient, accountID, configName)
 		})
+
+		By("observing the installer role's tag restriction and repairing the same secret")
+		failed := waitForOidcConfigPhase(apiClient, accountID, configName, "Error", 3*time.Minute)
+		status := failed["status"].(map[string]any)
+		Expect(status["conditions"]).To(ContainElement(HaveKeyWithValue("reason", "SourceSecretAccessDenied")))
+		_, err := fixture.sm.TagResource(context.Background(), &secretsmanager.TagResourceInput{SecretId: aws.String(fixture.Secret), Tags: []smtypes.Tag{{Key: aws.String("red-hat-managed"), Value: aws.String("true")}}})
+		Expect(err).NotTo(HaveOccurred())
 
 		By("waiting for the config to reach Ready (cross-account key read + Secrets Manager copy + TLS check)")
 		// Unmanaged configs must already be Ready before a cluster can bind them
@@ -464,6 +473,10 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 		By("waiting for the cluster's finalizer to land before deleting it")
 		waitForClusterFinalized(apiClient, accountID, clusterName, 2*time.Minute)
 
+		blocked, err := apiClient.Delete("/api/v0/oidc_configs/"+configName, accountID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(blocked.StatusCode).To(Equal(http.StatusConflict))
+
 		By("deleting the cluster then the config, and confirming the Secrets Manager copy is cleaned up too")
 		deleteClusterAndWait(apiClient, accountID, clusterName)
 		deleteOidcConfigAndWait(apiClient, accountID, configName)
@@ -475,6 +488,16 @@ var _ = Describe("OIDC Config Lifecycle: Unmanaged", Ordered, Label("oidcconfig"
 			g.Expect(errors.As(err, &notFoundErr)).To(BeTrue(),
 				"expected DeletePrivateKey to have removed %s, got err=%v", secretPath, err)
 		}).WithTimeout(1 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		_, err = fixture.sm.DescribeSecret(context.Background(), &secretsmanager.DescribeSecretInput{SecretId: aws.String(fixture.Secret)})
+		Expect(err).NotTo(HaveOccurred(), "operator cleanup must preserve the customer's source")
+
+		By("registering the released issuer again")
+		reused := createOidcConfig(apiClient, accountID, map[string]any{
+			"type": "unmanaged", "issuerUrl": issuerURL, "secretArn": fixture.Secret,
+		})
+		reusedName := metaName(reused)
+		DeferCleanup(func() { deleteOidcConfigAndWait(apiClient, accountID, reusedName) })
+		waitForOidcConfigPhase(apiClient, accountID, reusedName, "Ready", 3*time.Minute)
 	})
 })
 

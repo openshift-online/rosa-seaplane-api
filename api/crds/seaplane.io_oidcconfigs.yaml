@@ -61,8 +61,8 @@ spec:
                 type: string
               installerRoleArn:
                 description: |-
-                  InstallerRoleArn is the ARN of the cross-account IAM role used to read the customer's secret.
-                  Required for unmanaged configs; must be empty for managed configs.
+                  Deprecated: InstallerRoleArn records the role on legacy unmanaged configs.
+                  New imports use the owning account's registered installer role.
                 pattern: ^(arn:aws:iam::.*)?$
                 type: string
               issuerUrl:
@@ -93,8 +93,8 @@ spec:
               rule: self.type != 'managed' || ((!has(self.secretArn) || size(self.secretArn)
                 == 0) && (!has(self.installerRoleArn) || size(self.installerRoleArn)
                 == 0))
-            - message: unmanaged type requires secretArn and installerRoleArn
-              rule: self.type != 'unmanaged' || (size(self.secretArn) > 0 && size(self.installerRoleArn)
+            - message: unmanaged type requires secretArn
+              rule: self.type != 'unmanaged' || (has(self.secretArn) && size(self.secretArn)
                 > 0)
             - message: spec.type is immutable
               rule: self.type == oldSelf.type
@@ -102,8 +102,10 @@ spec:
               rule: has(self.secretArn) == has(oldSelf.secretArn) && (!has(self.secretArn)
                 || self.secretArn == oldSelf.secretArn)
             - message: spec.installerRoleArn is immutable
-              rule: has(self.installerRoleArn) == has(oldSelf.installerRoleArn) &&
-                (!has(self.installerRoleArn) || self.installerRoleArn == oldSelf.installerRoleArn)
+              rule: (has(self.installerRoleArn) && has(oldSelf.installerRoleArn) &&
+                self.installerRoleArn == oldSelf.installerRoleArn) || ((!has(self.installerRoleArn)
+                || size(self.installerRoleArn) == 0) && (!has(oldSelf.installerRoleArn)
+                || size(oldSelf.installerRoleArn) == 0))
             - message: spec.issuerUrl is immutable
               rule: self.issuerUrl == oldSelf.issuerUrl
           status:

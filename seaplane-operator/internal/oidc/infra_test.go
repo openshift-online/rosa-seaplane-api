@@ -17,15 +17,26 @@ limitations under the License.
 package oidc
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1" //nolint:gosec // SHA-1 required by AWS IAM OIDC provider API contract
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/smithy-go"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 )
 
 func TestSecretName(t *testing.T) {
@@ -55,13 +66,13 @@ func rsaKeyPEM(t *testing.T, bits int) []byte {
 
 func TestValidateRSAPrivateKey(t *testing.T) {
 	t.Run("accepts a key at the minimum size", func(t *testing.T) {
-		if err := ValidateRSAPrivateKey(rsaKeyPEM(t, minKeyBits)); err != nil {
+		if _, err := SigningKeyPEM(rsaKeyPEM(t, minKeyBits)); err != nil {
 			t.Errorf("expected no error, got %v", err)
 		}
 	})
 
 	t.Run("rejects a key below the minimum size", func(t *testing.T) {
-		if err := ValidateRSAPrivateKey(rsaKeyPEM(t, 1024)); err == nil {
+		if _, err := SigningKeyPEM(rsaKeyPEM(t, 1024)); err == nil {
 			t.Error("expected an error for a key below the minimum size, got nil")
 		}
 	})
@@ -143,4 +154,138 @@ func selfSignedCert(t *testing.T) *x509.Certificate {
 		t.Fatalf("parse certificate: %v", err)
 	}
 	return cert
+}
+
+func TestSigningKeyPEM(t *testing.T) {
+	original := rsaKeyPEM(t, minKeyBits)
+	block, _ := pem.Decode(original)
+	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range [][]byte{original, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})} {
+		got, err := SigningKeyPEM(input)
+		if err != nil || !bytes.Equal(got, original) {
+			t.Fatal("expected the same RSA key in the original PKCS#1 encoding")
+		}
+	}
+}
+
+type associationLookup func(context.Context, string) (seaplanecommon.Association, error)
+
+func (f associationLookup) Get(ctx context.Context, owner string) (seaplanecommon.Association, error) {
+	return f(ctx, owner)
+}
+
+type assumeInstaller func(context.Context, seaplanecommon.Association, string) (aws.Config, error)
+
+func (f assumeInstaller) Assume(ctx context.Context, a seaplanecommon.Association, owner string) (aws.Config, error) {
+	return f(ctx, a, owner)
+}
+
+type awsTransport func(*http.Request) (*http.Response, error)
+
+func (f awsTransport) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSigningKeyCredentialsAndRegion(t *testing.T) {
+	const owner = "123456789012"
+	const source = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:team/key-aBc123"
+	const local = "/seaplane/oidc/123456789012/team/signing-key"
+	calls := 0
+	operations := []struct{ region, credential, operation, identifier, response string }{
+		{"us-west-2", "WORKLOAD", "DescribeSecret", local, "{}"},
+		{"eu-west-1", "CUSTOMER", "GetSecretValue", source, `{"SecretString":"fixture"}`},
+		{"eu-west-1", "CUSTOMER", "GetSecretValue", source, `{"SecretBinary":"Zml4dHVyZQ=="}`},
+		{"us-west-2", "WORKLOAD", "CreateSecret", local, "{}"},
+		{"us-west-2", "WORKLOAD", "DeleteSecret", local, "{}"},
+	}
+	transport := awsTransport(func(req *http.Request) (*http.Response, error) {
+		if calls >= len(operations) {
+			t.Fatal("unexpected AWS call")
+		}
+		want := operations[calls]
+		calls++
+		if req.URL.Hostname() != "secretsmanager."+want.region+".amazonaws.com" ||
+			!strings.Contains(req.Header.Get("Authorization"), "Credential="+want.credential+"/") ||
+			req.Header.Get("X-Amz-Target") != "secretsmanager."+want.operation {
+			t.Fatalf("unexpected credential, endpoint or operation at call %d", calls)
+		}
+		var input struct {
+			SecretID string `json:"SecretId"`
+			Name     string
+		}
+		if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
+			t.Fatal(err)
+		}
+		if input.Name != want.identifier && input.SecretID != want.identifier {
+			t.Fatalf("wrong secret at call %d", calls)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/x-amz-json-1.1"}}, Body: io.NopCloser(strings.NewReader(want.response))}, nil
+	})
+	workload := aws.Config{Region: "us-west-2", Credentials: credentials.NewStaticCredentialsProvider("WORKLOAD", "fixture", ""), HTTPClient: transport}
+	customer := workload.Copy()
+	customer.Credentials = credentials.NewStaticCredentialsProvider("CUSTOMER", "fixture", "")
+	// Preflight owns the revision comparison. A structurally valid previous revision is eligible for import.
+	record := seaplanecommon.Association{AccountID: owner, EnvironmentID: "test", Prefix: "Example", Path: "/",
+		InstallerRoleARN: "arn:aws:iam::123456789012:role/Example-HCP-ROSA-Installer-Role",
+		AssignmentID:     "550e8400-e29b-41d4-a716-446655440000", ResourceVersion: "550e8400-e29b-41d4-a716-446655440001", ConfigurationRevision: strings.Repeat("a", 64)}
+	lookups := 0
+	client := NewAWSClient(workload, associationLookup(func(_ context.Context, id string) (seaplanecommon.Association, error) {
+		lookups++
+		if id != owner {
+			t.Fatal("wrong association owner")
+		}
+		return record, nil
+	}), assumeInstaller(func(_ context.Context, a seaplanecommon.Association, id string) (aws.Config, error) {
+		if a != record || a.Validate("test", id) != nil {
+			t.Fatal("wrong association passed to assumer")
+		}
+		return customer, nil
+	}))
+	ctx := t.Context()
+	if _, err := client.ReadCustomerSecret(ctx, "000000000000", source); !errors.Is(err, seaplanecommon.ErrInvalidOIDCSecret) || lookups != 0 {
+		t.Fatal("foreign source did not fail before account lookup")
+	}
+	if _, err := client.PrivateKeyExists(ctx, owner, "team"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		payload, err := client.ReadCustomerSecret(ctx, owner, source)
+		if err != nil || string(payload) != "fixture" {
+			t.Fatal("source read failed")
+		}
+	}
+	if err := client.StorePrivateKey(ctx, owner, "team", []byte("fixture")); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeletePrivateKey(ctx, owner, "team"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != len(operations) || lookups != 2 {
+		t.Fatalf("calls=%d lookups=%d", calls, lookups)
+	}
+}
+
+func TestImportFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{errInstallerConfig, "InstallerRoleNotConfigured"},
+		{fmt.Errorf("%w: %w", errAssociationRead, seaplanecommon.ErrSetupRequired), "InstallerRoleSetupRequired"},
+		{seaplanecommon.ErrCorruptRecord, "InvalidInstallerRoleAssociation"},
+		{errAssociationRead, "AssociationReadFailed"},
+		{seaplanecommon.ErrAssumeRole, "InstallerRoleAssumptionFailed"},
+		{&smithy.GenericAPIError{Code: "AccessDeniedException", Message: "private diagnostic"}, "SourceSecretAccessDenied"},
+		{&smithy.GenericAPIError{Code: "ResourceNotFoundException"}, "SourceSecretNotFound"},
+	} {
+		reason, message := ImportFailure(tc.err)
+		if reason != tc.reason || strings.Contains(message, "private diagnostic") {
+			t.Errorf("unexpected public failure for %s: %s", tc.reason, reason)
+		}
+	}
 }

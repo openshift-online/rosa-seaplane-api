@@ -209,26 +209,29 @@ func (r *OidcConfigReconciler) reconcileUnmanaged(ctx context.Context, oc *seapl
 
 	exists, err := r.OIDC.PrivateKeyExists(ctx, oc.Spec.AccountID, configID)
 	if err != nil {
+		r.setReadyConditionAndPhase(ctx, oc, "SecretLookupFailed", "Check regional access to the signing-key copy.", seaplanev1alpha1.OidcConfigPhaseError)
 		return ctrl.Result{}, fmt.Errorf("check private key: %w", err)
 	}
 
 	if !exists {
 		log.Info("Copying customer private key to local Secrets Manager", "config", configID)
 
-		keyData, err := r.OIDC.ReadCrossAccountSecret(ctx, oc.Spec.SecretArn, oc.Spec.InstallerRoleArn)
+		keyData, err := r.OIDC.ReadCustomerSecret(ctx, oc.Spec.AccountID, oc.Spec.SecretArn)
 		if err != nil {
-			r.setReadyCondition(ctx, oc, "CrossAccountReadFailed", err.Error())
-			return ctrl.Result{}, fmt.Errorf("read cross-account secret: %w", err)
+			reason, message := oidc.ImportFailure(err)
+			r.setReadyConditionAndPhase(ctx, oc, reason, message, seaplanev1alpha1.OidcConfigPhaseError)
+			return ctrl.Result{}, fmt.Errorf("%s: %s", reason, message)
 		}
 
-		if err := oidc.ValidateRSAPrivateKey(keyData); err != nil {
+		keyData, err = oidc.SigningKeyPEM(keyData)
+		if err != nil {
 			r.setReadyConditionAndPhase(ctx, oc, "InvalidPrivateKey", err.Error(), seaplanev1alpha1.OidcConfigPhaseError)
-			return ctrl.Result{}, nil
+			return ctrl.Result{RequeueAfter: managedPendingRequeueInterval}, nil
 		}
 
 		if err := r.OIDC.StorePrivateKey(ctx, oc.Spec.AccountID, configID, keyData); err != nil {
-			r.setReadyCondition(ctx, oc, "SecretStoreFailed", err.Error())
-			return ctrl.Result{}, fmt.Errorf("store private key: %w", err)
+			r.setReadyConditionAndPhase(ctx, oc, "SecretStoreFailed", "Check write access to the regional signing-key copy.", seaplanev1alpha1.OidcConfigPhaseError)
+			return ctrl.Result{}, fmt.Errorf("failed to store regional signing key")
 		}
 	}
 
@@ -255,12 +258,15 @@ func (r *OidcConfigReconciler) checkReadiness(ctx context.Context, oc *seaplanev
 			}
 			return err
 		}
-		meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
+		changed := meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
 			Type:    "Ready",
 			Status:  metav1.ConditionTrue,
 			Reason:  "OIDCConfigured",
 			Message: "OIDC infrastructure is configured and ready",
 		})
+		if !changed && latest.Status.Phase == seaplanev1alpha1.OidcConfigPhaseReady && latest.Status.Thumbprint == thumbprint && latest.Status.ObservedGeneration == latest.Generation {
+			return nil
+		}
 		latest.Status.Phase = seaplanev1alpha1.OidcConfigPhaseReady
 		latest.Status.Thumbprint = thumbprint
 		latest.Status.ObservedGeneration = latest.Generation
@@ -335,27 +341,6 @@ func (r *OidcConfigReconciler) setPhase(ctx context.Context, oc *seaplanev1alpha
 	}
 }
 
-func (r *OidcConfigReconciler) setReadyCondition(ctx context.Context, oc *seaplanev1alpha1.OidcConfig, reason, message string) {
-	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var latest seaplanev1alpha1.OidcConfig
-		if err := r.Get(ctx, client.ObjectKeyFromObject(oc), &latest); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
-			}
-			return err
-		}
-		meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
-			Type:    "Ready",
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		})
-		return r.Status().Update(ctx, &latest)
-	}); err != nil {
-		logf.FromContext(ctx).Error(err, "Failed to update Ready condition")
-	}
-}
-
 // setReadyConditionAndPhase updates the Ready condition and the phase together in a single Get + Status().Update retry loop
 func (r *OidcConfigReconciler) setReadyConditionAndPhase(ctx context.Context, oc *seaplanev1alpha1.OidcConfig, reason, message string, phase seaplanev1alpha1.OidcConfigPhase) {
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -366,12 +351,15 @@ func (r *OidcConfigReconciler) setReadyConditionAndPhase(ctx context.Context, oc
 			}
 			return err
 		}
-		meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
+		changed := meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
 			Type:    "Ready",
 			Status:  metav1.ConditionFalse,
 			Reason:  reason,
 			Message: message,
 		})
+		if !changed && latest.Status.Phase == phase && latest.Status.ObservedGeneration == latest.Generation {
+			return nil
+		}
 		latest.Status.Phase = phase
 		latest.Status.ObservedGeneration = latest.Generation
 		return r.Status().Update(ctx, &latest)

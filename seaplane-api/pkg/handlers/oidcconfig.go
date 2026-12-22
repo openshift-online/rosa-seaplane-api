@@ -20,6 +20,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/clients/seaplanedb"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/middleware"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-api/pkg/validation"
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 )
 
 // maxIssuerURLLength bounds customer-supplied unmanaged issuer URLs.
@@ -218,9 +219,16 @@ func (h *OidcConfigHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrOidcConfigCreateInvalidFields, h.logger)
 			return
 		}
-	} else if req.Spec.SecretArn == "" || req.Spec.InstallerRoleArn == "" || req.Spec.IssuerUrl == "" {
-		writeAPIError(w, ErrOidcConfigCreateInvalidFields, h.logger)
-		return
+	} else {
+		if req.Spec.IssuerUrl == "" {
+			writeAPIError(w, ErrOidcConfigCreateInvalidFields, h.logger)
+			return
+		}
+		if _, err := seaplanecommon.OIDCSecretRegion(req.Spec.SecretArn, accountID); err != nil {
+			writeAPIError(w, ErrOidcConfigCreateInvalidFields.WithErrors(err), h.logger)
+			return
+		}
+		req.Spec.InstallerRoleArn = ""
 	}
 
 	configName := req.Name

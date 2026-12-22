@@ -316,16 +316,15 @@ func newTestClusterWithOidcConfig(name string) *seaplanev1alpha1.Cluster {
 
 // newTestOidcConfig returns an unmanaged OidcConfig fixture matching the
 // OidcConfigID/account label set by newTestClusterWithOidcConfig, so the
-// operator's ClusterReconciler resolves oidcSigningKeyExternal=true for it.
+// operator can resolve its regional signing-key path.
 func newTestOidcConfig() *seaplanev1alpha1.OidcConfig {
 	return &seaplanev1alpha1.OidcConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "e2e-oidc-config", Namespace: "account-111222333444"},
 		Spec: seaplanev1alpha1.OidcConfigSpec{
-			Type:             seaplanev1alpha1.OidcConfigTypeUnmanaged,
-			IssuerUrl:        "https://oidc.e2e.example.com/e2e-oidc-config",
-			SecretArn:        "arn:aws:secretsmanager:us-east-1:111222333444:secret:e2e-test",
-			InstallerRoleArn: "arn:aws:iam::111222333444:role/installer",
-			AccountID:        "111222333444",
+			Type:      seaplanev1alpha1.OidcConfigTypeUnmanaged,
+			IssuerUrl: "https://oidc.e2e.example.com/e2e-oidc-config",
+			SecretArn: "arn:aws:secretsmanager:us-east-1:111222333444:secret:e2e-test-aBc123",
+			AccountID: "111222333444",
 		},
 	}
 }

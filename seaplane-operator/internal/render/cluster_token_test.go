@@ -14,7 +14,7 @@ const testLoginIssuer = "https://regional.cloudfront.net"
 // from issuerURL applied, and returns its HostedCluster.
 func renderWithLogin(t *testing.T, cluster *seaplanev1alpha1.Cluster, issuerURL string) *hypershiftv1beta1.HostedCluster {
 	t.Helper()
-	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil)
+	resources, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil)
 	if err != nil {
 		t.Fatalf("ClusterResources: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestApplyAWSIAMLogin(t *testing.T) {
 		// broken record, and it must surface rather than render no admin.
 		cluster := loginCluster()
 		cluster.Spec.CreatorARN = ""
-		resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil)
+		resources, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
