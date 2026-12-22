@@ -23,7 +23,7 @@
 # exported by the rosa-seaplane pre-suite hook (before-suites.sh) and inherited
 # here - this script must NOT reset them, or the lifecycle-silence specs skip.
 #
-# Requires: BASE_URL, CUSTOMER_AWS_PROFILE
+# Requires: BASE_URL, CUSTOMER_AWS_PROFILE, E2E_MC_KUBECONFIG and a registered installer role
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).
@@ -39,6 +39,7 @@ if [[ -z "${CUSTOMER_AWS_PROFILE:-}" ]]; then
   echo "ERROR: CUSTOMER_AWS_PROFILE not set - lifecycle needs customer credentials" >&2
   exit 1
 fi
+: "${E2E_MC_KUBECONFIG:?provide the target MC kubeconfig or a multi-context kubeconfig keyed by placement}"
 export AWS_PROFILE="${CUSTOMER_AWS_PROFILE}"
 
 # JUnit reports must land outside the temporary rosa clone this script builds:
@@ -77,4 +78,6 @@ export ROSA_CLI_BIN="${ROSA_TMPDIR}/rosa"
 
 # Not exec'd: this shell owns the EXIT trap that removes the rosa clone, so it
 # must stay alive to run cleanup. set -e preserves make's exit status.
-make test-e2e-lifecycle
+results_dir="${TEST_OUTPUT_DIR:-${ARTIFACT_DIR}}"
+E2E_UNMANAGED_OIDC=false make test-e2e-lifecycle TEST_OUTPUT_DIR="${results_dir}/managed"
+E2E_UNMANAGED_OIDC=true make test-e2e-lifecycle TEST_OUTPUT_DIR="${results_dir}/unmanaged"

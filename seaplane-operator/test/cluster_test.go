@@ -13,9 +13,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	dynamo "github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	hd "github.com/openshift-online/rosa-seaplane-kube-applier/seaplane-dynamo/dynamodb"
 )
 
@@ -155,6 +157,12 @@ var _ = Describe("Cluster lifecycle", func() {
 				resource := attrString(item, "spec", "targetItem", "resource")
 				name := attrString(item, "spec", "targetItem", "name")
 				if resource == "externalsecrets" && name == "oidc-signing-key" {
+					var secret render.ExternalSecret
+					g.Expect(json.Unmarshal([]byte(attrString(item, "spec_kubeContent")), &secret)).To(Succeed())
+					g.Expect(secret.Spec.Target.Name).To(Equal(name))
+					g.Expect(secret.Spec.Data).To(HaveLen(1))
+					g.Expect(secret.Spec.Data[0].SecretKey).To(Equal("key"))
+					g.Expect(secret.Spec.Data[0].RemoteRef.Key).To(Equal("/seaplane/oidc/" + cluster.Spec.AccountID + "/" + oidcConfig.Name + "/signing-key"))
 					found = true
 					break
 				}
@@ -177,6 +185,19 @@ var _ = Describe("Cluster lifecycle", func() {
 		spec := hcContent["spec"].(map[string]any)
 		sask := spec["serviceAccountSigningKey"].(map[string]any)
 		Expect(sask["name"]).To(Equal("oidc-signing-key"))
+
+		By("removing the config before teardown and cleaning the emitted ExternalSecret desire")
+		for _, obj := range []client.Object{oidcConfig, cluster} {
+			key := client.ObjectKeyFromObject(obj)
+			Eventually(func() error {
+				if err := k8sClient.Get(ctx, key, obj); err != nil {
+					return client.IgnoreNotFound(err)
+				}
+				return client.IgnoreNotFound(k8sClient.Delete(ctx, obj))
+			}).Should(Succeed())
+			Eventually(func() bool { return apierrors.IsNotFound(k8sClient.Get(ctx, key, obj)) }).Should(BeTrue())
+		}
+		Expect(scanTable(specsTable)).To(BeEmpty())
 	})
 
 	It("should propagate HostedCluster status from ReadDesire to Cluster CR", func() {

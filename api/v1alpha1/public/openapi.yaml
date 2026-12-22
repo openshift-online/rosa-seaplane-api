@@ -1024,12 +1024,11 @@ paths:
       summary: Create OIDC config
       description: |
         Create a new OIDC configuration. Specify spec.type as "managed" or "unmanaged".
-        spec.issuerUrl is required for both types: for "managed" configs it is
-        computed by the platform API and any value supplied by the caller is
-        ignored; for "unmanaged" configs it must be supplied by the caller along
-        with spec.secretArn and spec.installerRoleArn. Managed configs must not
-        set spec.secretArn or spec.installerRoleArn. An unmanaged config's
-        spec.issuerUrl must be unique within the account.
+        For managed configs the platform computes spec.issuerUrl. Omit spec.secretArn
+        and spec.installerRoleArn. For unmanaged configs supply spec.issuerUrl and
+        spec.secretArn, the full ARN of a signing-key secret in the caller's AWS account.
+        The platform reads the secret using the registered installer role and ignores
+        any legacy spec.installerRoleArn input. Issuer URLs must be unique in the region.
 
         Possible error codes:
         - OIDCCONFIGS-MGMT-CREATE-001: Invalid request body
@@ -7866,14 +7865,16 @@ components:
       properties:
           installerRoleArn:
               description: |-
-                  InstallerRoleArn is the ARN of the cross-account IAM role used to read the customer's secret.
-                  Required for unmanaged configs; must be empty for managed configs.
+                  Deprecated: InstallerRoleArn records the role on legacy unmanaged configs.
+                  New imports use the owning account's registered installer role.
               pattern: ^(arn:aws:iam::.*)?$
               type: string
           issuerUrl:
               description: |-
                   IssuerUrl is the OIDC issuer URL.
-                  Required for unmanaged configs; set by the controller for managed configs.
+                  Required for both types; computed by seaplane-api for managed configs,
+                  customer-supplied for unmanaged configs.
+              minLength: 1
               type: string
           secretArn:
               description: |-
@@ -7888,8 +7889,22 @@ components:
                   - unmanaged
               type: string
       required:
+          - issuerUrl
           - type
       type: object
+      x-kubernetes-validations:
+          - message: managed type must not set secretArn or installerRoleArn
+            rule: self.type != 'managed' || ((!has(self.secretArn) || size(self.secretArn) == 0) && (!has(self.installerRoleArn) || size(self.installerRoleArn) == 0))
+          - message: unmanaged type requires secretArn
+            rule: self.type != 'unmanaged' || (has(self.secretArn) && size(self.secretArn) > 0)
+          - message: spec.type is immutable
+            rule: self.type == oldSelf.type
+          - message: spec.secretArn is immutable
+            rule: has(self.secretArn) == has(oldSelf.secretArn) && (!has(self.secretArn) || self.secretArn == oldSelf.secretArn)
+          - message: spec.installerRoleArn is immutable
+            rule: (has(self.installerRoleArn) && has(oldSelf.installerRoleArn) && self.installerRoleArn == oldSelf.installerRoleArn) || ((!has(self.installerRoleArn) || size(self.installerRoleArn) == 0) && (!has(oldSelf.installerRoleArn) || size(oldSelf.installerRoleArn) == 0))
+          - message: spec.issuerUrl is immutable
+            rule: self.issuerUrl == oldSelf.issuerUrl
 
     ClusterStatus:
       description: ClusterStatus defines the observed state of a Cluster.
@@ -8233,8 +8248,8 @@ components:
               properties:
                   installerRoleArn:
                       description: |-
-                          InstallerRoleArn is the ARN of the cross-account IAM role used to read the customer's secret.
-                          Required for unmanaged configs; must be empty for managed configs.
+                          Deprecated: InstallerRoleArn records the role on legacy unmanaged configs.
+                          New imports use the owning account's registered installer role.
                       pattern: ^(arn:aws:iam::.*)?$
                       type: string
                   issuerUrl:
@@ -8263,14 +8278,14 @@ components:
               x-kubernetes-validations:
                   - message: managed type must not set secretArn or installerRoleArn
                     rule: self.type != 'managed' || ((!has(self.secretArn) || size(self.secretArn) == 0) && (!has(self.installerRoleArn) || size(self.installerRoleArn) == 0))
-                  - message: unmanaged type requires secretArn and installerRoleArn
-                    rule: self.type != 'unmanaged' || (size(self.secretArn) > 0 && size(self.installerRoleArn) > 0)
+                  - message: unmanaged type requires secretArn
+                    rule: self.type != 'unmanaged' || (has(self.secretArn) && size(self.secretArn) > 0)
                   - message: spec.type is immutable
                     rule: self.type == oldSelf.type
                   - message: spec.secretArn is immutable
                     rule: has(self.secretArn) == has(oldSelf.secretArn) && (!has(self.secretArn) || self.secretArn == oldSelf.secretArn)
                   - message: spec.installerRoleArn is immutable
-                    rule: has(self.installerRoleArn) == has(oldSelf.installerRoleArn) && (!has(self.installerRoleArn) || self.installerRoleArn == oldSelf.installerRoleArn)
+                    rule: (has(self.installerRoleArn) && has(oldSelf.installerRoleArn) && self.installerRoleArn == oldSelf.installerRoleArn) || ((!has(self.installerRoleArn) || size(self.installerRoleArn) == 0) && (!has(oldSelf.installerRoleArn) || size(oldSelf.installerRoleArn) == 0))
                   - message: spec.issuerUrl is immutable
                     rule: self.issuerUrl == oldSelf.issuerUrl
           status:
@@ -8402,8 +8417,8 @@ components:
                           properties:
                               installerRoleArn:
                                   description: |-
-                                      InstallerRoleArn is the ARN of the cross-account IAM role used to read the customer's secret.
-                                      Required for unmanaged configs; must be empty for managed configs.
+                                      Deprecated: InstallerRoleArn records the role on legacy unmanaged configs.
+                                      New imports use the owning account's registered installer role.
                                   pattern: ^(arn:aws:iam::.*)?$
                                   type: string
                               issuerUrl:
@@ -8432,14 +8447,14 @@ components:
                           x-kubernetes-validations:
                               - message: managed type must not set secretArn or installerRoleArn
                                 rule: self.type != 'managed' || ((!has(self.secretArn) || size(self.secretArn) == 0) && (!has(self.installerRoleArn) || size(self.installerRoleArn) == 0))
-                              - message: unmanaged type requires secretArn and installerRoleArn
-                                rule: self.type != 'unmanaged' || (size(self.secretArn) > 0 && size(self.installerRoleArn) > 0)
+                              - message: unmanaged type requires secretArn
+                                rule: self.type != 'unmanaged' || (has(self.secretArn) && size(self.secretArn) > 0)
                               - message: spec.type is immutable
                                 rule: self.type == oldSelf.type
                               - message: spec.secretArn is immutable
                                 rule: has(self.secretArn) == has(oldSelf.secretArn) && (!has(self.secretArn) || self.secretArn == oldSelf.secretArn)
                               - message: spec.installerRoleArn is immutable
-                                rule: has(self.installerRoleArn) == has(oldSelf.installerRoleArn) && (!has(self.installerRoleArn) || self.installerRoleArn == oldSelf.installerRoleArn)
+                                rule: (has(self.installerRoleArn) && has(oldSelf.installerRoleArn) && self.installerRoleArn == oldSelf.installerRoleArn) || ((!has(self.installerRoleArn) || size(self.installerRoleArn) == 0) && (!has(oldSelf.installerRoleArn) || size(oldSelf.installerRoleArn) == 0))
                               - message: spec.issuerUrl is immutable
                                 rule: self.issuerUrl == oldSelf.issuerUrl
                       status:

@@ -63,7 +63,8 @@ type fakeOidcInfra struct {
 
 	// lastAccountID records the accountID passed to the most recent
 	// StorePrivateKey/PrivateKeyExists/DeletePrivateKey call.
-	lastAccountID string
+	lastAccountID          string
+	sourceOwner, sourceARN string
 }
 
 func (f *fakeOidcInfra) StorePrivateKey(_ context.Context, accountID, _ string, _ []byte) error {
@@ -82,10 +83,11 @@ func (f *fakeOidcInfra) PrivateKeyExists(_ context.Context, accountID, _ string)
 	return f.keyExists, f.existsErr
 }
 
-func (f *fakeOidcInfra) ReadCrossAccountSecret(_ context.Context, _, _ string) ([]byte, error) {
+func (f *fakeOidcInfra) ReadCustomerSecret(_ context.Context, owner, arn string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.readCalled++
+	f.sourceOwner, f.sourceARN = owner, arn
 	if f.readCrossAccountErr != nil {
 		return nil, f.readCrossAccountErr
 	}
@@ -438,6 +440,8 @@ var _ = Describe("OidcConfig Controller", func() {
 			_, err := reconcileN(r, testNS, "unmanaged-01", 2)
 			Expect(err).NotTo(HaveOccurred())
 
+			Expect(infra.sourceOwner).To(Equal(oc.Spec.AccountID))
+			Expect(infra.sourceARN).To(Equal(oc.Spec.SecretArn))
 			Expect(infra.readCalled).To(Equal(1))
 			Expect(infra.storeCalled).To(Equal(1))
 			Expect(infra.lastAccountID).To(Equal(testAccountID), "the signing key secret path must be account-scoped")
@@ -466,7 +470,8 @@ var _ = Describe("OidcConfig Controller", func() {
 			}
 			r := newReconciler(infra)
 
-			_, err := reconcileN(r, testNS, "unmanaged-bad-key", 2)
+			result, err := reconcileN(r, testNS, "unmanaged-bad-key", 2)
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 			Expect(err).NotTo(HaveOccurred())
 
 			var updated seaplanev1alpha1.OidcConfig
@@ -477,6 +482,18 @@ var _ = Describe("OidcConfig Controller", func() {
 			Expect(readyCond).NotTo(BeNil())
 			Expect(readyCond.Status).To(Equal(metav1.ConditionFalse))
 			Expect(readyCond.Reason).To(Equal("InvalidPrivateKey"))
+			infra.crossAccountKey = generateTestRSAKeyPEM()
+			_, err = reconcileN(r, testNS, oc.Name, 1)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(oc), &updated)).To(Succeed())
+			Expect(updated.Status.Phase).To(Equal(seaplanev1alpha1.OidcConfigPhaseReady))
+			// Losing a regional copy requires fresh customer access.
+			infra.readCrossAccountErr = fmt.Errorf("denied")
+			_, err = reconcileN(r, testNS, oc.Name, 1)
+			Expect(err).To(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(oc), &updated)).To(Succeed())
+			Expect(updated.Status.Phase).To(Equal(seaplanev1alpha1.OidcConfigPhaseError))
+			Expect(meta.IsStatusConditionFalse(updated.Status.Conditions, "Ready")).To(BeTrue())
 		})
 
 		It("should skip key copy when already stored", func() {
@@ -624,7 +641,7 @@ var _ = Describe("OidcConfig Controller", func() {
 				NamespacedName: types.NamespacedName{Namespace: testNS, Name: "unmanaged-read-fail"},
 			})
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("assume role denied"))
+			Expect(err.Error()).To(ContainSubstring("CrossAccountReadFailed"))
 			Expect(infra.readCalled).To(Equal(1))
 			Expect(infra.storeCalled).To(Equal(0))
 

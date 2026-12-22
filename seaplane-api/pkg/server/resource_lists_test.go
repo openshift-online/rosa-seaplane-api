@@ -138,7 +138,7 @@ func TestCreatesUseValidatedCandidateLabelsAndOwnership(t *testing.T) {
 	for _, tc := range []struct{ action, path, body string }{
 		{"CreateCluster", "clusters", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"channel":"stable-4.20","properties":{"team":"new"}}}`},
 		{"CreateNodePool", "nodepools?clusterId=foreign", `{"metadata":{"name":"parent.new","annotations":LABELS},"spec":{"nodePool":{"clusterName":"parent"}}}`},
-		{"CreateOIDCConfig", "oidc_configs", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"secret","installerRoleArn":"role"}}`},
+		{"CreateOIDCConfig", "oidc_configs", `{"metadata":{"name":"new","annotations":LABELS},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"arn:aws:secretsmanager:us-west-2:123456789012:secret:key-AbCd12"}}`},
 		{"CreateDNSReservation", "dns_reservations", `{"metadata":{"name":"new","annotations":LABELS}}`},
 	} {
 		// System labels, even syntactically invalid ones, are discarded; customer syntax errors reject the create.
@@ -246,7 +246,7 @@ func TestUpdateAuthorizesBeforeValidation(t *testing.T) {
 func TestOidcCreateAuthorizesBeforeIssuerProbe(t *testing.T) {
 	taken := &v1.Index{ObjectMeta: metav1.ObjectMeta{Namespace: v1.OidcIssuerReservationsNamespace, Name: v1.IssuerURLIndexName("https://example.com")}}
 	srv, _ := resourceServer(t, nil, interceptor.Funcs{}, append(resourceFixtures(), taken)...)
-	w := resourceRequest(srv, "POST", "oidc_configs", `{"metadata":{"name":"new"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"secret","installerRoleArn":"role"}}`)
+	w := resourceRequest(srv, "POST", "oidc_configs", `{"metadata":{"name":"new"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com","secretArn":"arn:aws:secretsmanager:us-west-2:123456789012:secret:key-AbCd12"}}`)
 	if w.Code != 403 {
 		t.Fatalf("caller without CreateOIDCConfig got %d instead of 403: %s", w.Code, w.Body.String())
 	}

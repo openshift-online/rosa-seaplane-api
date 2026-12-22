@@ -46,6 +46,7 @@ import (
 
 	seaplanev1alpha1 "github.com/openshift-online/rosa-seaplane-api/api/v1alpha1"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/dynamo"
+	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/oidc"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/preflight"
 	"github.com/openshift-online/rosa-seaplane-api/seaplane-operator/internal/render"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
@@ -89,23 +90,29 @@ type ClusterReconciler struct {
 	MaxConcurrentReconciles int
 }
 
-// oidcSigningKeyExternal reports whether cluster's referenced OidcConfig is unmanaged
-func (r *ClusterReconciler) oidcSigningKeyExternal(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (bool, error) {
+// oidcSigningKeyPath resolves the public config UID to the regional copy named by the importer.
+func (r *ClusterReconciler) oidcSigningKeyPath(ctx context.Context, cluster *seaplanev1alpha1.Cluster) (string, error) {
 	if cluster.Spec.OidcConfigID == "" {
-		return false, nil
+		return "", nil
 	}
-	accountID := cluster.Labels[accountIDLabel]
-	if accountID == "" {
-		return false, nil
+	owner := cluster.Labels[accountIDLabel]
+	if owner == "" {
+		owner = cluster.Spec.AccountID
 	}
-	oc, err := r.getOidcConfigByUID(ctx, accountID, cluster.Spec.OidcConfigID)
+	if owner == "" {
+		return "", fmt.Errorf("OIDC config reference has no owning account")
+	}
+	oc, err := r.getOidcConfigByUID(ctx, owner, cluster.Spec.OidcConfigID)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("get oidcconfig %s: %w", cluster.Spec.OidcConfigID, err)
+		return "", err
 	}
-	return oc.Spec.Type == seaplanev1alpha1.OidcConfigTypeUnmanaged, nil
+	if oc.Spec.Type == seaplanev1alpha1.OidcConfigTypeUnmanaged {
+		if oc.Spec.AccountID != owner || (cluster.Spec.AccountID != "" && cluster.Spec.AccountID != owner) {
+			return "", fmt.Errorf("unmanaged OIDC config does not match the owning account")
+		}
+		return oidc.SecretName(owner, oc.Name), nil
+	}
+	return "", nil
 }
 
 // listByMetadataUID uses the pgruntime UID field index when available. Some
@@ -510,11 +517,11 @@ func (r *ClusterReconciler) reconcilePlacedCluster(ctx context.Context, req ctrl
 	statusPrefix := dynamo.StatusPrefix(mc)
 
 	// Render resources and build common structures used by both paths.
-	oidcSigningKeyExternal, err := r.oidcSigningKeyExternal(ctx, cluster)
+	signingKeyPath, err := r.oidcSigningKeyPath(ctx, cluster)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("resolve oidc signing key mode: %w", err)
+		return ctrl.Result{}, fmt.Errorf("resolve OIDC signing-key path: %w", err)
 	}
-	resources, err := render.ClusterResources(cluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, r.RegionalConfig.ECRMirror, placement.Spec.HCPSlot, r.RegionalConfig.ServiceImageContentSources, r.RegionalConfig.ProtectedRepositoryPrefixes)
+	resources, err := render.ClusterResources(cluster, signingKeyPath, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, r.RegionalConfig.ECRMirror, placement.Spec.HCPSlot, r.RegionalConfig.ServiceImageContentSources, r.RegionalConfig.ProtectedRepositoryPrefixes)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
 	}
@@ -703,9 +710,10 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 	// Render the cluster resources — must match the original resource set so
 	// every ApplyDesire (including the OIDC signing key ExternalSecret, if
 	// any) gets flipped to Delete below instead of left dangling.
-	oidcSigningKeyExternal, err := r.oidcSigningKeyExternal(ctx, cluster)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("resolve oidc signing key mode: %w", err)
+	signingKeyPath, err := r.oidcSigningKeyPath(ctx, cluster)
+	missingConfig := apierrors.IsNotFound(err)
+	if err != nil && !missingConfig {
+		return ctrl.Result{}, fmt.Errorf("resolve OIDC signing-key path: %w", err)
 	}
 	// Delete desires carry only each resource's identity, so the HCP slot doesn't matter.
 	// Image content sources and platform mirror configuration are ignored so a customer
@@ -720,12 +728,16 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *seapla
 		delete(properties, "zero_egress")
 		deleteCluster.Spec.Properties = properties
 	}
-	resources, err := render.ClusterResources(deleteCluster, oidcSigningKeyExternal, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, render.ECRMirrorConfig{}, 0, nil)
+	resources, err := render.ClusterResources(deleteCluster, signingKeyPath, baseDomain, r.RegionalConfig.ControlPlaneOperatorImage, render.ECRMirrorConfig{}, 0, nil)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render cluster resources: %w", err)
 	}
 
-	// Switch all 7 ApplyDesires to Type=Delete in-place, using the same
+	if missingConfig {
+		resources = append(resources, render.OIDCSigningKeyTarget(ns))
+	}
+
+	// Switch all ApplyDesires to Type=Delete in-place, using the same
 	// taskKey and documentID as the original SSA desires. kube-applier
 	// sees a MODIFY stream event per resource and deletes each one from
 	// the MC instead of re-applying it.

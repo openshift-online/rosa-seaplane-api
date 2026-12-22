@@ -126,18 +126,16 @@ var _ = Describe("OidcConfig CEL Validation", func() {
 			})
 			err := k8sClient.Create(ctx, oc)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("unmanaged type requires secretArn and installerRoleArn"))
+			Expect(err.Error()).To(ContainSubstring("unmanaged type requires secretArn"))
 		})
 
-		It("rejects unmanaged config missing installerRoleArn", func() {
+		It("accepts unmanaged config without installerRoleArn", func() {
 			oc := newOidcConfig("unmanaged-no-role", seaplanev1alpha1.OidcConfigSpec{
 				Type:      seaplanev1alpha1.OidcConfigTypeUnmanaged,
 				IssuerUrl: "https://oidc.example.com",
 				SecretArn: "arn:aws:secretsmanager:us-east-1:123456789012:secret:key",
 			})
-			err := k8sClient.Create(ctx, oc)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("unmanaged type requires secretArn and installerRoleArn"))
+			Expect(k8sClient.Create(ctx, oc)).To(Succeed())
 		})
 
 		It("rejects a managed config missing issuerUrl", func() {
@@ -184,7 +182,7 @@ var _ = Describe("OidcConfig CEL Validation", func() {
 			Expect(k8sClient.Update(ctx, &latest)).To(Succeed())
 		})
 
-		It("rejects adding or removing either optional ARN field", func() {
+		It("preserves secret ARN presence and treats absent and empty legacy roles alike", func() {
 			tests := []struct {
 				name         string
 				field        string
@@ -208,13 +206,11 @@ var _ = Describe("OidcConfig CEL Validation", func() {
 					name:        "add-installer-role-arn",
 					field:       "installerRoleArn",
 					setOnUpdate: true,
-					wantMessage: "spec.installerRoleArn is immutable",
 				},
 				{
 					name:         "remove-installer-role-arn",
 					field:        "installerRoleArn",
 					initiallySet: true,
-					wantMessage:  "spec.installerRoleArn is immutable",
 				},
 			}
 
@@ -238,6 +234,10 @@ var _ = Describe("OidcConfig CEL Validation", func() {
 				Expect(unstructured.SetNestedMap(latest.Object, spec, "spec")).To(Succeed())
 
 				err = k8sClient.Update(ctx, &latest)
+				if tt.wantMessage == "" {
+					Expect(err).NotTo(HaveOccurred())
+					continue
+				}
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring(tt.wantMessage))
 			}

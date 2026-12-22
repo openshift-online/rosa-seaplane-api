@@ -17,6 +17,7 @@ limitations under the License.
 package oidc
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -27,14 +28,14 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
-	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
+
+	seaplanecommon "github.com/openshift-online/rosa-seaplane-api/seaplane-common"
 )
 
 const (
@@ -51,73 +52,85 @@ func SecretName(accountID, configID string) string {
 type InfraClient interface {
 	StorePrivateKey(ctx context.Context, accountID, configID string, privateKeyPEM []byte) error
 	PrivateKeyExists(ctx context.Context, accountID, configID string) (bool, error)
-	ReadCrossAccountSecret(ctx context.Context, secretARN, roleARN string) ([]byte, error)
+	ReadCustomerSecret(ctx context.Context, owner, secretARN string) ([]byte, error)
 	DeletePrivateKey(ctx context.Context, accountID, configID string) error
 	ComputeThumbprint(ctx context.Context, issuerURL string) (string, error)
 }
 
-// ValidateRSAPrivateKey checks that pemData is a valid PEM-encoded RSA private key with a modulus of at least minKeyBits
-func ValidateRSAPrivateKey(pemData []byte) error {
-	block, _ := pem.Decode(pemData)
-	if block == nil {
-		return fmt.Errorf("no PEM block found")
+// SigningKeyPEM returns the PKCS#1 format consumed by HyperShift.
+func SigningKeyPEM(data []byte) ([]byte, error) {
+	block, rest := pem.Decode(data)
+	if block == nil || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("expected one PEM-encoded RSA private key")
 	}
-	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return checkRSAKeySize(key)
+	key, parsePKCS1Err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if parsePKCS1Err != nil {
+		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, errors.New("expected a PKCS#1 or PKCS#8 RSA private key")
+		}
+		var ok bool
+		key, ok = parsed.(*rsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("expected an RSA private key")
+		}
 	}
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return fmt.Errorf("not a valid RSA private key: %w", err)
+	if key.N.BitLen() < minKeyBits {
+		return nil, fmt.Errorf("RSA key must contain at least %d bits", minKeyBits)
 	}
-	rsaKey, ok := key.(*rsa.PrivateKey)
-	if !ok {
-		return fmt.Errorf("key is not RSA")
+	if block.Type == "RSA PRIVATE KEY" && parsePKCS1Err == nil {
+		return data, nil
 	}
-	return checkRSAKeySize(rsaKey)
+	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), nil
 }
 
-func checkRSAKeySize(key *rsa.PrivateKey) error {
-	if bits := key.N.BitLen(); bits < minKeyBits {
-		return fmt.Errorf("RSA key size %d bits is below the minimum of %d bits", bits, minKeyBits)
-	}
-	return nil
+type InstallerRoleAssumer interface {
+	Assume(context.Context, seaplanecommon.Association, string) (aws.Config, error)
 }
 
-// AWSClient implements InfraClient using AWS Secrets Manager and STS.
+// AWSClient uses workload credentials for the regional copy and installer credentials for import.
 type AWSClient struct {
-	sm     *secretsmanager.Client
-	sts    *sts.Client
-	awsCfg aws.Config
-
-	mu              sync.Mutex
-	assumeRoleCache map[string]*aws.CredentialsCache
+	sm           *secretsmanager.Client
+	associations seaplanecommon.AssociationReader
+	assumer      InstallerRoleAssumer
 }
 
-// NewAWSClient creates a new AWSClient.
-func NewAWSClient(awsCfg aws.Config) *AWSClient {
-	return &AWSClient{
-		sm:              secretsmanager.NewFromConfig(awsCfg),
-		sts:             sts.NewFromConfig(awsCfg),
-		awsCfg:          awsCfg,
-		assumeRoleCache: make(map[string]*aws.CredentialsCache),
-	}
+func NewAWSClient(cfg aws.Config, associations seaplanecommon.AssociationReader, assumer InstallerRoleAssumer) *AWSClient {
+	return &AWSClient{sm: secretsmanager.NewFromConfig(cfg), associations: associations, assumer: assumer}
 }
 
-// assumeRoleCredentials returns a cached credentials provider for roleARN, creating and caching one on first use.
-func (c *AWSClient) assumeRoleCredentials(roleARN string) *aws.CredentialsCache {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+var errInstallerConfig = errors.New("installer-role configuration is unavailable")
+var errAssociationRead = errors.New("installer-role association lookup failed")
 
-	if creds, ok := c.assumeRoleCache[roleARN]; ok {
-		return creds
+// ImportFailure maps source failures to public status without disclosing SDK responses.
+func ImportFailure(err error) (string, string) {
+	var apiErr smithy.APIError
+	switch {
+	case errors.Is(err, errInstallerConfig):
+		return "InstallerRoleNotConfigured", "Configure installer-role access on the regional operator."
+	case errors.Is(err, seaplanecommon.ErrInvalidOIDCSecret):
+		return "InvalidSecretARN", seaplanecommon.ErrInvalidOIDCSecret.Error()
+	case errors.Is(err, seaplanecommon.ErrSetupRequired):
+		return "InstallerRoleSetupRequired", "Register the installer role for the owning account."
+	case errors.Is(err, seaplanecommon.ErrCorruptRecord):
+		return "InvalidInstallerRoleAssociation", "Repair the installer-role association for the owning account."
+	case errors.Is(err, errAssociationRead):
+		return "AssociationReadFailed", "Check regional access to the installer-role association table."
+	case errors.Is(err, seaplanecommon.ErrAssumeRole):
+		return "InstallerRoleAssumptionFailed", "Check the jump role and registered installer role trust and permissions."
+	case errors.As(err, &apiErr):
+		switch apiErr.ErrorCode() {
+		case "ResourceNotFoundException":
+			return "SourceSecretNotFound", "Check that the signing-key secret exists in the specified region."
+		case "AccessDenied", "AccessDeniedException", "DecryptionFailure":
+			return "SourceSecretAccessDenied", "Check the signing-key secret tags and installer role read and decrypt permissions."
+		}
 	}
-	creds := aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(c.sts, roleARN))
-	c.assumeRoleCache[roleARN] = creds
-	return creds
+	return "CrossAccountReadFailed", "Could not read the customer signing-key secret."
 }
 
 // StorePrivateKey creates the Secrets Manager secret holding the OIDC
-// signing key, or overwrites it if one already exists.
+// signing key. A concurrent successful import owns the existing copy.
 func (c *AWSClient) StorePrivateKey(ctx context.Context, accountID, configID string, privateKeyPEM []byte) error {
 	secretName := SecretName(accountID, configID)
 	_, err := c.sm.CreateSecret(ctx, &secretsmanager.CreateSecretInput{
@@ -125,24 +138,16 @@ func (c *AWSClient) StorePrivateKey(ctx context.Context, accountID, configID str
 		SecretString: aws.String(string(privateKeyPEM)),
 		Description:  aws.String("OIDC signing key for config " + configID),
 	})
-	if err != nil {
-		var existsErr *smtypes.ResourceExistsException
-		if !errors.As(err, &existsErr) {
-			return fmt.Errorf("create secret: %w", err)
-		}
-		if _, err := c.sm.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{
-			SecretId:     aws.String(secretName),
-			SecretString: aws.String(string(privateKeyPEM)),
-		}); err != nil {
-			return fmt.Errorf("update secret: %w", err)
-		}
+	var existsErr *smtypes.ResourceExistsException
+	if err != nil && !errors.As(err, &existsErr) {
+		return fmt.Errorf("create secret: %w", err)
 	}
 	return nil
 }
 
 func (c *AWSClient) PrivateKeyExists(ctx context.Context, accountID, configID string) (bool, error) {
 	secretName := SecretName(accountID, configID)
-	_, err := c.sm.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{
+	desc, err := c.sm.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{
 		SecretId: aws.String(secretName),
 	})
 	if err != nil {
@@ -152,13 +157,30 @@ func (c *AWSClient) PrivateKeyExists(ctx context.Context, accountID, configID st
 		}
 		return false, fmt.Errorf("describe secret: %w", err)
 	}
+	if desc.DeletedDate != nil {
+		return false, errors.New("regional signing key is scheduled for deletion")
+	}
 	return true, nil
 }
 
-func (c *AWSClient) ReadCrossAccountSecret(ctx context.Context, secretARN, roleARN string) ([]byte, error) {
-	crossSM := secretsmanager.NewFromConfig(c.awsCfg, func(o *secretsmanager.Options) {
-		o.Credentials = c.assumeRoleCredentials(roleARN)
-	})
+func (c *AWSClient) ReadCustomerSecret(ctx context.Context, owner, secretARN string) ([]byte, error) {
+	region, err := seaplanecommon.OIDCSecretRegion(secretARN, owner)
+	if err != nil {
+		return nil, err
+	}
+	if c.associations == nil || c.assumer == nil {
+		return nil, errInstallerConfig
+	}
+	association, err := c.associations.Get(ctx, owner)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errAssociationRead, err)
+	}
+	cfg, err := c.assumer.Assume(ctx, association, owner)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Region = region
+	crossSM := secretsmanager.NewFromConfig(cfg)
 
 	result, err := crossSM.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: aws.String(secretARN),

@@ -26,7 +26,7 @@ func TestCustomerResourceIdentity(t *testing.T) {
 		},
 		{
 			kind: "OIDCConfig", path: "oidc_configs", name: "new", createID: "new", storedID: "database-uid",
-			body: `{"metadata":{"name":"new","uid":"database-uid"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/new","secretArn":"secret","installerRoleArn":"role"}}`,
+			body: `{"metadata":{"name":"new","uid":"database-uid"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/new","secretArn":"arn:aws:secretsmanager:us-west-2:123456789012:secret:key-AbCd12"}}`,
 		},
 	} {
 		for _, grant := range []string{"candidate name", "future UID"} {

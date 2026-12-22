@@ -22,8 +22,8 @@ limitations under the License.
 // managed ingress DNS + DNS01 serving cert, KAS reachability, lifecycle alert
 // silencing, the hcp availability metric, nodepool scaling, and clean teardown.
 //
-// Out of scope by design: the OIDC-config matrix (managed/unmanaged/reuse/
-// cross-account) is owned by the e2e-api suite; here OIDC is setup only.
+// E2E_UNMANAGED_OIDC=true exercises customer signing-key delivery and token verification.
+// E2E_MC_KUBECONFIG identifies the placed MC (or has contexts named for each eligible MC).
 //
 // Required environment variables:
 //
@@ -82,6 +82,7 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/test/helpers/thanos"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	authv1 "k8s.io/api/authentication/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/kubernetes"
@@ -139,6 +140,8 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		clusterNamespace  string
 		oidcName          string
 		oidcUID           string
+		issuerURL         string
+		unmanagedOIDC     bool
 		hostedClusterName string
 		baseDomain        string
 		vpcID             string
@@ -163,6 +166,10 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 
 	BeforeAll(func() {
 		ctx = context.Background()
+		unmanagedOIDC = os.Getenv("E2E_UNMANAGED_OIDC") == "true"
+		if unmanagedOIDC {
+			Expect(os.Getenv("E2E_MC_KUBECONFIG")).NotTo(BeEmpty(), "unmanaged lifecycle requires read access to ExternalSecrets on the placed management cluster")
+		}
 
 		baseURL = firstNonEmpty(os.Getenv("E2E_BASE_URL"), os.Getenv("BASE_URL"))
 		if baseURL == "" {
@@ -320,22 +327,45 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 			oidcName = clusterName + "-oidc"
 			oidcConfigs := cs.SeaplaneV1alpha1().OidcConfigs()
 			oidcCreated = true
-			managed, err := oidcConfigs.Create(ctx, &v1alpha1.OidcConfig{
-				ObjectMeta: metav1.ObjectMeta{Name: oidcName},
-				Spec:       v1alpha1.OidcConfigSpec{Type: "managed"},
-			}, platform.CreateOptions{})
+			var config *v1alpha1.OidcConfig
+			var err error
+			if unmanagedOIDC {
+				// The CLI uses the prefix as the API name and limits it to 15 characters.
+				oidcName = rolePrefix
+				if err := runRosa(rosaBin, rosaE, "create", "oidc-config", "--prefix", oidcName, "--managed=false", "--mode", "auto", "--yes"); err != nil {
+					return fmt.Errorf("create unmanaged OIDC config: %w", err)
+				}
+				err = oidcConfigs.WaitUntil(ctx, oidcName, func(observed *v1alpha1.OidcConfig) bool {
+					config = observed
+					return config != nil && config.Status.Phase == v1alpha1.OidcConfigPhaseReady
+				}, 5*time.Second, 5*time.Minute)
+				if err != nil && config != nil {
+					if ready := meta.FindStatusCondition(config.Status.Conditions, "Ready"); ready != nil {
+						return fmt.Errorf("wait for customer key import (%s): %w", ready.Reason, err)
+					}
+				}
+			} else {
+				config, err = oidcConfigs.Create(ctx, &v1alpha1.OidcConfig{
+					ObjectMeta: metav1.ObjectMeta{Name: oidcName},
+					Spec:       v1alpha1.OidcConfigSpec{Type: "managed"},
+				}, platform.CreateOptions{})
+			}
 			if err != nil {
-				return fmt.Errorf("create managed OIDC config: %w", err)
+				return fmt.Errorf("resolve OIDC config: %w", err)
 			}
-			oidcUID = string(managed.UID)
-			issuerURL := managed.Spec.IssuerUrl
-			if issuerURL == "" {
-				return errors.New("managed OIDC config returned an empty issuer URL")
+			oidcUID = string(config.UID)
+			issuerURL = config.Spec.IssuerUrl
+			if issuerURL == "" || oidcUID == "" {
+				return errors.New("OIDC config returned an empty issuer or UID")
 			}
-
+			if unmanagedOIDC && (config.Spec.Type != "unmanaged" || config.Spec.SecretArn == "") {
+				return errors.New("expected an unmanaged config with a customer signing-key source")
+			}
 			oidcProviderCreated = true
-			if err := rosaCreateOidcProvider(rosaBin, rosaE, oidcName); err != nil {
-				return fmt.Errorf("create OIDC provider: %w", err)
+			if !unmanagedOIDC {
+				if err := rosaCreateOidcProvider(rosaBin, rosaE, oidcName); err != nil {
+					return fmt.Errorf("create OIDC provider: %w", err)
+				}
 			}
 			operatorRolesCreated = true
 			if err := rosaCreateOperatorRoles(rosaBin, rosaE, rolePrefix, oidcName); err != nil {
@@ -585,6 +615,14 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 		By("exercising the admin rights that mapping grants")
 		_, err = kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{Limit: 1})
 		Expect(err).ToNot(HaveOccurred())
+		if unmanagedOIDC {
+			By("checking that External Secrets synchronized the imported key on the placed management cluster")
+			Expect(cluster.Status.PlacementRef).NotTo(BeNil())
+			Expect(signingKeySynced(ctx, os.Getenv("E2E_MC_KUBECONFIG"), cluster.Status.PlacementRef.ManagementCluster, clusterUID)).To(Succeed())
+			By("verifying a guest service-account token with the customer's published keys")
+			Expect(verifyGuestServiceAccount(ctx, kube, issuerURL)).To(Succeed())
+		}
+
 	})
 
 	It("publishes the hcp:hostedcluster_available metric for this cluster", func() {

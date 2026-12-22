@@ -141,7 +141,7 @@ func TestClusterResourcesImageContentSources(t *testing.T) {
 		Mirrors: []string{"mirror.example.com/service"},
 	}}
 
-	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service)
+	resources, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service)
 	if err != nil {
 		t.Fatalf("ClusterResources() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestClusterResourcesFailsOnImageContentSourceCollision(t *testing.T) {
 		Source:  "quay.io/service/app",
 		Mirrors: []string{"mirror.example.com/service"},
 	}}
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service); err == nil || !strings.Contains(err.Error(), "merging image content sources") {
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service); err == nil || !strings.Contains(err.Error(), "merging image content sources") {
 		t.Fatalf("ClusterResources() error = %v, want merge failure", err)
 	}
 }
@@ -214,7 +214,7 @@ func TestClusterResourcesMergesCustomerImageMirrors(t *testing.T) {
 		Mirrors: []string{"mirror.example.com/service"},
 	}}
 
-	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service)
+	resources, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, service)
 	if err != nil {
 		t.Fatalf("ClusterResources() error = %v", err)
 	}
@@ -236,7 +236,7 @@ func TestClusterResourcesRejectsUnsupportedImageMirrorType(t *testing.T) {
 		Source:  "registry.example.com/team",
 		Mirrors: []string{"mirror.corp.com/team"},
 	}}
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil); err == nil ||
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil); err == nil ||
 		!strings.Contains(err.Error(), `only "digest" is supported`) {
 		t.Fatalf("ClusterResources() error = %v, want unsupported type error", err)
 	}
@@ -250,7 +250,7 @@ func TestClusterResourcesRejectsProtectedImageMirrorSource(t *testing.T) {
 		Source:  "quay.io/app-sre/team",
 		Mirrors: []string{"mirror.corp.com/team"},
 	}}
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil); err == nil ||
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil); err == nil ||
 		!strings.Contains(err.Error(), "protected registry namespace") {
 		t.Fatalf("ClusterResources() error = %v, want protected source error", err)
 	}
@@ -296,7 +296,7 @@ func TestClusterResourcesCustomProtectedRepositoryPrefixes(t *testing.T) {
 		Mirrors: []string{"mirror.corp.com/other"},
 	}}
 	// The custom list rejects a namespace the built-in list allows.
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil,
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil,
 		[]string{"mirror.corp.com/protected"}); err == nil ||
 		!strings.Contains(err.Error(), "protected registry namespace") {
 		t.Fatalf("ClusterResources() error = %v, want protected source error", err)
@@ -304,7 +304,7 @@ func TestClusterResourcesCustomProtectedRepositoryPrefixes(t *testing.T) {
 	// The override replaces the built-in list, so a built-in protected
 	// namespace renders successfully.
 	cluster.Spec.ImageMirrors[0].Source = "quay.io/app-sre/team"
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil,
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 0, nil,
 		[]string{"mirror.corp.com/protected"}); err != nil {
 		t.Fatalf("ClusterResources() error = %v, want success with custom prefix list", err)
 	}
@@ -328,7 +328,7 @@ func TestZeroEgressRequested(t *testing.T) {
 func TestClusterResourcesFailsClosedForZeroEgressWithoutPlatformSources(t *testing.T) {
 	cluster := testCluster()
 	cluster.Spec.Properties = map[string]string{"zero_egress": "true"}
-	if _, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil); err == nil {
+	if _, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, nil); err == nil {
 		t.Fatal("ClusterResources() error = nil, want fail-closed error for zero-egress without platform sources")
 	} else if !strings.Contains(err.Error(), "zero_egress") {
 		t.Fatalf("ClusterResources() error = %v, want mention of zero_egress", err)
@@ -342,7 +342,7 @@ func TestClusterResourcesZeroEgressWithPlatformSources(t *testing.T) {
 		Source:  "quay.io/service/app",
 		Mirrors: []string{"mirror.example.com/service"},
 	}}
-	resources, err := ClusterResources(cluster, false, "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, service)
+	resources, err := ClusterResources(cluster, "", "f7a3.0.example.com", "", ECRMirrorConfig{}, 1, service)
 	if err != nil {
 		t.Fatalf("ClusterResources() error = %v", err)
 	}
