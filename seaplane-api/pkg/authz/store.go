@@ -22,9 +22,8 @@ var (
 )
 
 const (
-	storePageSize  int32 = 100
-	maxPolicyBytes       = 64 * 1024
-	managedOwner         = "MANAGED"
+	storePageSize int32 = 100
+	managedOwner        = "MANAGED"
 )
 
 const (
