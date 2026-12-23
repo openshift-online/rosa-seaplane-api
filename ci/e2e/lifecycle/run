@@ -41,6 +41,13 @@ if [[ -z "${CUSTOMER_AWS_PROFILE:-}" ]]; then
 fi
 export AWS_PROFILE="${CUSTOMER_AWS_PROFILE}"
 
+# Jobs opt in through E2E_SUITE_ENV. An explicit channel takes precedence.
+if [[ "${SEAPLANE_E2E_CHANNEL_FROM_BRANCH:-false}" == true && -z "${SEAPLANE_E2E_CHANNEL:-}" ]]; then
+  SEAPLANE_E2E_CHANNEL="$(python3 ci/e2e/lifecycle/resolve-candidate-channel.py)"
+  export SEAPLANE_E2E_CHANNEL
+  echo "Using SEAPLANE_E2E_CHANNEL=${SEAPLANE_E2E_CHANNEL}"
+fi
+
 # JUnit reports must land outside the temporary rosa clone this script builds:
 # resolve the output directory to an ABSOLUTE path (default when unset, and
 # caller-provided relative paths too).
