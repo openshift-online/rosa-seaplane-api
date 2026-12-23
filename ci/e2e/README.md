@@ -82,6 +82,10 @@ Before running against a standing environment, call `GET /api/v0/channels` as ea
 
 To exercise another supported channel, set `SEAPLANE_API_E2E_CHANNEL` (API), `SEAPLANE_CHANNEL` (CLI) or `SEAPLANE_E2E_CHANNEL` (lifecycle).
 
+CI jobs for repositories whose `release-X.Y` branches track OpenShift X.Y can set `SEAPLANE_E2E_CHANNEL_FROM_BRANCH=true` through `E2E_SUITE_ENV`. The lifecycle launcher reads the base branch of Prow’s working checkout and the customer account’s channel catalog. For `release-X.Y` it selects the newest installable candidate at or below X.Y in the same major. Other branches, including `main` and `master`, use the newest installable candidate.
+
+Automatic selection starts at OpenShift 5.1. The launcher rejects older release branches and skips older channels when falling back. An explicit `SEAPLANE_E2E_CHANNEL` bypasses branch selection. In either case, lifecycle verifies that the selected channel’s default is `5.1.0-ec.2` or newer before creating the cluster. The platform picks the release when the suite creates its cluster.
+
 ## Notes
 
 - A suite in `E2E_SUITES` but absent from the checked-out source fails the job
