@@ -250,8 +250,9 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 				GinkgoWriter.Printf("DeferCleanup: E2E_SKIP_CLEANUP set, skipping\n")
 				return
 			}
-			// Dump diagnostics before deprovisioning (best-effort).
-			runPreCleanupHook()
+			if CurrentSpecReport().Failed() {
+				runPreCleanupHook()
+			}
 			cctx := context.Background()
 			// Best-effort: the infra deletes are self-protecting while the cluster
 			// still exists (rosa refuses role/oidc delete, the VPC stack delete fails
