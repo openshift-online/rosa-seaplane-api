@@ -1355,6 +1355,7 @@ func mergeHostedClusterFeedback(cluster *seaplanev1alpha1.Cluster, hc *hypershif
 		}
 		return
 	}
+	mergeHostedClusterChecks(status, hc)
 	status.HostedClusterObservation = &seaplanev1alpha1.HostedClusterObservation{
 		UID: string(hc.UID), CreatedAt: hc.CreationTimestamp, Generation: hc.Generation,
 	}
@@ -1376,6 +1377,54 @@ func mergeHostedClusterFeedback(cluster *seaplanev1alpha1.Cluster, hc *hypershif
 	if release := status.CompletedRelease; applied && release != nil {
 		release.AppliedClusterGeneration = cluster.Generation
 	}
+}
+
+// These checks describe the HostedCluster inputs, independently of readiness.
+func mergeHostedClusterChecks(status *seaplanev1alpha1.ClusterStatus, hc *hypershiftv1beta1.HostedCluster) {
+	last := status.HostedClusterObservation
+	sameCluster := last != nil && last.UID == string(hc.UID)
+	for _, check := range []string{
+		string(hypershiftv1beta1.ValidHostedClusterConfiguration),
+		string(hypershiftv1beta1.SupportedHostedCluster),
+	} {
+		reported := meta.FindStatusCondition(hc.Status.Conditions, check)
+		current := meta.FindStatusCondition(status.Conditions, check)
+		// A snapshot taken before HyperShift validated the new spec can arrive
+		// after the result for that same generation. Keep the current result.
+		if reported == nil || reported.ObservedGeneration < hc.Generation {
+			if current != nil && (!sameCluster || current.ObservedGeneration < hc.Generation) {
+				meta.RemoveStatusCondition(&status.Conditions, check)
+			}
+			continue
+		}
+		if current != nil && !sameCluster {
+			// A replacement must not inherit its predecessor's transition time.
+			meta.RemoveStatusCondition(&status.Conditions, check)
+		}
+		condition := *reported
+		condition.Message = hostedClusterCheckMessage(hc, condition)
+		meta.SetStatusCondition(&status.Conditions, condition)
+	}
+}
+
+// HyperShift validation errors can include internal Secret and ConfigMap lookup details.
+func hostedClusterCheckMessage(hc *hypershiftv1beta1.HostedCluster, condition metav1.Condition) string {
+	if condition.Status == metav1.ConditionUnknown {
+		return "The check has no result yet."
+	}
+	if condition.Type == string(hypershiftv1beta1.SupportedHostedCluster) {
+		if condition.Status == metav1.ConditionTrue {
+			return "The hosting environment supports this cluster configuration."
+		}
+		return "The hosting environment does not support this cluster configuration."
+	}
+	if condition.Status == metav1.ConditionTrue {
+		return "Configuration passes validation."
+	}
+	if hc.Spec.Platform.Type == hypershiftv1beta1.AWSPlatform && hc.Spec.Platform.AWS == nil {
+		return "AWS configuration is required at spec.hostedCluster.platform.aws."
+	}
+	return "Cluster configuration failed validation. Check the Available condition for details."
 }
 
 // A delayed read of an older HostedCluster generation must not replace current

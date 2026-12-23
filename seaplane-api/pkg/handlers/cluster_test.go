@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -160,6 +161,24 @@ const testOidcConfigID = "test-oidc-config"
 // by testReadyOidcConfig; tests assert the created cluster's issuerURL matches.
 const testOidcConfigIssuerURL = "https://oidc.example.com/test-oidc-config"
 
+func testAWSPlatform() public.PlatformSpec {
+	return public.PlatformSpec{
+		Type: hypershiftv1beta1.AWSPlatform,
+		AWS: &public.AWSPlatformSpec{
+			Region: "us-east-1",
+			RolesRef: hypershiftv1beta1.AWSRolesRef{
+				ControlPlaneOperatorARN: "arn:aws:iam::123456789012:role/test-controlPlaneOperator",
+				ImageRegistryARN:        "arn:aws:iam::123456789012:role/test-imageRegistry",
+				IngressARN:              "arn:aws:iam::123456789012:role/test-ingress",
+				KubeCloudControllerARN:  "arn:aws:iam::123456789012:role/test-kubeCloudController",
+				NetworkARN:              "arn:aws:iam::123456789012:role/test-network",
+				NodePoolManagementARN:   "arn:aws:iam::123456789012:role/test-nodePoolManagement",
+				StorageARN:              "arn:aws:iam::123456789012:role/test-storage",
+			},
+		},
+	}
+}
+
 // minSpec is the minimum valid cluster spec for create requests. It omits
 // oidcConfigId, selecting the legacy (auto-generated issuer) path.
 var minSpec = map[string]any{
@@ -167,6 +186,7 @@ var minSpec = map[string]any{
 	"hostedCluster": map[string]any{
 		"release":    map[string]any{"image": ""},
 		"networking": map[string]any{},
+		"platform":   testAWSPlatform(),
 	},
 }
 
@@ -208,17 +228,14 @@ func clusterBody(name string, spec map[string]any) []byte {
 }
 
 func spotQueueClusterBody(name, region, queueURL string) []byte {
+	platform := testAWSPlatform()
+	platform.AWS.Region = region
+	platform.AWS.TerminationHandlerQueueURL = queueURL
 	return clusterBody(name, map[string]any{
 		"hostedCluster": map[string]any{
 			"release":    map[string]any{"image": ""},
 			"networking": map[string]any{},
-			"platform": map[string]any{
-				"type": "AWS",
-				"aws": map[string]any{
-					"region":                     region,
-					"terminationHandlerQueueURL": queueURL,
-				},
-			},
+			"platform":   platform,
 		},
 	})
 }
@@ -368,6 +385,53 @@ func TestClusterHandler_Create_Success(t *testing.T) {
 	}
 	if len(stored.Labels) != 1 || stored.Labels[seaplanev1alpha1.AccountIDLabel] != testAccountID {
 		t.Errorf("stored Cluster labels = %v, want only the account label", stored.Labels)
+	}
+}
+
+func TestClusterHandler_Create_RejectsIncompleteAWSPlatform(t *testing.T) {
+	missingRole := testAWSPlatform()
+	missingRole.AWS.RolesRef.StorageARN = "  "
+	for _, tc := range []struct {
+		name     string
+		platform any
+		field    string
+	}{
+		{"missing type", map[string]any{}, "type"},
+		{"unsupported type", json.RawMessage(`{"type":"Azure"}`), "type"},
+		{"missing AWS configuration", json.RawMessage(`{"type":"AWS"}`), "aws"},
+		{"null AWS configuration", json.RawMessage(`{"type":"AWS","aws":null}`), "aws"},
+		{"empty AWS configuration", json.RawMessage(`{"type":"AWS","aws":{}}`), "aws.region"},
+		{"missing role references", json.RawMessage(`{"type":"AWS","aws":{"region":"us-east-1"}}`), "aws.rolesRef"},
+		{"blank role ARN", missingRole, "aws.rolesRef.storageARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newClusterTestClientBuilder(newTestScheme()).Build()
+			logger := slog.Default()
+			h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
+			spec := map[string]any{"hostedCluster": map[string]any{"platform": tc.platform}}
+			req := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(clusterBody("incomplete", spec)))
+			w := httptest.NewRecorder()
+			h.Create(w, req.WithContext(testContext(testAccountID)))
+
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
+			}
+			var status metav1.Status
+			if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+				t.Fatal(err)
+			}
+			want := "spec.hostedCluster.platform." + tc.field
+			if status.Details == nil || len(status.Details.Causes) == 0 || status.Details.Causes[0].Field != want {
+				t.Fatalf("expected a validation error on %s, got %s", want, w.Body.String())
+			}
+			var clusters seaplanev1alpha1.ClusterList
+			if err := db.List(t.Context(), &clusters); err != nil {
+				t.Fatal(err)
+			}
+			if len(clusters.Items) != 0 {
+				t.Fatal("invalid cluster was persisted")
+			}
+		})
 	}
 }
 
@@ -1160,6 +1224,8 @@ func TestClusterHandler_Get_Success(t *testing.T) {
 		Phase:              "Ready",
 		Conditions: []metav1.Condition{
 			{Type: "Available", Status: metav1.ConditionTrue, Reason: "AsExpected"},
+			{Type: "ValidConfiguration", Status: metav1.ConditionTrue, Reason: "AsExpected", Message: "Configuration passes validation"},
+			{Type: "SupportedHostedCluster", Status: metav1.ConditionTrue, Reason: "AsExpected"},
 		},
 	}
 	scheme := newTestScheme()
@@ -1179,19 +1245,24 @@ func TestClusterHandler_Get_Success(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var result map[string]any
-	_ = json.NewDecoder(w.Body).Decode(&result)
-
-	if uid := metaField(result, "uid"); uid != "cluster-123" {
-		t.Errorf("expected metadata.uid=cluster-123, got %v", uid)
+	var result public.Cluster
+	if err := json.NewDecoder(w.Body).Decode(&result); err != nil {
+		t.Fatal(err)
 	}
-	if name := metaField(result, "name"); name != "test-cluster" {
-		t.Errorf("expected metadata.name=test-cluster, got %v", name)
+	if result.UID != "cluster-123" {
+		t.Errorf("expected metadata.uid=cluster-123, got %v", result.UID)
+	}
+	if result.Name != "test-cluster" {
+		t.Errorf("expected metadata.name=test-cluster, got %v", result.Name)
 	}
 	// Status is included in GET — no separate /statuses endpoint.
-	status, _ := result["status"].(map[string]any)
-	if status["phase"] != "Ready" {
-		t.Errorf("expected status.phase=Ready, got %v", status["phase"])
+	if result.Status.Phase != "Ready" {
+		t.Errorf("expected status.phase=Ready, got %v", result.Status.Phase)
+	}
+	for _, want := range cr.Status.Conditions {
+		if !slices.Contains(result.Status.Conditions, want) {
+			t.Errorf("missing condition %+v in %+v", want, result.Status.Conditions)
+		}
 	}
 }
 
@@ -1906,7 +1977,7 @@ func TestClusterHandler_Create_NetworkCIDRValidation(t *testing.T) {
 				"hostedCluster": map[string]any{
 					"release":    map[string]any{"image": ""},
 					"networking": tt.networking,
-					"platform":   map[string]any{"type": "AWS"},
+					"platform":   testAWSPlatform(),
 				},
 			}
 
@@ -1975,7 +2046,7 @@ func TestClusterHandler_Create_ValidatesEtcdBackupKMSKeyARN(t *testing.T) {
 				"hostedCluster": map[string]any{
 					"release":    map[string]any{"image": ""},
 					"networking": map[string]any{},
-					"platform":   map[string]any{"type": "AWS"},
+					"platform":   testAWSPlatform(),
 					"etcd": map[string]any{
 						"managed": map[string]any{
 							"backup": map[string]any{

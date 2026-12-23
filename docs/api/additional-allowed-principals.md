@@ -3,7 +3,10 @@
 Clusters can grant additional AWS IAM principals permission to connect to the
 cluster's PrivateLink VPC endpoint service. Set
 `spec.hostedCluster.platform.aws.additionalAllowedPrincipals` when creating a
-cluster or updating it later:
+cluster or updating it later. On create, set the platform type to `AWS` and
+include `region` and `rolesRef` in the same `aws` object.
+
+This example shows a partial update with `PATCH` to an existing cluster.
 
 ```json
 {

@@ -61,6 +61,81 @@ func TestClusterIgnoresDelayedHostedClusterCompletion(t *testing.T) {
 	}
 }
 
+func TestHostedClusterFeedbackPublishesValidationConditions(t *testing.T) {
+	cluster := &api.Cluster{}
+	synced := metav1.Condition{Type: "Synced", Status: metav1.ConditionTrue, Reason: "AllSynced"}
+	cluster.Status.Conditions = []metav1.Condition{synced}
+	at := metav1.NewTime(exampleEpoch)
+	invalid := metav1.Condition{
+		Type: "ValidConfiguration", Status: metav1.ConditionFalse, Reason: "InvalidConfiguration",
+		Message: "internal secret lookup details", ObservedGeneration: 2, LastTransitionTime: at,
+	}
+	supported := metav1.Condition{
+		Type: "SupportedHostedCluster", Status: metav1.ConditionTrue, Reason: "AsExpected",
+		ObservedGeneration: 2, LastTransitionTime: at,
+	}
+	hc := &hypershift.HostedCluster{ObjectMeta: metav1.ObjectMeta{UID: "original", Generation: 2, CreationTimestamp: at}}
+	hc.Spec.Platform.Type = hypershift.AWSPlatform
+	hc.Status.Conditions = []metav1.Condition{
+		invalid, supported,
+		{Type: "Synced", Status: metav1.ConditionFalse, Reason: "UpstreamOnly"},
+		{Type: "Unrelated", Status: metav1.ConditionTrue, Reason: "UpstreamOnly"},
+	}
+	mergeHostedClusterFeedback(cluster, hc, false)
+	invalid.Message = "AWS configuration is required at spec.hostedCluster.platform.aws."
+	supported.Message = "The hosting environment supports this cluster configuration."
+	for _, want := range []metav1.Condition{invalid, supported, synced} {
+		if got := meta.FindStatusCondition(cluster.Status.Conditions, want.Type); got == nil || *got != want {
+			t.Errorf("condition %s = %+v, want %+v", want.Type, got, want)
+		}
+	}
+	if got := meta.FindStatusCondition(cluster.Status.Conditions, "Unrelated"); got != nil {
+		t.Errorf("unexpected public condition: %+v", got)
+	}
+
+	// Only the latest accepted snapshot should describe the validation result.
+	corrected := hc.DeepCopy()
+	corrected.Generation++
+	corrected.Spec.Platform.AWS = &hypershift.AWSPlatformSpec{}
+	corrected.Status.Conditions = []metav1.Condition{{
+		Type: "ValidConfiguration", Status: metav1.ConditionTrue, Reason: "AsExpected",
+		Message: "Configuration passes validation.", ObservedGeneration: 3, LastTransitionTime: metav1.NewTime(exampleEpoch.Add(time.Minute)),
+	}}
+	mergeHostedClusterFeedback(cluster, corrected, false)
+	mergeHostedClusterFeedback(cluster, hc, false)
+	hc.Generation = corrected.Generation
+	mergeHostedClusterFeedback(cluster, hc, false)
+	if got := meta.FindStatusCondition(cluster.Status.Conditions, invalid.Type); got == nil || *got != corrected.Status.Conditions[0] {
+		t.Errorf("corrected configuration was not retained: %+v", got)
+	}
+	if got := meta.FindStatusCondition(cluster.Status.Conditions, supported.Type); got != nil {
+		t.Errorf("retained a condition absent from the latest snapshot: %+v", got)
+	}
+}
+
+func TestHostedClusterChecksResetOnReplacement(t *testing.T) {
+	cluster := &api.Cluster{}
+	hc := &hypershift.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+		UID: "original", Generation: 2, CreationTimestamp: metav1.NewTime(exampleEpoch),
+	}}
+	hc.Status.Conditions = []metav1.Condition{{
+		Type: "SupportedHostedCluster", Status: metav1.ConditionFalse, Reason: "UnsupportedHostedCluster",
+		Message: "internal operator configuration", ObservedGeneration: 2, LastTransitionTime: hc.CreationTimestamp,
+	}}
+	mergeHostedClusterFeedback(cluster, hc, false)
+	next := hc.DeepCopy()
+	next.UID, next.Generation = "replacement", 1
+	next.CreationTimestamp = metav1.NewTime(exampleEpoch.Add(time.Minute))
+	next.Status.Conditions[0].ObservedGeneration = 1
+	next.Status.Conditions[0].LastTransitionTime = next.CreationTimestamp
+	mergeHostedClusterFeedback(cluster, next, false)
+	want := next.Status.Conditions[0]
+	want.Message = "The hosting environment does not support this cluster configuration."
+	if got := meta.FindStatusCondition(cluster.Status.Conditions, want.Type); got == nil || *got != want {
+		t.Errorf("replacement condition = %+v, want %+v", got, want)
+	}
+}
+
 func TestHostedClusterFeedbackTracksDocumentGeneration(t *testing.T) {
 	cluster := newExampleCluster("example", exampleChannel, "13")
 	db := exampleClient(t, cluster)

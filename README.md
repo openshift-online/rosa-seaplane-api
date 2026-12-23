@@ -32,6 +32,7 @@ seaplane-api/go.mod              ← requires: seaplane-db, api
 
 ## Docs
 
+- [Local API console and AWS account selection](hack/openapi-ui/README.md)
 - [OpenAPI spec](api/v1alpha1/public/openapi.yaml)
 - [SRE procedure for a bad OpenShift patch release](seaplane-operator/docs/upgrade-incident-sop.md)
 - [Image content sources](docs/api/image-content-sources.md)

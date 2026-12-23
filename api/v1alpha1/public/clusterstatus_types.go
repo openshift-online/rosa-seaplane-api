@@ -10,7 +10,10 @@ import (
 // ClusterStatus defines the observed state of a Cluster.
 type ClusterStatus struct {
 	// Conditions represent the latest observations of the cluster's state.
-	// Known condition types: Synced, Available, Degraded, ControlPlaneUpgradeState.
+	// Known condition types include Synced, Available, Degraded, ControlPlaneUpgradeState,
+	// ValidConfiguration and SupportedHostedCluster. ValidConfiguration reports whether
+	// the cluster configuration is valid. SupportedHostedCluster reports whether the
+	// hosting environment supports it. Both are present only when reported by HyperShift.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

@@ -571,6 +571,11 @@ paths:
       description: |
         Create a new cluster for the authenticated user.
 
+        Set `spec.hostedCluster.platform.type` to `AWS` and supply
+        `spec.hostedCluster.platform.aws` with the region and all seven
+        IAM role ARNs in `rolesRef`. The API checks that these values
+        are present before reserving resources for the cluster.
+
         The API automatically enriches the cluster spec with:
         - hostedCluster.issuerURL: Auto-populated from the regional OIDC CloudFront distribution
         - hostedCluster.release.image: Defaulted if not provided
@@ -582,6 +587,7 @@ paths:
         - CLUSTERS-MGMT-CREATE-003: Failed to create cluster
         - CLUSTERS-MGMT-CREATE-004: Failed to validate cluster name
         - CLUSTERS-MGMT-CREATE-005: Duplicate cluster name
+        - CLUSTERS-MGMT-VALIDATION-001: Invalid cluster configuration
       operationId: createUserCluster
       tags:
         - Clusters
@@ -604,6 +610,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          description: Invalid cluster configuration. See `details.causes` for field errors.
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -2930,7 +2938,7 @@ components:
                               description: platform specifies the underlying infrastructure provider for the cluster
                               properties:
                                   aws:
-                                      description: aws specifies AWS-specific configuration for the cluster.
+                                      description: aws supplies the region and IAM role references required to provision the cluster.
                                       properties:
                                           additionalAllowedPrincipals:
                                               description: additionalAllowedPrincipals specifies extra principals allowed to connect to the VPC endpoint service.
@@ -3531,6 +3539,7 @@ components:
                                       maxLength: 100
                                       type: string
                               required:
+                                  - aws
                                   - type
                               type: object
                           release:
@@ -3613,7 +3622,10 @@ components:
                   conditions:
                       description: |-
                           Conditions represent the latest observations of the cluster's state.
-                          Known condition types: Synced, Available, Degraded, ControlPlaneUpgradeState.
+                          Known condition types include Synced, Available, Degraded, ControlPlaneUpgradeState,
+                          ValidConfiguration and SupportedHostedCluster. ValidConfiguration reports whether
+                          the cluster configuration is valid. SupportedHostedCluster reports whether the
+                          hosting environment supports it. Both are present only when reported by HyperShift.
                       items:
                           description: Condition contains details for one aspect of the current state of this API Resource.
                           properties:
@@ -4995,7 +5007,7 @@ components:
                                           description: platform specifies the underlying infrastructure provider for the cluster
                                           properties:
                                               aws:
-                                                  description: aws specifies AWS-specific configuration for the cluster.
+                                                  description: aws supplies the region and IAM role references required to provision the cluster.
                                                   properties:
                                                       additionalAllowedPrincipals:
                                                           description: additionalAllowedPrincipals specifies extra principals allowed to connect to the VPC endpoint service.
@@ -5596,6 +5608,7 @@ components:
                                                   maxLength: 100
                                                   type: string
                                           required:
+                                              - aws
                                               - type
                                           type: object
                                       release:
@@ -5678,7 +5691,10 @@ components:
                               conditions:
                                   description: |-
                                       Conditions represent the latest observations of the cluster's state.
-                                      Known condition types: Synced, Available, Degraded, ControlPlaneUpgradeState.
+                                      Known condition types include Synced, Available, Degraded, ControlPlaneUpgradeState,
+                                      ValidConfiguration and SupportedHostedCluster. ValidConfiguration reports whether
+                                      the cluster configuration is valid. SupportedHostedCluster reports whether the
+                                      hosting environment supports it. Both are present only when reported by HyperShift.
                                   items:
                                       description: Condition contains details for one aspect of the current state of this API Resource.
                                       properties:
@@ -7904,7 +7920,10 @@ components:
           conditions:
               description: |-
                   Conditions represent the latest observations of the cluster's state.
-                  Known condition types: Synced, Available, Degraded, ControlPlaneUpgradeState.
+                  Known condition types include Synced, Available, Degraded, ControlPlaneUpgradeState,
+                  ValidConfiguration and SupportedHostedCluster. ValidConfiguration reports whether
+                  the cluster configuration is valid. SupportedHostedCluster reports whether the
+                  hosting environment supports it. Both are present only when reported by HyperShift.
               items:
                   description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
@@ -8983,7 +9002,7 @@ components:
           Seaplane only supports AWS-backed clusters.
       properties:
           aws:
-              description: aws specifies AWS-specific configuration for the cluster.
+              description: aws supplies the region and IAM role references required to provision the cluster.
               properties:
                   additionalAllowedPrincipals:
                       description: additionalAllowedPrincipals specifies extra principals allowed to connect to the VPC endpoint service.
@@ -9584,6 +9603,7 @@ components:
               maxLength: 100
               type: string
       required:
+          - aws
           - type
       type: object
 

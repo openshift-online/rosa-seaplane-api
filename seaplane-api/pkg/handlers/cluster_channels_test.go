@@ -78,7 +78,7 @@ func TestClusterChannelsListAndInstall(t *testing.T) {
 			h := NewClusterHandler(seaplanedb.NewClientFrom(db, logger), "", 0, clusterAuthorizer(t, lifecyclePermit), logger)
 			spec := map[string]any{
 				"channel": tc.channel, "dnsReservationId": testDNSReservationUID,
-				"hostedCluster": map[string]any{"release": map[string]any{"image": tc.image}, "networking": map[string]any{}},
+				"hostedCluster": map[string]any{"release": map[string]any{"image": tc.image}, "networking": map[string]any{}, "platform": testAWSPlatform()},
 			}
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/api/v0/clusters", bytes.NewReader(clusterBody(tc.name, spec))).WithContext(ctx)

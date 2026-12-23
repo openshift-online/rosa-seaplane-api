@@ -1,0 +1,103 @@
+{{define "status"}}<span class="badge" data-status="{{.}}">{{.}}</span>{{end}}
+<main id="guide" class="wrap">
+  <div id="feature-index" tabindex="-1">
+    <h1>Features</h1>
+    <p>Choose a feature for instructions and limits. Status describes console support. Your permissions and region determine which requests succeed.</p>
+    <div class="panel">
+      <div class="filters" hidden>
+        <input type="search" placeholder="Search features" aria-label="Search features">
+        <select aria-label="Filter by area">
+          <option value="">All areas</option>
+          {{range .Groups}}<option>{{.Name}}</option>{{end}}
+        </select>
+        <select aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option>Implemented</option><option>Partial</option><option>Temporary workaround</option><option>Gated</option><option>Not implemented</option>
+        </select>
+        <button type="button" hidden>Clear filters</button>
+        <span role="status"></span>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Feature index">
+        <table aria-label="Console features">
+          <thead><tr><th>Feature</th><th>Area</th><th>Status</th><th>Summary</th></tr></thead>
+          <tbody>
+            {{range $group := .Groups}}{{range .Features}}
+            <tr>
+              <td><a href="#{{.ID}}">{{.Title}}</a></td>
+              <td>{{$group.Name}}</td>
+              <td>{{template "status" .Status}}</td>
+              <td>{{.Summary}}</td>
+            </tr>
+            {{end}}{{end}}
+          </tbody>
+        </table>
+        <p class="notice" hidden>No matching features. Try a different search or clear the filters.</p>
+      </div>
+    </div>
+  </div>
+  {{range .Groups}}
+  <section>
+    <h2>{{.Name}}</h2>
+    <div class="panel">
+      {{range .Features}}
+      <article id="{{.ID}}" tabindex="-1">
+        <div class="heading"><h3>{{.Title}}</h3>{{template "status" .Status}}</div>
+        <p>{{.Details}}</p>
+        {{if or (eq .ID "guided-create") (eq .ID "aws-provisioning") (eq .ID "infrastructure")}}
+        <p><a href="/infrastructure">Open Infrastructure →</a></p>
+        {{end}}
+        {{if eq .ID "aws-provisioning"}}
+        <p>For manual setup with the cluster form, follow these steps.</p>
+        <ol>
+          <li>Use the <code>seaplane-v2</code> ROSA CLI with the same customer account and region as the console. Check <code>aws sts get-caller-identity</code> and log in with <code>rosa login --seaplane-url="$API_URL"</code> using the endpoint in the header.</li>
+          <li>Under Account, choose your own unclaimed OIDC config or create one. Use its name with <code>--oidc-config-id</code> for both <code>rosa create oidc-provider</code> and <code>rosa create operator-roles</code>. Set <code>--prefix</code> on the second command. The roles must trust the same issuer.</li>
+          <li>For a new network, create a DNS reservation under Account. Once it’s Ready, use its <strong>Internal name</strong> as the <code>ClusterName</code> parameter for <code>rosa create network rosa-quickstart-hcp-vpc</code>. AWS charges may apply.</li>
+          <li>Reopen Create cluster. Select the matching OIDC config, DNS reservation, role prefix, VPC and a private subnet. The form fills in the zone and sends the selected UIDs.</li>
+        </ol>
+        {{end}}
+        <div class="links">
+          <a href="#feature-index">↑ Back to index</a>
+          {{if .Operation}}<a href="{{printf "/swagger#/%s" .Operation}}">View in API Explorer →</a>{{end}}
+        </div>
+      </article>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+</main>
+<script nonce="{{.Nonce}}">
+  const index = document.querySelector("#feature-index");
+  const filters = index.querySelector(".filters");
+  const search = filters.querySelector("input");
+  const [area, statusFilter] = filters.querySelectorAll("select");
+  const clear = filters.querySelector("button");
+  const rows = [...index.querySelectorAll("tbody tr")].map(row => {
+    const article = document.getElementById(row.querySelector("a").hash.slice(1));
+    const details = [...article.querySelectorAll("p, li")].map(node => node.textContent);
+    return {row, text: [row.textContent, ...details].join(" ").toLowerCase()};
+  });
+
+  // Keep the full reference below the index so saved links always work.
+  function filterIndex() {
+    const query = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const {row, text} of rows) {
+      row.hidden = !text.includes(query) ||
+        (area.value !== "" && area.value !== row.cells[1].textContent) ||
+        (statusFilter.value !== "" && statusFilter.value !== row.cells[2].textContent);
+      if (!row.hidden) count++;
+    }
+    clear.hidden = !query && !area.value && !statusFilter.value;
+    filters.querySelector("[role=status]").textContent = count + " of " + rows.length + " features";
+    index.querySelector(".notice").hidden = count > 0;
+    index.querySelector(".scroll").scrollTop = 0;
+  }
+  filters.oninput = filterIndex;
+  clear.onclick = () => {
+    search.value = area.value = statusFilter.value = "";
+    filterIndex();
+    search.focus();
+  };
+  filters.hidden = false;
+  filterIndex();
+</script>

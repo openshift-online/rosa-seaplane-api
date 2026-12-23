@@ -212,7 +212,10 @@ type EOLNotice struct {
 // ClusterStatus defines the observed state of a Cluster.
 type ClusterStatus struct {
 	// Conditions represent the latest observations of the cluster's state.
-	// Known condition types: Synced, Available, Degraded, ControlPlaneUpgradeState.
+	// Known condition types include Synced, Available, Degraded, ControlPlaneUpgradeState,
+	// ValidConfiguration and SupportedHostedCluster. ValidConfiguration reports whether
+	// the cluster configuration is valid. SupportedHostedCluster reports whether the
+	// hosting environment supports it. Both are present only when reported by HyperShift.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -355,10 +358,10 @@ type PlatformSpec struct {
 	// +required
 	Type hypershiftv1beta1.PlatformType `json:"type"`
 
-	// aws specifies AWS-specific configuration for the cluster.
+	// aws supplies the region and IAM role references required to provision the cluster.
 	// +k8s:openapi-gen=true
 	// +seaplane:write-mode=mutable
-	// +optional
+	// +required
 	AWS *AWSPlatformSpec `json:"aws,omitempty"`
 }
 
