@@ -10,6 +10,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
+const testRolesRef = `{
+	"controlPlaneOperatorARN": "arn:aws:iam::123456789012:role/test-controlPlaneOperator",
+	"imageRegistryARN": "arn:aws:iam::123456789012:role/test-imageRegistry",
+	"ingressARN": "arn:aws:iam::123456789012:role/test-ingress",
+	"kubeCloudControllerARN": "arn:aws:iam::123456789012:role/test-kubeCloudController",
+	"networkARN": "arn:aws:iam::123456789012:role/test-network",
+	"nodePoolManagementARN": "arn:aws:iam::123456789012:role/test-nodePoolManagement",
+	"storageARN": "arn:aws:iam::123456789012:role/test-storage"
+}`
+const testPlatform = `{"type":"AWS","aws":{"region":"us-east-1","rolesRef":` + testRolesRef + `}}`
+
 // Create checks precede UID assignment; subsequent checks identify the stored incarnation.
 func TestCustomerResourceIdentity(t *testing.T) {
 	for _, tc := range []struct {
@@ -17,7 +28,7 @@ func TestCustomerResourceIdentity(t *testing.T) {
 	}{
 		{
 			kind: "Cluster", path: "clusters", name: "new", createID: "new", storedID: "database-uid",
-			body: `{"metadata":{"name":"new","uid":"database-uid"},"spec":{"channel":"stable-4.20","hostedCluster":{"release":{"image":""},"networking":{},"platform":{"type":"AWS"}}}}`,
+			body: `{"metadata":{"name":"new","uid":"database-uid"},"spec":{"channel":"stable-4.20","hostedCluster":{"release":{"image":""},"networking":{},"platform":` + testPlatform + `}}}`,
 		},
 		{
 			kind: "NodePool", path: "nodepools", name: "parent.new",

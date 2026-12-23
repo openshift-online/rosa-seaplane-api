@@ -134,9 +134,9 @@ func authzResourceOperations(t *testing.T, p *authzProcess, store client.Client)
 		})
 	}
 	for _, tc := range []struct{ method, path, body, action string }{
-		{"GET", authzClustersPath, "", "ListClusters"}, {"GET", clusterPath, "", "DescribeCluster"}, {"POST", authzClustersPath, `{"metadata":{"name":"denied-cluster"},"spec":{"oidcConfigId":"` + string(configA.UID) + `"}}`, "CreateCluster"}, {"PUT", clusterPath, `{"spec":{"properties":{"state":"denied"}}}`, "UpdateCluster"}, {"PATCH", clusterPath, `{"spec":{"properties":{"state":"denied"}}}`, "UpdateCluster"}, {"DELETE", clusterPath, "", "DeleteCluster"},
+		{"GET", authzClustersPath, "", "ListClusters"}, {"GET", clusterPath, "", "DescribeCluster"}, {"POST", authzClustersPath, `{"metadata":{"name":"denied-cluster"},"spec":{"hostedCluster":{"platform":` + testPlatform + `},"oidcConfigId":"` + string(configA.UID) + `"}}`, "CreateCluster"}, {"PUT", clusterPath, `{"spec":{"properties":{"state":"denied"}}}`, "UpdateCluster"}, {"PATCH", clusterPath, `{"spec":{"properties":{"state":"denied"}}}`, "UpdateCluster"}, {"DELETE", clusterPath, "", "DeleteCluster"},
 		{"GET", "/api/v0/nodepools", "", "ListNodePools"}, {"GET", poolPath, "", "DescribeNodePool"}, {"POST", "/api/v0/nodepools", `{"metadata":{"name":"` + blue + `.denied"},"spec":{"labels":{"state":"denied"}}}`, "CreateNodePool"}, {"PUT", poolPath, `{"spec":{"labels":{"state":"denied"}}}`, "UpdateNodePool"}, {"PATCH", poolPath, `{"spec":{"labels":{"state":"denied"}}}`, "UpdateNodePool"}, {"DELETE", poolPath, "", "DeleteNodePool"},
-		{"GET", "/api/v0/oidc_configs", "", "ListOIDCConfigs"}, {"GET", "/api/v0/oidc_configs/a-config", "", "DescribeOIDCConfig"}, {"POST", "/api/v0/oidc_configs", `{"metadata":{"name":"denied-config"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/denied","secretArn":"secret","installerRoleArn":"role"}}`, "CreateOIDCConfig"}, {"DELETE", "/api/v0/oidc_configs/a-config", "", "DeleteOIDCConfig"},
+		{"GET", "/api/v0/oidc_configs", "", "ListOIDCConfigs"}, {"GET", "/api/v0/oidc_configs/a-config", "", "DescribeOIDCConfig"}, {"POST", "/api/v0/oidc_configs", `{"metadata":{"name":"denied-config"},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/denied","secretArn":"arn:aws:secretsmanager:us-east-1:123456789012:secret:test","installerRoleArn":"arn:aws:iam::123456789012:role/test-installer"}}`, "CreateOIDCConfig"}, {"DELETE", "/api/v0/oidc_configs/a-config", "", "DeleteOIDCConfig"},
 		{"GET", "/api/v0/dns_reservations", "", "ListDNSReservations"}, {"GET", "/api/v0/dns_reservations/a-config", "", "DescribeDNSReservation"}, {"POST", "/api/v0/dns_reservations", `{"metadata":{"name":"denied-zone"}}`, "CreateDNSReservation"}, {"DELETE", "/api/v0/dns_reservations/a-config", "", "DeleteDNSReservation"},
 	} {
 		t.Run("default deny "+tc.action+tc.method, func(t *testing.T) {
@@ -311,7 +311,7 @@ func authzResourceOperations(t *testing.T, p *authzProcess, store client.Client)
 	authzResourceRequest(t, p, "PATCH", clusterPath, `{"spec":{"hostedCluster":{"release":{"image":"new"}}}}`, lifecycle, "UpdateCluster", 422)
 
 	// Actual HTTP create/get/delete for all customer families and global service registration.
-	createCluster := authzResourceRequest(t, p, "POST", authzClustersPath, `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue"}},"spec":{"channel":"candidate-5.1","properties":{"state":"created"}}}`, lifecycle, "CreateCluster", 201)
+	createCluster := authzResourceRequest(t, p, "POST", authzClustersPath, `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue"}},"spec":{"hostedCluster":{"platform":`+testPlatform+`},"channel":"candidate-5.1","properties":{"state":"created"}}}`, lifecycle, "CreateCluster", 201)
 	var cluster publicResourceID
 	_ = json.Unmarshal(createCluster.Body, &cluster)
 	if cluster.Metadata.UID == "" {
@@ -324,7 +324,7 @@ func authzResourceOperations(t *testing.T, p *authzProcess, store client.Client)
 	authzAssertLabels(t, store, &v1.Cluster{}, "http-created")
 	authzResourceRequest(t, p, "DELETE", "/api/v0/nodepools/http-created.pool", "", lifecycle, "DeleteNodePool", 202)
 	authzResourceRequest(t, p, "DELETE", authzClustersPath+"/http-created", "", lifecycle, "DeleteCluster", 202)
-	createOC := authzResourceRequest(t, p, "POST", "/api/v0/oidc_configs", `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue","seaplane.io/claimed-by-cluster-uid":"forged"}},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/http-created","secretArn":"secret","installerRoleArn":"role"}}`, lifecycle, "CreateOIDCConfig", 201)
+	createOC := authzResourceRequest(t, p, "POST", "/api/v0/oidc_configs", `{"metadata":{"name":"http-created","annotations":{"example.com/team":"blue","seaplane.io/claimed-by-cluster-uid":"forged"}},"spec":{"type":"unmanaged","issuerUrl":"https://example.com/http-created","secretArn":"arn:aws:secretsmanager:us-east-1:123456789012:secret:test","installerRoleArn":"arn:aws:iam::123456789012:role/test-installer"}}`, lifecycle, "CreateOIDCConfig", 201)
 	var config publicResourceID
 	if err := json.Unmarshal(createOC.Body, &config); err != nil || config.Metadata.UID == "" {
 		t.Fatalf("OIDC create lacked UID: %s %v", createOC.Body, err)
