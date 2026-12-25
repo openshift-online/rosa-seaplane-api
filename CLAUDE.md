@@ -7,7 +7,7 @@ ROSA Seaplane API — ROSA HCP regional cluster management.
 Three components:
 
 - **seaplane-api/** — Stateless REST gateway for API Gateway SigV4-authenticated AWS callers; Cedar authorization (`docs/authz/README.md`)
-- **seaplane-operator/** — Kubernetes operator (Cluster, ClusterNetworking, DNSReservation, Index, ManagementCluster, NodePool, OIDCConfig, Placement, UpgradePolicies CRDs); DNSReservation is customer-facing and can be created before a Cluster to reserve its DNS prefix
+- **seaplane-operator/** — Kubernetes operator (Cluster, ClusterNetworking, DNSReservation, Index, ManagementCluster, NodePool, OidcConfig, Placement, UpgradePolicies CRDs); DNSReservation is customer-facing and can be created before a Cluster to reserve its DNS prefix
 - **seaplane-db/** — PostgreSQL-backed controller-runtime library
 
 ## No Kubernetes API, No RBAC (read before adding deploy/RBAC scaffold)
@@ -47,7 +47,11 @@ make build-seaplane-db      # FleetDB library
 make test-api           # API unit tests
 make test-operator      # Operator unit tests
 make test-seaplane-db       # FleetDB unit tests
+make test-seaplane-common   # Common library unit tests
+make test-upgrade-lab       # Upgrade simulator unit tests
 make test-operator-int  # Operator integration tests (Postgres + DynamoDB)
+make test-api-int       # API handler integration tests (build tag: integration)
+make upgrade-lab        # Run the interactive upgrade simulator locally
 
 make generate           # Run all code generators (passthrough, deepcopy, registry, CRDs, conversion, clientset, openapi)
 make verify             # Fail if any generated output is out of date
@@ -72,14 +76,19 @@ make test-clientset     # Clientset tests
 ## Module Layout
 
 ```
-seaplane-db/go.mod                    ← standalone
-api/go.mod                              ← standalone (CRD types, v1alpha1)
-clientset/go.mod                        ← generated typed K8s client for Seaplane CRDs
-seaplane-operator/go.mod              ← requires: fleetdb, api
-seaplane-api/go.mod                     ← requires: fleetdb, api
-hack/api-codegen/go.mod                 ← codegen tools (openapi-gen, crd-variants, conversion-gen)
+seaplane-db/go.mod                        ← standalone
+api/go.mod                                ← standalone (CRD types, v1alpha1)
+clientset/go.mod                          ← generated typed K8s client for Seaplane CRDs
+featuregate/go.mod                        ← feature gating registry and types
+seaplane-common/go.mod                    ← shared library (IAM association, role assumption)
+seaplane-operator/go.mod                  ← requires: seaplane-db, api
+seaplane-api/go.mod                       ← requires: seaplane-db, api
+test/go.mod                               ← E2E tests (API, CLI, monitoring)
+seaplane-operator/test/go.mod             ← operator integration tests
+hack/api-codegen/go.mod                   ← codegen tools (openapi-gen, crd-variants, conversion-gen)
 hack/clientset/cmd/bridge-gen/go.mod      ← bridge and platform generation for clientset
-hack/tools/go.mod                       ← dev tooling dependencies
+hack/tools/go.mod                         ← dev tooling dependencies
+hack/upgrade-lab/go.mod                   ← interactive upgrade simulator
 ```
 
 Cross-module refs use permanent `replace` directives to sibling dirs.
