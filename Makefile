@@ -243,16 +243,14 @@ test-e2e-api: $(GINKGO)
 
 
 test-e2e-platform-monitoring: $(GINKGO)
-	AWS_PROFILE="$${AWS_PROFILE:-$${RC_AWS_PROFILE}}" \
-	E2E_BASE_URL="$${BASE_URL}" E2E_ACCOUNT_ID="$${E2E_ACCOUNT_ID}" \
+	RC_AWS_PROFILE="$${RC_AWS_PROFILE}" \
+	E2E_BASE_URL="$${BASE_URL}" \
 	E2E_RHOBS_API_URL="$${RHOBS_API_URL}" \
 	$(GINKGO) -vv --junit-report=junit-platform-monitoring.xml \
 		--output-dir=$(TEST_OUTPUT_DIR) ./test/e2e-platform-monitoring
 
 test-e2e-lifecycle: $(GINKGO)
 	E2E_BASE_URL="$${E2E_BASE_URL:-$${BASE_URL}}" \
-	E2E_ACCOUNT_ID="$${E2E_ACCOUNT_ID}" \
-	E2E_CUSTOMER_ACCOUNT_ID="$${E2E_CUSTOMER_ACCOUNT_ID}" \
 	CUSTOMER_AWS_PROFILE="$${CUSTOMER_AWS_PROFILE}" \
 	RC_AWS_PROFILE="$${RC_AWS_PROFILE}" \
 	AWS_REGION="$${AWS_REGION}" \

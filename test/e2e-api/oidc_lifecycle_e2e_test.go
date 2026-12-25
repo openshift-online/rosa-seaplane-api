@@ -19,6 +19,7 @@ import (
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	awstest "github.com/openshift-online/rosa-seaplane-api/test/helpers/aws"
 )
 
 // See wk_dev/oidc-e2e-testing-plan.md for the scope decisions behind these tests: none of them wait
@@ -308,7 +309,7 @@ func stsCallerARN(profile string) string {
 }
 
 func stsIdentityValue(profile, query, description string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), awstest.STSIdentityLookupTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", query, "--output", "text")

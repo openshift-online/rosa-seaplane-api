@@ -1,6 +1,7 @@
 package e2e_monitoring_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	awstest "github.com/openshift-online/rosa-seaplane-api/test/helpers/aws"
@@ -102,12 +105,26 @@ func authzMetricValue(client *awstest.APIClient, query string) (float64, error) 
 	return strconv.ParseFloat(text, 64)
 }
 
+func accountIDForProfile(profile string) string {
+	Expect(profile).NotTo(BeEmpty(), "RC_AWS_PROFILE is required for authorization traffic")
+	ctx, cancel := context.WithTimeout(context.Background(), awstest.STSIdentityLookupTimeout)
+	defer cancel()
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithSharedConfigProfile(profile))
+	Expect(err).NotTo(HaveOccurred(), "loading AWS config for profile %q", profile)
+
+	identity, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	Expect(err).NotTo(HaveOccurred(), "getting AWS caller identity for profile %q", profile)
+	Expect(identity.Account).NotTo(BeNil(), "STS returned no account ID for profile %q", profile)
+	return *identity.Account
+}
+
 // expectAuthzDelivery requires fresh counter and duration observations after signed traffic.
 // A nil body sends GET; otherwise POST.
 func expectAuthzDelivery(path string, body any, operation, outcome string, code int) {
-	baseURL, account := os.Getenv("E2E_BASE_URL"), os.Getenv("E2E_ACCOUNT_ID")
+	baseURL := os.Getenv("E2E_BASE_URL")
 	Expect(baseURL).NotTo(BeEmpty(), "E2E_BASE_URL is required for authorization traffic")
-	Expect(account).NotTo(BeEmpty(), "E2E_ACCOUNT_ID is required for authorization traffic")
+	rcProfile := os.Getenv("RC_AWS_PROFILE")
+	account := accountIDForProfile(rcProfile)
 	queries := []string{}
 	for _, metric := range []string{"authz_requests_total", "authz_duration_seconds_count"} {
 		queries = append(queries, fmt.Sprintf(`sum(%s{namespace="platform-api",outcome=%q,operation=%q}) or vector(0)`, metric, outcome, operation))
@@ -117,7 +134,9 @@ func expectAuthzDelivery(path string, body any, operation, outcome string, code 
 	}
 	clients := map[string]*awstest.APIClient{"Thanos": rhobsClient}
 	if endpoint := os.Getenv("E2E_AUTHZ_PROMETHEUS_URL"); endpoint != "" {
-		clients["regional Prometheus"] = awstest.NewAPIClient(endpoint)
+		regionalPrometheusClient := awstest.NewAPIClient(endpoint)
+		regionalPrometheusClient.AWSProfile = rcProfile
+		clients["regional Prometheus"] = regionalPrometheusClient
 	}
 	type baseline struct {
 		client      *awstest.APIClient
@@ -137,7 +156,9 @@ func expectAuthzDelivery(path string, body any, operation, outcome string, code 
 	if body != nil {
 		method = http.MethodPost
 	}
-	response, err := awstest.NewAPIClient(baseURL).Do(method, path, body, account)
+	apiClient := awstest.NewAPIClient(baseURL)
+	apiClient.AWSProfile = rcProfile
+	response, err := apiClient.Do(method, path, body, account)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(response.StatusCode).To(Equal(code))
 	GinkgoWriter.Printf("%s %s %s status=%d operation=%s outcome=%s\n", time.Now().UTC().Format(time.RFC3339Nano), method, path, code, operation, outcome)
