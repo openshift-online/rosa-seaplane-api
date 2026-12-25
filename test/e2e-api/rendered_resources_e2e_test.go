@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -89,8 +90,7 @@ func expectRenderedResourceDeleted(apiClient *APIClient, path, resourceName, acc
 // deleteNodePoolAndWait waits for the source NodePool to disappear during
 // deferred cleanup, before the parent Cluster cleanup runs.
 func deleteNodePoolAndWait(apiClient *APIClient, accountID, nodePoolName string) {
-	resp, err := apiClient.Delete("/api/v0/nodepools/"+nodePoolName, accountID)
-	Expect(err).NotTo(HaveOccurred())
+	resp := deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/nodepools/"+nodePoolName, accountID)
 	if resp.StatusCode == http.StatusNotFound {
 		return
 	}
@@ -153,14 +153,12 @@ var _ = Describe("Rendered resources", Ordered, Label("rendered-resources"), fun
 		expectRenderedResource(apiClient, "/api/v0/renderednodepools", nodePoolName, accountID, "NodePool")
 
 		By("deleting the NodePool and verifying its rendered snapshot is removed")
-		response, err = apiClient.Delete("/api/v0/nodepools/"+nodePoolName, accountID)
-		Expect(err).NotTo(HaveOccurred())
+		response = deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/nodepools/"+nodePoolName, accountID)
 		Expect(response.StatusCode).To(Equal(http.StatusAccepted))
 		expectRenderedResourceDeleted(apiClient, "/api/v0/renderednodepools", nodePoolName, accountID)
 
 		By("deleting the Cluster and verifying its rendered snapshot is removed")
-		response, err = apiClient.Delete("/api/v0/clusters/"+clusterName, accountID)
-		Expect(err).NotTo(HaveOccurred())
+		response = deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/clusters/"+clusterName, accountID)
 		Expect(response.StatusCode).To(Equal(http.StatusAccepted))
 		expectRenderedResourceDeleted(apiClient, "/api/v0/renderedhostedclusters", clusterName, accountID)
 	})
