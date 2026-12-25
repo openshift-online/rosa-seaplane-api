@@ -1,5 +1,12 @@
 # Changes
 
+## 0.1.34 Dec 23 2026
+
+- Expose HyperShift configuration and support checks in cluster status
+- Require AWS platform configuration on cluster creation
+- Fix unresolved error responses and cluster references in the OpenAPI spec
+
+
 ## 0.1.33 Dec 17 2026
 
 - ROSAENG-67411 | feat(api): issue AWS IAM cluster tokens
