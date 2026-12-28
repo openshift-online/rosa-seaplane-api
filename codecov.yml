@@ -32,6 +32,8 @@ ignore:
 flags:
   seaplane-api:
     carryforward: true
+  seaplane-sso:
+    carryforward: true
   seaplane-operator:
     carryforward: true
   upgrade-lab:

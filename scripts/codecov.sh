@@ -45,6 +45,7 @@ fi
 
 for coverage in \
     "seaplane-api:coverage-seaplane-api.out" \
+    "seaplane-sso:coverage-seaplane-sso.out" \
     "seaplane-operator:coverage-seaplane-operator.out" \
     "upgrade-lab:coverage-upgrade-lab.out" \
     "api-codegen:coverage-api-codegen.out" \

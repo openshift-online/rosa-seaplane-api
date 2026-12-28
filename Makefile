@@ -1,6 +1,6 @@
 .PHONY: help build test test-unit test-integration lint clean \
-	build-seaplane-db build-operator build-api build-api-codegen upgrade-lab \
-	test-seaplane-db test-operator test-operator-int test-api test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab \
+	build-seaplane-db build-operator build-api build-sso build-api-codegen upgrade-lab \
+	test-seaplane-db test-operator test-operator-int test-api test-sso test-image-sso test-api-int test-api-codegen test-clientset test-seaplane-common test-upgrade-lab \
 	test-e2e test-e2e-api test-e2e-authz test-e2e-platform-monitoring test-e2e-lifecycle test-e2e-rosa-cli \
 	test-e2e test-e2e-api test-e2e-platform-monitoring test-e2e-lifecycle \
 	fmt vet verify verify-mod deps mod-tidy \
@@ -9,7 +9,7 @@
     codegen-passthrough-clobber \
 	codegen-conversion verify-conversion \
 	generate-openapi verify-openapi swagger-ui \
-	image-api image-operator image-push-api image-push-operator
+	image-api image-operator image-sso image-push-api image-push-operator
 
 helm-lint: ## Lint the platform-api Helm chart
 	helm lint seaplane-api/charts \
@@ -20,6 +20,7 @@ helm-lint: ## Lint the platform-api Helm chart
 # ── Configuration ────────────────────────────────────────────────────────
 
 IMAGE_REPO_API      ?= quay.io/openshift-online/rosa-seaplane-api
+IMAGE_REPO_SSO      ?= localhost/rosa-seaplane-sso
 IMAGE_REPO_OPERATOR ?= quay.io/openshift-online/seaplane-operator
 IMAGE_TAG           ?= latest
 GIT_SHA             := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -110,13 +111,16 @@ help:
 	@echo "Build:"
 	@echo "  build                Build all components"
 	@echo "  build-api            Platform API server"
+	@echo "  build-sso            SSO Lambda authorizer"
 	@echo "  build-operator       Seaplane operator (manager + compactor)"
 	@echo "  build-seaplane-db  Seaplane DB library"
 	@echo "  build-api-codegen    API codegen tools (build-time generators)"
 	@echo ""
 	@echo "Test:"
 	@echo "  test                 All tests (unit + integration)"
-	@echo "  test-unit            Unit tests: API + operator + codegen + clientset + upgrade lab (no external services)"
+	@echo "  test-unit            Unit tests: API + SSO + operator + codegen + clientset + upgrade lab (no external services)"
+	@echo "  test-sso             SSO authorizer unit tests"
+	@echo "  test-image-sso       Exercise the built SSO image against a local Lambda runtime"
 	@echo "  test-clientset       Clientset unit tests (transport, platform)"
 	@echo "  test-upgrade-lab     Upgrade simulator unit tests"
 	@echo "  test-integration     Integration tests: seaplane-db + operator (podman) + API handlers"
@@ -158,10 +162,11 @@ help:
 	@echo "Images:"
 	@echo "  image-api            Platform API image"
 	@echo "  image-operator       Seaplane operator image"
+	@echo "  image-sso            SSO Lambda image (linux/amd64)"
 
 # ── Build ────────────────────────────────────────────────────────────────
 
-build: build-seaplane-db build-operator build-api
+build: build-seaplane-db build-operator build-api build-sso
 
 build-seaplane-db:
 	cd seaplane-db && go build ./...
@@ -175,6 +180,9 @@ upgrade-lab:
 
 build-api:
 	cd seaplane-api && go build -o ../bin/rosa-seaplane-api ./cmd
+
+build-sso:
+	cd seaplane-sso && go build -tags lambda.norpc -o ../bin/rosa-seaplane-sso ./cmd
 
 build-api-codegen:
 	cd hack/api-codegen && go build -o ../../bin/passthrough-gen ./cmd/passthrough-gen
@@ -190,7 +198,7 @@ build-api-codegen:
 
 test: test-unit test-integration
 
-test-unit: test-api test-operator test-api-codegen test-clientset test-seaplane-common test-upgrade-lab
+test-unit: test-api test-sso test-operator test-api-codegen test-clientset test-seaplane-common test-upgrade-lab
 
 test-integration: test-seaplane-db test-operator-int test-api-int
 
@@ -200,6 +208,10 @@ test-api-int:
 test-api:
 	cd seaplane-api && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-seaplane-api.out,) $$(go list ./... | grep -v '/test/e2e')
 	$(if $(filter html,$(COVERAGE)),cd seaplane-api && go tool cover -html=../coverage-seaplane-api.out -o ../coverage-seaplane-api.html,)
+
+test-sso:
+	cd seaplane-sso && go test -v -race -count=1 -tags lambda.norpc $(if $(COVERAGE),-covermode=atomic -coverprofile=../coverage-seaplane-sso.out,) ./...
+	$(if $(filter html,$(COVERAGE)),cd seaplane-sso && go tool cover -html=../coverage-seaplane-sso.out -o ../coverage-seaplane-sso.html,)
 
 test-api-codegen:
 	cd hack/api-codegen && go test -v -race -count=1 $(if $(COVERAGE),-covermode=atomic -coverprofile=../../coverage-api-codegen.out,) ./...
@@ -325,6 +337,7 @@ fmt:
 	cd seaplane-operator/test && go fmt ./...
 	cd hack/upgrade-lab && go fmt ./...
 	cd seaplane-api && go fmt ./...
+	cd seaplane-sso && go fmt ./...
 	cd hack/api-codegen && go fmt ./...
 	cd clientset && go fmt ./...
 	cd hack/clientset/cmd/bridge-gen && go fmt ./...
@@ -335,6 +348,7 @@ vet:
 	cd seaplane-operator/test && go vet ./...
 	cd hack/upgrade-lab && go vet ./...
 	cd seaplane-api && go vet ./...
+	cd seaplane-sso && go vet ./...
 	cd hack/api-codegen && go vet ./...
 	cd clientset && go vet ./...
 	cd hack/clientset/cmd/bridge-gen && go vet ./...
@@ -345,12 +359,13 @@ lint: $(GOLANGCI_LINT)
 	cd seaplane-operator/test && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd hack/upgrade-lab && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd seaplane-api && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
+	cd seaplane-sso && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/api-codegen && $(GOLANGCI_LINT) run --config ../../.golangci.yml --timeout 5m ./...
 	cd clientset && $(GOLANGCI_LINT) run --config ../.golangci.yml --timeout 5m ./...
 	cd hack/clientset/cmd/bridge-gen && $(GOLANGCI_LINT) run --config $(abspath .golangci.yml) --timeout 5m ./...
 
 # All Go modules in the repo (used by verify and MintMaker/Renovate post-upgrade).
-override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-operator/test seaplane-api test clientset hack/tools hack/api-codegen hack/upgrade-lab
+override MOD_TIDY_DIRS := seaplane-db api seaplane-operator seaplane-operator/test seaplane-api seaplane-sso test clientset hack/tools hack/api-codegen hack/upgrade-lab
 MOD_TIDY_FILES := $(foreach d,$(MOD_TIDY_DIRS),$(d)/go.mod $(d)/go.sum)
 
 mod-tidy:
@@ -540,6 +555,15 @@ image-api:
 		--platform $(GOOS)/$(GOARCH) \
 		-t $(IMAGE_REPO_API):$(IMAGE_TAG) .
 	$(CONTAINER_ENGINE) tag $(IMAGE_REPO_API):$(IMAGE_TAG) $(IMAGE_REPO_API):$(GIT_SHA)
+
+image-sso:
+	$(CONTAINER_ENGINE) build -f seaplane-sso/Containerfile --platform linux/amd64 -t $(IMAGE_REPO_SSO):$(GIT_SHA) .
+
+test-image-sso: image-sso
+	cd seaplane-sso && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags lambda.norpc -o ../bin/sso-runtime.test ./cmd
+	$(CONTAINER_ENGINE) run --rm --platform linux/amd64 --read-only --network=none \
+		-v "$(CURDIR)/bin/sso-runtime.test:/runtime.test:ro,Z" --entrypoint /runtime.test \
+		-e SSO_TEST_BINARY=/app/rosa-seaplane-sso $(IMAGE_REPO_SSO):$(GIT_SHA) -test.run=^TestLambdaRuntime$$ -test.v
 
 image-operator:
 	$(CONTAINER_ENGINE) build -f seaplane-operator/Containerfile \
