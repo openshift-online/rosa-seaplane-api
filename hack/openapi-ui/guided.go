@@ -228,7 +228,7 @@ func cliPath() (string, error) {
 			return file, nil
 		}
 	}
-	return "", errors.New("build the Seaplane CLI with make openapi-ui-rosa in rosa-seaplane-api, or set ROSA_CLI_BIN to a compatible binary and restart")
+	return "", errors.New("set ROSA_CLI_BIN to the absolute path of a seaplane-v2 ROSA executable and restart the console")
 }
 
 // Use the very credentials verified with STS, also for the CLI's separate

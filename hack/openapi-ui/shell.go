@@ -224,7 +224,7 @@ func (s *clusterShell) terminal(name string) (result, error) {
 	var notice string
 	if err != nil {
 		path = "./bin/rosa-seaplane-v2"
-		notice = "Run make openapi-ui-rosa in rosa-seaplane-api first. Paste this command from that checkout."
+		notice = "Set ROSA_CLI_BIN to your seaplane-v2 ROSA executable and restart the console, or replace ./bin/rosa-seaplane-v2 below with its absolute path."
 	}
 	lines := []string{"("}
 	for _, key := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {

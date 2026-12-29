@@ -60,7 +60,15 @@ AWS discovery temporarily uses your current profile directly. Listing resources 
 
 ### Prepare infrastructure
 
-To run creation commands, run `make openapi-ui-rosa` once from the root of `rosa-seaplane-api`. It uses Git to fetch a pinned revision of [ROSA seaplane-v2](https://github.com/openshift/rosa/tree/seaplane-v2) and builds `bin/rosa-seaplane-v2`. To test another compatible build, set `ROSA_CLI_BIN` to its absolute path when starting the console. Use only a trusted binary. The server gives it the selected customer’s AWS credentials and an isolated configuration for each command.
+Only infrastructure creation and terminal access need the [seaplane-v2 ROSA CLI](https://github.com/openshift/rosa/tree/seaplane-v2). If you already have a compatible build, export its absolute path as `ROSA_CLI_BIN` before starting the console. To build it from a fresh checkout, run the following in a directory of your choice.
+
+```sh
+git clone --branch seaplane-v2 --single-branch https://github.com/openshift/rosa.git
+make -C rosa rosa
+export ROSA_CLI_BIN="$PWD/rosa/rosa"
+```
+
+If `ROSA_CLI_BIN` is unset, the console looks for `bin/rosa-seaplane-v2` in the API checkout. Use a trusted build. The console passes the selected customer's AWS credentials to the CLI and isolates its configuration for each command.
 
 Start the console as above. Open **[Infrastructure](http://127.0.0.1:8282/infrastructure) → Prepare infrastructure** or use **Prepare infrastructure** on the Clusters page. If you have already started a cluster, choose **Prepare new infrastructure** in the form. It stays open with your edits while you work.
 
@@ -74,7 +82,7 @@ Start the console as above. Open **[Infrastructure](http://127.0.0.1:8282/infras
 
 The browser saves your selections, verification results and resource history for this endpoint, region, account and profile. It imports the previous Guided Create draft once. Matching cluster references and saved setups share a row. **Verify** rechecks completed saved setups without a known owner. It stops if the issuer is claimed. **Resume setup** continues a draft. **Forget saved setup** removes only the local record and history. Live resources remain visible. Copy the history first if you need it for cleanup.
 
-You need Seaplane permissions to list, read and create the selected resources and read the role policy mapping. The pinned CLI looks up existing OIDC configs on the first list page when creating roles or a provider. The walkthrough also checks AWS directly with `iam:GetOpenIDConnectProvider`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:GetInstanceProfile`, `cloudformation:DescribeStacks`, `ec2:DescribeSubnets` and `ec2:DescribeRouteTables`. Creating resources requires additional AWS permissions.
+You need Seaplane permissions to list, read and create the selected resources and read the role policy mapping. Before creating roles or a provider, the console checks that the OIDC config appears on the first page of results. The walkthrough also checks AWS directly with `iam:GetOpenIDConnectProvider`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:GetInstanceProfile`, `cloudformation:DescribeStacks`, `ec2:DescribeSubnets` and `ec2:DescribeRouteTables`. Creating resources requires additional AWS permissions.
 
 ## Check your connection
 
@@ -108,7 +116,7 @@ The browser tab remembers successful commands and your namespace per cluster. `c
 
 ### Connect from your terminal
 
-For the full CLI, install `oc` or `kubectl` and build the Seaplane CLI with `make openapi-ui-rosa` in `rosa-seaplane-api`. In **Shell**, choose **Terminal access → Copy command** or type `connect`. Paste the command into bash or zsh. It runs `rosa create kubeconfig` for the selected cluster and profile and starts a shell with a temporary kubeconfig. Try `oc get nodes` or `kubectl get nodes`. Your full cluster permissions apply, including writes if authorized.
+Install `oc` or `kubectl` and [configure the Seaplane CLI](#prepare-infrastructure). In **Shell**, choose **Terminal access → Copy command** or type `connect`. Paste the command into bash or zsh. It runs `rosa create kubeconfig` for the selected cluster and profile and starts a shell with a temporary kubeconfig. Try `oc get nodes` or `kubectl get nodes`. Your full cluster permissions apply, including writes if authorized.
 
 Keep the console running for shared AWS profiles. Its launcher owns the temporary AWS configuration. Type `exit` to close the shell and remove the temporary kubeconfig. Your original shell and kubeconfig stay unchanged.
 

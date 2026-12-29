@@ -247,7 +247,7 @@ func TestShellTerminal(t *testing.T) {
 	input := shellRequest{Cluster: "dev", UID: "u1"}
 	cmd := testCommand(t, "connect")
 	got, err := s.run(t.Context(), input, cmd)
-	if err != nil || len(s.sessions) != 0 || !strings.Contains(got.Notice, "make openapi-ui-rosa") || strings.Contains(got.Text, "never-export-this") {
+	if err != nil || len(s.sessions) != 0 || !strings.Contains(got.Notice, "ROSA_CLI_BIN") || strings.Contains(got.Text, "never-export-this") {
 		t.Fatal(got, err)
 	}
 	for _, part := range []string{"export AWS_CONFIG_FILE='/tmp/team profile'", "KUBECONFIG=$(mktemp)", `trap 'rm -f -- "$KUBECONFIG"' EXIT`,
