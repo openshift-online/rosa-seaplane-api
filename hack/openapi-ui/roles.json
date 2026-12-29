@@ -1,0 +1,9 @@
+{
+  "ingressARN": "ingress",
+  "imageRegistryARN": "image-registry",
+  "storageARN": "ebs-csi",
+  "networkARN": "network-config",
+  "kubeCloudControllerARN": "cloud-controller-manager",
+  "nodePoolManagementARN": "node-pool-management",
+  "controlPlaneOperatorARN": "control-plane-operator"
+}
