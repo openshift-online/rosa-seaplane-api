@@ -52,12 +52,23 @@ export function configurationStore(target,storage) {
     try {
       const d=JSON.parse(storage.getItem(prefix+id));
       if (d?.id===id && d.values && Array.isArray(d.done) && Array.isArray(d.history) && d.jobs &&
-        Number.isInteger(d.index) && d.index>=0 && d.index<=5 && d.index<=d.done.length) return d;
+        Number.isInteger(d.index) && d.index>=0 && d.index<=5 && d.index<=d.done.length) {
+        d.revision ??= 0; // Records saved before revision tracking.
+        return d;
+      }
     } catch { /* Ignore damaged records. Manual creation remains available. */ }
   };
   function save(draft) {
     if (!draft.values.name) return;
-    storage.setItem(prefix+draft.id,JSON.stringify(draft));
+    // Only a new draft can create a record. A missing saved record was forgotten.
+    const saved=read(draft.id);
+    if (saved?.revision!==draft.revision) {
+      throw new Error("Configuration changed in another tab. Open it again.");
+    }
+    if (saved && JSON.stringify(saved)===JSON.stringify(draft)) return;
+    const revision=(draft.revision ?? 0)+1;
+    storage.setItem(prefix+draft.id,JSON.stringify({...draft,revision}));
+    draft.revision=revision;
   }
   function list() {
     const rows=[];
@@ -79,12 +90,11 @@ export function configurationStore(target,storage) {
   function update(draft,result) {
     // A slow check must not recreate forgotten records or overwrite another tab's edits.
     const saved=read(draft.id);
-    if (!saved || JSON.stringify(resources(saved))!==JSON.stringify(resources(draft))) {
+    if (!saved || saved.revision!==draft.revision || JSON.stringify(resources(saved))!==JSON.stringify(resources(draft))) {
       throw new Error("Configuration changed in another tab. Open it again.");
     }
-    recordCheck(saved,result);
-    save(saved);
     recordCheck(draft,result);
+    save(draft);
   }
   return {list,read,save,update,forget:id=>storage.removeItem(prefix+id)};
 }

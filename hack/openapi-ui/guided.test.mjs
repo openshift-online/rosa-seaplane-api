@@ -1,7 +1,7 @@
 import test from "node:test";
 import {newDraft, configurationStore, prepared} from "./configurations.js";
 import assert from "node:assert/strict";
-import {complete, remember, selection, steps} from "./guided.js";
+import {complete, pendingStep, remember, selection, steps} from "./guided.js";
 
 test("a review cannot advance the walkthrough until the resource is verified", () => {
   const d = newDraft();
@@ -62,6 +62,37 @@ function storage() {
 }
 
 const target={endpoint:"https://test",account:"123456789012",region:"us-east-1",profile:"dev"};
+
+test("a late guided save cannot replace another tab's edits or recreate a forgotten setup", () => {
+  const data=storage();
+  const first=configurationStore(target,data), second=configurationStore(target,data);
+  const draft=newDraft("demo");
+  first.save(draft);
+  const other=second.read(draft.id);
+  second.save(other); // Merely opening the setup leaves the first tab current.
+  draft.values.prefix="new";
+  first.save(draft);
+  other.values.prefix="stale";
+  assert.throws(()=>second.save(other),/another tab/);
+  assert.equal(first.read(draft.id).values.prefix,"new");
+  second.forget(draft.id);
+  assert.throws(()=>first.save(draft),/another tab/);
+  assert.equal(first.read(draft.id),undefined);
+});
+
+test("a saved command keeps its step locked until a terminal status is recorded", () => {
+  const store=configurationStore(target,storage());
+  const draft=newDraft("demo");
+  for (let i=0;i<3;i++) complete(draft,{ready:true});
+  draft.jobs[2]={ticket:"earlier",done:true};
+  draft.jobs[3]={ticket:"roles",done:false};
+  store.save(draft);
+  const resumed=store.read(draft.id);
+  assert.equal(pendingStep(resumed),3);
+  assert.equal(resumed.jobs[pendingStep(resumed)].ticket,"roles");
+  resumed.jobs[3].done=true;
+  assert.equal(pendingStep(resumed),undefined);
+});
 
 test("infrastructure records are independent and scoped to the endpoint, account, region and profile", () => {
   const data=storage();

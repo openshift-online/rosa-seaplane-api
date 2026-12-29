@@ -44,6 +44,11 @@ export function remember(draft,input,source) {
   if (!draft.history.includes(entry)) draft.history.push(entry);
 }
 
+// A failed status request leaves the command running until Refresh confirms its outcome.
+export function pendingStep(draft) {
+  return Object.keys(draft.jobs).map(Number).find(i=>!draft.jobs[i].done);
+}
+
 // The same dialog runs on the inventory page and above an open cluster form.
 // Closing it leaves that form, including its advanced settings, in memory.
 export function prepare(draft, useLabel="Create cluster") {
@@ -53,6 +58,7 @@ export function prepare(draft, useLabel="Create cluster") {
   const form=$("#values");
   const field=key=>form.elements.namedItem(key);
   let controller, view, review, running=false, lookup, pollTimer, armTimer, edits=0;
+  const locked=()=>running || pendingStep(draft)!==undefined;
   let used=false;
   const finished=new Promise(resolve=>{
     dialog.onclose=()=>{
@@ -65,13 +71,17 @@ export function prepare(draft, useLabel="Create cluster") {
   });
 
   function save() {
-    try {
-      if (draft.done[1]) configurations().save(draft);
-      $("#saved").textContent=draft.done[1]?"Saved in this browser":"";
-    } catch { $("#saved").textContent="Browser storage unavailable"; }
     $("#draft-name").textContent=draft.values.name || target.region;
     $("#record ul").replaceChildren(...draft.history.map(item => el("li","",item)));
     $("#copy-list").disabled=!draft.history.length;
+    try {
+      if (draft.done[1]) configurations().save(draft);
+      $("#saved").textContent=draft.done[1]?"Saved in this browser":"";
+      return true;
+    } catch (e) {
+      $("#saved").textContent=e instanceof DOMException ? "Browser storage unavailable" : e.message;
+      return false;
+    }
   }
 
   function error(message) {
@@ -80,19 +90,20 @@ export function prepare(draft, useLabel="Create cluster") {
   }
 
   function progress() {
+    const busy=locked();
     $("#steps").replaceChildren(...steps.map(([id,title],i) => {
       const completed = !!draft.done[i];
       const button=el("button",completed ? "complete" : "",el("span","",completed ? "✓" : i+1),title);
       if (i===draft.index) button.setAttribute("aria-current","step");
       if (completed) button.setAttribute("aria-label",title+" · Completed");
-      button.disabled=running || i>draft.done.length;
+      button.disabled=busy || i>draft.done.length;
       button.onclick=() => show(i);
       return button;
     }));
     $("#previous").hidden=draft.index===0;
-    $("#previous").disabled=running;
-    $("#inputs").disabled=running || !!draft.done[draft.index];
-    $("#change").hidden=running || !draft.done[draft.index] || draft.index===0 || draft.index>=5;
+    $("#previous").disabled=busy;
+    $("#inputs").disabled=busy || !!draft.done[draft.index];
+    $("#change").hidden=busy || !draft.done[draft.index] || draft.index===0 || draft.index>=5;
     $("#reload").hidden=running || !!draft.done[draft.index];
     $("#running").hidden=!running;
   }
@@ -180,7 +191,7 @@ export function prepare(draft, useLabel="Create cluster") {
     clearTimeout(armTimer);
     review=null;
     $("#preview").hidden=$("#execute").hidden=$("#next").hidden=true;
-    $("#review-step").hidden=running || !!draft.done[draft.index] || draft.index===5;
+    $("#review-step").hidden=locked() || !!draft.done[draft.index] || draft.index===5;
     $("#outcome").replaceChildren();
     error("");
   }
@@ -216,7 +227,7 @@ export function prepare(draft, useLabel="Create cluster") {
   }
 
   async function check() {
-    if (running||draft.done[draft.index]) return;
+    if (locked()||draft.done[draft.index]) return;
     controller?.abort();
     controller=new AbortController();
     const {signal}=controller;
@@ -230,7 +241,7 @@ export function prepare(draft, useLabel="Create cluster") {
       if (draft.index===5) {
         recordCheck(draft,result);
         showSummary();
-        save();
+        if (!save()) return;
       }
       resultView(result);
     } catch (e) {
@@ -288,12 +299,13 @@ export function prepare(draft, useLabel="Create cluster") {
       if (view.signal.aborted) return;
       running=false;
       progress();
-      error(e.message);
+      error(locked() ? e.message+" Refresh to resume checking the command." : e.message);
     }
   }
 
   async function show(index,focus=true) {
     if (running) return;
+    index=pendingStep(draft) ?? index;
     clearTimeout(pollTimer);
     controller?.abort();
     view?.abort();
@@ -340,10 +352,10 @@ export function prepare(draft, useLabel="Create cluster") {
     if (revision===edits && !signal.aborted && !running && form.checkValidity()) await check();
   }
 
-  form.onsubmit=event=>{event.preventDefault();if(!running && !draft.done[draft.index])check();};
+  form.onsubmit=event=>{event.preventDefault();check();};
   form.oninput=event=>{
     const f=event.target;
-    if (running || draft.done[draft.index]) return;
+    if (locked() || draft.done[draft.index]) return;
     edits++;
     delete draft.jobs[draft.index];
     $("#output").hidden=true;
@@ -372,7 +384,7 @@ export function prepare(draft, useLabel="Create cluster") {
   $("#reload").onclick=()=>show(draft.index,false);
   $("#previous").onclick=()=>show(draft.index-1);
   $("#next").onclick=()=>{
-    if (!review?.ready||running) return;
+    if (!review?.ready || locked() || !save()) return;
     if (draft.index===5) {
       used=true;
       dialog.close();
@@ -397,6 +409,7 @@ export function prepare(draft, useLabel="Create cluster") {
     show(next);
   };
   $("#change").onclick=()=>{
+    if (locked()) return;
     if (!confirm("Recheck this step and all later selections? Created resources will remain in the account.")) return;
     const index=draft.index;
     draft.done.length=index;
@@ -407,11 +420,14 @@ export function prepare(draft, useLabel="Create cluster") {
     show(index);
   };
   $("#execute").onclick=async()=>{
-    if (running||!review?.ticket||$("#execute").disabled) return;
+    if (locked()||!review?.ticket||$("#execute").disabled) return;
     const ticket=review.ticket;
-    running=true;
     draft.jobs[draft.index]={ticket,action:review.action,done:false};
-    save();
+    if (!save()) {
+      delete draft.jobs[draft.index];
+      return;
+    }
+    running=true;
     progress();
     $("#running").textContent="Rechecking your selection…";
     $("#execute").hidden=true;
