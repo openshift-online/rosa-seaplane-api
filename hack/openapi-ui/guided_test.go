@@ -23,7 +23,7 @@ import (
 
 func TestGuidedStepGate(t *testing.T) {
 	var calls atomic.Int32
-	target, _ := url.Parse("https://platform.example")
+	target := testURL(t, "https://platform.example")
 	s := session{Host: "127.0.0.1:8282", Token: "secret", Target: target}
 	s.guided = newGuidedServer(s, aws.Config{}, nil)
 	var changed atomic.Bool
@@ -105,9 +105,11 @@ echo "$AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY $AWS_SESSION_TOKEN"
 	}
 	output.Reset()
 	w := cliOutput{w: &output, keys: keys}
-	_, _ = w.Write([]byte(strings.Repeat("x", 8190) + "key"))
-	_, _ = w.Write([]byte("-session\nkey-"))
-	_, _ = w.Write([]byte("secret\n"))
+	for _, chunk := range []string{strings.Repeat("x", 8190) + "key", "-session\nkey-", "secret\n"} {
+		if n, err := w.Write([]byte(chunk)); err != nil || n != len(chunk) {
+			t.Fatalf("wrote %d of %d bytes: %v", n, len(chunk), err)
+		}
+	}
 	if strings.Contains(output.String(), "key") {
 		t.Fatal("partial credential in output")
 	}
@@ -124,7 +126,7 @@ func guidedFixture(t *testing.T, data map[string]string) *guidedEnvironment {
 		t.Fatal(err)
 	}
 	t.Setenv("ROSA_CLI_BIN", bin)
-	target, _ := url.Parse("https://api.example")
+	target := testURL(t, "https://api.example")
 	tr := guidedTransport(func(r *http.Request) (*http.Response, error) {
 		key := r.URL.Path
 		if r.URL.Host != "api.example" {

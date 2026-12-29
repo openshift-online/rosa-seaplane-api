@@ -1,9 +1,7 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -49,10 +47,7 @@ func newCedarEditor() cedarEditor {
 }
 
 func (c cedarEditor) actions(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(c.catalog); err != nil {
-		log.Printf("write Cedar action catalog: %v", err)
-	}
+	writeJSON(w, c.catalog)
 }
 
 func (c cedarEditor) validate(w http.ResponseWriter, r *http.Request) {

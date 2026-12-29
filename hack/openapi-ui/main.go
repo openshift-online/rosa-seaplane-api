@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"html/template"
@@ -35,6 +36,19 @@ type session struct {
 	Target                                     *url.URL
 	discovery                                  *awsDiscovery
 	guided                                     *guidedServer
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("write console response: %v", err)
+	}
+}
+
+func closeResponse(res *http.Response) {
+	if err := res.Body.Close(); err != nil {
+		log.Printf("close upstream response: %v", err)
+	}
 }
 
 func main() {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -82,11 +83,6 @@ func newGuidedServer(s session, cfg aws.Config, signer http.RoundTripper) *guide
 	return &guidedServer{inspect: env.inspect, execute: env.execute, plans: make(map[string]guidedPlan), jobs: make(map[string]*guidedJob)}
 }
 
-func guidedJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
-}
-
 func guidedDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	d.DisallowUnknownFields()
@@ -124,7 +120,7 @@ func (g *guidedServer) check(w http.ResponseWriter, r *http.Request) {
 		g.plans[result.Ticket] = guidedPlan{in, result, time.Now().Add(5 * time.Minute)}
 		g.mu.Unlock()
 	}
-	guidedJSON(w, result)
+	writeJSON(w, result)
 }
 
 // A ticket is one-shot. The command can outlive a browser refresh, but it never
@@ -153,7 +149,7 @@ func (g *guidedServer) run(w http.ResponseWriter, r *http.Request) {
 	}
 	g.jobs[job.Ticket] = job
 	go g.work(job, plan)
-	guidedJSON(w, job)
+	writeJSON(w, job)
 }
 
 func (g *guidedServer) work(job *guidedJob, plan guidedPlan) {
@@ -186,10 +182,10 @@ func (g *guidedServer) status(w http.ResponseWriter, r *http.Request) {
 		id = g.active
 	}
 	if job := g.jobs[id]; job != nil {
-		guidedJSON(w, job)
+		writeJSON(w, job)
 		return
 	}
-	guidedJSON(w, nil)
+	writeJSON(w, nil)
 }
 
 type guidedOutput struct {
@@ -260,7 +256,11 @@ func runRosa(ctx context.Context, args []string, region string, keys aws.Credent
 	if err != nil {
 		return errors.New("cannot create isolated ROSA configuration")
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("remove temporary ROSA configuration %s: %v", dir, err)
+		}
+	}()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"HOME=" + dir, "OCM_CONFIG=" + filepath.Join(dir, "ocm.json"), "NO_COLOR=1",

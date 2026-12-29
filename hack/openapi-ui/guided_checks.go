@@ -65,7 +65,7 @@ func (e *guidedEnvironment) get(ctx context.Context, path string, out any) (bool
 	if err != nil {
 		return false, errors.New("could not reach the selected Platform API. Check the profile and connection")
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer closeResponse(res)
 	if res.StatusCode == 404 {
 		return false, nil
 	}

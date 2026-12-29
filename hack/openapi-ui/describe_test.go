@@ -39,7 +39,7 @@ func TestDescribePod(t *testing.T) {
 		t.Fatal(req.URL)
 		return nil
 	})}
-	cmd, _ := parseCommand("oc describe po/web -n apps", "default")
+	cmd := testCommand(t, "oc describe po/web -n apps")
 	got, err := k.execute(cmd)
 	if err != nil || calls != 1 || strings.Contains(got.Text, "private") || strings.Contains(got.Text, "stale") {
 		t.Fatalf("describe: %+v %v", got, err)
@@ -49,7 +49,7 @@ func TestDescribePod(t *testing.T) {
 			t.Fatalf("missing %q in %s", part, got.Text)
 		}
 	}
-	list, _ := parseCommand("describe pods -A -l app=web --show-events=false", "default")
+	list := testCommand(t, "describe pods -A -l app=web --show-events=false")
 	if got, err := k.execute(list); err != nil || calls != 1 || strings.Count(got.Text, "Name: web") != 10 || got.Notice == "" || strings.Contains(got.Text, "Events:") {
 		t.Fatalf("list: %+v %v", got, err)
 	}
@@ -86,7 +86,7 @@ func TestDescribeNodeAndEvent(t *testing.T) {
 		"describe nodes worker":            "Normal  Ready (x2)",
 		"describe events.events.k8s.io/ev": "Regarding: Node/worker\nEvent: Ready (x2)  active",
 	} {
-		cmd, _ := parseCommand(line, "default")
+		cmd := testCommand(t, line)
 		if got, err := k.execute(cmd); err != nil || !strings.Contains(got.Text, want) || strings.Contains(got.Text, "omit") {
 			t.Fatalf("%s: %s %v", line, got.Text, err)
 		}

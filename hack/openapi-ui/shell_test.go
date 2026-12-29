@@ -6,11 +6,19 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 )
+
+func testCommand(t *testing.T, line string) command {
+	t.Helper()
+	cmd, err := parseCommand(line, "default")
+	if err != nil {
+		t.Fatalf("parse %q: %v", line, err)
+	}
+	return cmd
+}
 
 func TestCommand(t *testing.T) {
 	for _, line := range []string{"", "oc", "exec pod bash", "delete pods", "whoami --raw",
@@ -64,7 +72,7 @@ func TestServerVersion(t *testing.T) {
 		}
 		return reply(200, `{"gitVersion":"v1.35.0","platform":"linux/amd64"}`)
 	})}
-	cmd, _ := parseCommand("kubectl version", "default")
+	cmd := testCommand(t, "kubectl version")
 	if got, err := k.execute(cmd); err != nil || got.Text != "Server version: v1.35.0  linux/amd64" {
 		t.Fatal(got.Text, err)
 	}
@@ -97,11 +105,7 @@ func TestGuestQueries(t *testing.T) {
 	})}
 	run := func(line string) result {
 		t.Helper()
-		cmd, err := parseCommand(line, "default")
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := k.execute(cmd)
+		res, err := k.execute(testCommand(t, line))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +118,10 @@ func TestGuestQueries(t *testing.T) {
 	if last.URL.Path != "/api/v1/pods" || last.URL.Query().Get("labelSelector") != "app=router" || !got.All || !got.Wide || got.Table.Rows[0].Object.Metadata.Namespace != "apps" {
 		t.Fatalf("table: %s %+v", last.URL, got)
 	}
-	data, _ := json.Marshal(got)
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(data), "private-data") {
 		t.Fatal("table leaked row contents")
 	}
@@ -140,7 +147,7 @@ func TestGuestQueries(t *testing.T) {
 	}
 	before := last
 	for _, line := range []string{"get secrets", "get secret", "get widgets -o yaml", "get widgets foo", "get unknown", "describe secrets", "describe widgets.demo.test"} {
-		cmd, _ := parseCommand(line, "")
+		cmd := testCommand(t, line)
 		if _, err := k.execute(cmd); err == nil || last != before {
 			t.Errorf("%q reached cluster", line)
 		}
@@ -148,7 +155,7 @@ func TestGuestQueries(t *testing.T) {
 }
 
 func TestShellLogin(t *testing.T) {
-	target, _ := url.Parse("https://seaplane.example/prod")
+	target := testURL(t, "https://seaplane.example/prod")
 	s := clusterShell{platform: target}
 	count, reads := 0, 0
 	tokenStatus, guestStatus := 200, 200
@@ -196,7 +203,7 @@ func TestShellLogin(t *testing.T) {
 		t.Fatalf("tokens %d, reads %d", count, reads)
 	}
 	guestStatus = 403
-	query("u1", 502, "Kubernetes RBAC")
+	query("u1", 502, "Kubernetes RBAC: HTTP 403")
 	if count != 2 {
 		t.Fatal("retried a forbidden request")
 	}
@@ -229,7 +236,7 @@ func TestShellTerminal(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", "/tmp/team profile")
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "never-export-this")
-	target, _ := url.Parse("https://seaplane.example/prod")
+	target := testURL(t, "https://seaplane.example/prod")
 	s := clusterShell{platform: target, region: "us-east-1", profile: "dev's $(id)"}
 	s.signer = shellTransport(func(r *http.Request) *http.Response {
 		if r.Method != "GET" || r.URL.Path != "/prod/api/v0/clusters/dev" {
@@ -238,7 +245,7 @@ func TestShellTerminal(t *testing.T) {
 		return reply(200, `{"metadata":{"uid":"u1"},"status":{"baseDomain":"example.org","controlPlaneEndpoint":{"host":"api.assigned.example.org"}}}`)
 	})
 	input := shellRequest{Cluster: "dev", UID: "u1"}
-	cmd, _ := parseCommand("connect", "")
+	cmd := testCommand(t, "connect")
 	got, err := s.run(t.Context(), input, cmd)
 	if err != nil || len(s.sessions) != 0 || !strings.Contains(got.Notice, "make openapi-ui-rosa") || strings.Contains(got.Text, "never-export-this") {
 		t.Fatal(got, err)

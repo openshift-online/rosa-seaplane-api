@@ -73,8 +73,7 @@ func (d *awsDiscovery) suggestions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "AWS suggestions unavailable", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result)
+	writeJSON(w, result)
 }
 
 type networkOption struct {

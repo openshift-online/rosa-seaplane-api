@@ -13,6 +13,15 @@ import (
 	"github.com/openshift-online/rosa-seaplane-api/clientset/transport"
 )
 
+func testURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
 func TestSignedRequest(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/v0/clusters/dev", ""},
@@ -55,10 +64,7 @@ func testSignedRequest(t *testing.T, method, path, payload string) {
 	}))
 	defer upstream.Close()
 
-	target, err := url.Parse(upstream.URL + "/prod")
-	if err != nil {
-		t.Fatal(err)
-	}
+	target := testURL(t, upstream.URL+"/prod")
 	s := session{Target: target, Host: "127.0.0.1:8282", Region: "us-east-1", Token: "local"}
 	cfg := aws.Config{Credentials: credentials.NewStaticCredentialsProvider("test", "secret", "session")}
 	signer := transport.New(upstream.Client().Transport, cfg, s.Region, "", "")

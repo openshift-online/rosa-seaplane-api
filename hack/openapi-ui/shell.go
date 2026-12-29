@@ -68,8 +68,7 @@ func (s *clusterShell) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(output)
+	writeJSON(w, output)
 }
 
 // Use RoundTrip directly so neither AWS signatures nor bearer tokens follow redirects.
@@ -81,7 +80,7 @@ func send(transport http.RoundTripper, req *http.Request) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	defer res.Body.Close()
+	defer closeResponse(res)
 	const maxSize = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
 	if err != nil {
@@ -92,7 +91,9 @@ func send(transport http.RoundTripper, req *http.Request) ([]byte, int, error) {
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		var status struct{ Message string }
-		_ = json.Unmarshal(data, &status)
+		if err := json.Unmarshal(data, &status); err != nil || status.Message == "" {
+			return nil, res.StatusCode, fmt.Errorf("HTTP %d", res.StatusCode)
+		}
 		return nil, res.StatusCode, fmt.Errorf("HTTP %d %s", res.StatusCode, status.Message)
 	}
 	return data, res.StatusCode, nil
