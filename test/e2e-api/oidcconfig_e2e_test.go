@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -165,8 +166,7 @@ var _ = Describe("OIDC Config", Ordered, Label("oidcconfig"), func() {
 		Expect(createdConfigID).NotTo(BeEmpty(), "requires a config created by a previous test")
 		Expect(createdConfigName).NotTo(BeEmpty(), "requires a config created by a previous test")
 
-		response, err := apiClient.Delete("/api/v0/oidc_configs/"+createdConfigName, accountID)
-		Expect(err).NotTo(HaveOccurred())
+		response := deleteWithConflictRetry(context.Background(), apiClient, "/api/v0/oidc_configs/"+createdConfigName, accountID)
 		Expect(response.StatusCode).To(Equal(http.StatusAccepted), "code=%s", apiErrorCode(response.Body))
 
 		var deleted map[string]interface{}

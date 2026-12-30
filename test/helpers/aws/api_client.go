@@ -73,8 +73,8 @@ func NewAPIClient(baseURL string) *APIClient {
 	}
 }
 
-// Do performs an HTTP request. When baseURL is an API Gateway URL, the request is signed with SigV4 using default AWS credentials.
-func (c *APIClient) Do(method, path string, body interface{}, accountID string) (*APIResponse, error) {
+// DoContext performs an HTTP request with the given context. When baseURL is an API Gateway URL, the request is signed with SigV4 using default AWS credentials.
+func (c *APIClient) DoContext(ctx context.Context, method, path string, body interface{}, accountID string) (*APIResponse, error) {
 	var bodyBytes []byte
 	var bodyReader io.Reader
 	if body != nil {
@@ -86,7 +86,7 @@ func (c *APIClient) Do(method, path string, body interface{}, accountID string) 
 		bodyReader = bytes.NewReader(bodyBytes)
 	}
 
-	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -105,11 +105,11 @@ func (c *APIClient) Do(method, path string, body interface{}, accountID string) 
 		if c.AWSProfile != "" {
 			loadOpts = append(loadOpts, config.WithSharedConfigProfile(c.AWSProfile))
 		}
-		cfg, err := config.LoadDefaultConfig(context.Background(), loadOpts...)
+		cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 		if err != nil {
 			return nil, fmt.Errorf("loading AWS config for SigV4: %w", err)
 		}
-		creds, err := cfg.Credentials.Retrieve(context.Background())
+		creds, err := cfg.Credentials.Retrieve(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("retrieving AWS credentials for SigV4: %w", err)
 		}
@@ -119,7 +119,7 @@ func (c *APIClient) Do(method, path string, body interface{}, accountID string) 
 			payloadHash = hex.EncodeToString(sum[:])
 		}
 		signer := v4.NewSigner()
-		if err := signer.SignHTTP(context.Background(), creds, req, payloadHash, "execute-api", region, time.Now()); err != nil {
+		if err := signer.SignHTTP(ctx, creds, req, payloadHash, "execute-api", region, time.Now()); err != nil {
 			return nil, fmt.Errorf("signing request with SigV4: %w", err)
 		}
 	}
@@ -162,9 +162,19 @@ func (c *APIClient) Patch(path string, body interface{}, accountID string) (*API
 	return c.Do(http.MethodPatch, path, body, accountID)
 }
 
+// Do performs an HTTP request with a background context. When baseURL is an API Gateway URL, the request is signed with SigV4 using default AWS credentials.
+func (c *APIClient) Do(method, path string, body interface{}, accountID string) (*APIResponse, error) {
+	return c.DoContext(context.Background(), method, path, body, accountID)
+}
+
 // Delete performs a DELETE request
 func (c *APIClient) Delete(path, accountID string) (*APIResponse, error) {
-	return c.Do(http.MethodDelete, path, nil, accountID)
+	return c.DeleteContext(context.Background(), path, accountID)
+}
+
+// DeleteContext performs a DELETE request with the given context
+func (c *APIClient) DeleteContext(ctx context.Context, path, accountID string) (*APIResponse, error) {
+	return c.DoContext(ctx, http.MethodDelete, path, nil, accountID)
 }
 
 // JSON parses the response body as JSON
