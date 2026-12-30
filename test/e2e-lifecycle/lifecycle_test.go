@@ -36,7 +36,6 @@ limitations under the License.
 //
 //	AWS_REGION                - defaults to us-east-1
 //	CLUSTER_PREFIX            - isolation prefix (set by rosa-seaplane pre-suite)
-//	E2E_CUSTOMER_ACCOUNT_ID   - customer account ID (derived from STS if absent)
 //	HCP_CLUSTER_NAME          - fixed cluster name (generated if absent)
 //	SEAPLANE_E2E_CHANNEL      - defaults to candidate-5.1, requires PrivateUpgradeChannels.
 //	                            Managed ingress DNS and DNS01 require 5.1.0-ec.2 or newer.
@@ -200,7 +199,7 @@ var _ = Describe("Lifecycle: hosted cluster end-to-end", Ordered, func() {
 
 		identity, err := sts.NewFromConfig(awsCfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 		Expect(err).ToNot(HaveOccurred(), "getting customer caller identity")
-		accountID = firstNonEmpty(os.Getenv("E2E_CUSTOMER_ACCOUNT_ID"), *identity.Account)
+		accountID = *identity.Account
 		GinkgoWriter.Printf("Customer account resolved\n")
 
 		cs, err = seaplane.NewForConfig(&hfrest.Config{

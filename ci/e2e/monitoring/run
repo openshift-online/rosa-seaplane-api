@@ -4,12 +4,12 @@
 # Standard contract for the rosa-seaplane parallel e2e runner:
 #   - cwd may be anywhere; the repository root is resolved via git
 #   - inputs come from the environment (e2e.env / E2E_SUITE_ENV), e.g.:
-#       BASE_URL, RHOBS_API_URL
+#       BASE_URL, RHOBS_API_URL, RC_AWS_PROFILE
 #   - exit 0 = pass, non-zero = fail; junit/logs go to $ARTIFACT_DIR
 #     (TEST_OUTPUT_DIR honors ARTIFACT_DIR)
 #   - must be isolated: no reliance on other suites, no ordering assumptions
 #
-# Requires: BASE_URL, RHOBS_API_URL
+# Requires: BASE_URL, RHOBS_API_URL, RC_AWS_PROFILE
 set -euo pipefail
 
 # Resolve the repository root via git (robust to any cwd/layout).
@@ -20,5 +20,6 @@ cd "${REPO_ROOT}"
 # Fail fast on missing required inputs.
 : "${BASE_URL:?BASE_URL is required}"
 : "${RHOBS_API_URL:?RHOBS_API_URL is required}"
+: "${RC_AWS_PROFILE:?RC_AWS_PROFILE is required}"
 
 exec make test-e2e-platform-monitoring
