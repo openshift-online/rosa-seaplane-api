@@ -131,11 +131,11 @@ and `ratelimit_decisions_total{outcome}`. The decision counter starts at zero fo
 outcome, so a scrape shows whether an idle pod is reporting. It includes the three outcomes
 above and three bypass reasons.
 
-| `outcome` label    | Meaning |
-| ----------------- | ------- |
-| `disabled`        | The limiter was disabled in the API configuration |
+| `outcome` label    | Meaning                                           |
+| ------------------ | ------------------------------------------------- |
+| `disabled`         | The limiter was disabled in the API configuration |
 | `missing_identity` | No caller account was available to the middleware |
-| `exempt`          | The caller account was configured as exempt |
+| `exempt`           | The caller account was configured as exempt       |
 
 ### Denial logging
 

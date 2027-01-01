@@ -76,7 +76,7 @@ gating entirely to Hypershift does not solve the customer problem on its own:
 
 **Resolution (adopted)**:
 
-- Added [§2.5](feature-gating-design.md#25-should-hypershift-own-version-gating) to the
+- Added [§2.5](feature-gating-design.md#25-should-hypershift-own-the-version-gating-peer-review-discussion) to the
   design documenting this trade-off explicitly.
 - Positioned Hypershift markers as the _preferred long-term input_ to our registry: when
   Hypershift annotates passthrough fields with version constraints ("works with HCPs at

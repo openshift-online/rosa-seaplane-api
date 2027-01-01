@@ -5,7 +5,7 @@
 **Author**: Chris Doan
 **Date**: 2026-10-15
 **Origin**: [api-management.md](api-management.md) (the original marker-system design)
-**Supersedes**: [feature-gated-write-mode-design.md](feature-gated-write-mode-design.md)
+**Supersedes**: `feature-gated-write-mode-design.md` (not committed to this repository)
 (ROSAENG-61570 — design retained, implementation status corrected by this doc) and
 `feature-gate-version-awareness-design.md` (folded into this doc)
 **Target packages**: `api/v1alpha1/`, `hack/api-codegen/pkg/{markers,featuregate,validation,registry}/`, `platform-api/internal/codegen/featuregate/`, `platform-api/pkg/validation/`, `platform-api/pkg/handlers/`
@@ -632,7 +632,7 @@ exactly as fields adopt gated write-modes incrementally.
 
 - Peer-review comments and resolutions: [feature-gating-review-responses.md](feature-gating-review-responses.md)
 - Original marker-system design: [api-management.md](api-management.md)
-- Gate-aware write-mode design (status corrected): [feature-gated-write-mode-design.md](feature-gated-write-mode-design.md)
+- Gate-aware write-mode design (status corrected): `feature-gated-write-mode-design.md` (not committed to this repository)
 - openshift/api (verified in module cache `v0.0.0-20260715165912-72066cc9718b`):
   - `features/features.go`, `features/util.go` — version × profile × feature-set gate
     registry, fluent builder, `isEnabled`

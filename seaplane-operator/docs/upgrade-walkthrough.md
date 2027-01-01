@@ -19,9 +19,9 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
    name: stable-4.20
    spec: {}
    status:
-     default: {version: 4.20.13, image: ocp-release:4.20.13}
+     default: { version: 4.20.13, image: ocp-release:4.20.13 }
      releases:
-       - {version: 4.20.13, image: ocp-release:4.20.13}
+       - { version: 4.20.13, image: ocp-release:4.20.13 }
    ```
 
 3. **Create the cluster.** The create request sets `spec.channel: stable-4.20` and leaves the image unset. The API reads the default and sets `spec.hostedCluster.release.image` to the `4.20.13` pullspec. The simulator completes the install and the controller reports `status.version: 4.20.13`.
@@ -41,12 +41,12 @@ The `Walkthrough` report prints the inputs, the actual Postgres Channel row befo
 7. **Observe completion.** HyperShift reports the control plane `Completed` on `4.20.14`. The Cluster controller updates `status.version`. The scheduler records `UpgradeSuccessful` once the HostedCluster is available and healthy. The guest Cluster Version Operator can still be rolling out worker components.
 8. **Finish the soak.** After one minute on the test clock, the scheduler records `UpgradeSuccessfulSoak`. The cluster is `Ready` on `4.20.14`, available, and healthy.
 
-| Checkpoint | Desired image | Running version | Upgrade conditions present |
-| --- | --- | --- | --- |
-| Installed | `4.20.13` | `4.20.13` | None |
-| Upgrade in progress | `4.20.14` | `4.20.13` | `TargetedForUpgrade` |
-| Completed | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessful` |
-| Soaked | `4.20.14` | `4.20.14` | Above plus `UpgradeSuccessfulSoak` |
+| Checkpoint          | Desired image | Running version | Upgrade conditions present         |
+| ------------------- | ------------- | --------------- | ---------------------------------- |
+| Installed           | `4.20.13`     | `4.20.13`       | None                               |
+| Upgrade in progress | `4.20.14`     | `4.20.13`       | `TargetedForUpgrade`               |
+| Completed           | `4.20.14`     | `4.20.14`       | Above plus `UpgradeSuccessful`     |
+| Soaked              | `4.20.14`     | `4.20.14`       | Above plus `UpgradeSuccessfulSoak` |
 
 ## Upgrade slots per management cluster
 
@@ -129,14 +129,14 @@ go -C test test -race -count=1 -v . -ginkgo.focus 'single-cluster Y\+1 upgrade w
 
 The cluster installs at `4.20.13`. The test publishes `stable-4.21` with default `4.21.7`, then sends the channel change through the Platform API update handler.
 
-| Request or checkpoint | Expected result |
-| --- | --- |
-| Caller has `UpdateCluster` only | HTTP 403. The caller needs `UpdateClusterVersion`. |
-| Required acknowledgment is missing | HTTP 422. |
-| Cincinnati reports a platform risk for `4.21.7` | HTTP 422. The destination has no eligible default. |
-| Test worker status reports `4.18.11` | HTTP 422. Moving to `4.21` would put workers three minors behind. |
-| Both grants, acknowledgment, eligible default, and workers on `4.20` | HTTP 200. The Upgrade controller targets `4.21.7` and sends it through DynamoDB Local. |
-| HostedCluster completes and soaks | The cluster is `Ready` on `4.21.7` with `UpgradeSuccessfulSoak`, and the management cluster slot is released. |
+| Request or checkpoint                                                | Expected result                                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Caller has `UpdateCluster` only                                      | HTTP 403. The caller needs `UpdateClusterVersion`.                                                            |
+| Required acknowledgment is missing                                   | HTTP 422.                                                                                                     |
+| Cincinnati reports a platform risk for `4.21.7`                      | HTTP 422. The destination has no eligible default.                                                            |
+| Test worker status reports `4.18.11`                                 | HTTP 422. Moving to `4.21` would put workers three minors behind.                                             |
+| Both grants, acknowledgment, eligible default, and workers on `4.20` | HTTP 200. The Upgrade controller targets `4.21.7` and sends it through DynamoDB Local.                        |
+| HostedCluster completes and soaks                                    | The cluster is `Ready` on `4.21.7` with `UpgradeSuccessfulSoak`, and the management cluster slot is released. |
 
 ## Non-happy paths
 
@@ -146,12 +146,12 @@ Run the variants from `seaplane-operator`. They reuse the same fixture, Postgres
 go -C test test -race -count=1 -v . -ginkgo.focus 'Single-cluster non-happy paths'
 ```
 
-| Change one input | Expected result |
-| --- | --- |
+| Change one input                                                   | Expected result                                                                                                                                                                                                             |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CI evidence is missing or failed, or Cincinnati excludes the new Z | The normal candidate remains the default. An excluded hotfix floor pages SRE and keeps that candidate. When the offsets leave no candidate, the channel is blocked for new installs. Restoring eligibility resumes rollout. |
-| HostedCluster stalls, sends stale feedback, then fails | The target and slot survive a scheduler restart. The timeout gauge stays raised until valid completion, and the slot stays held through soak. |
-| HostedCluster loses health during soak | The soak gauge is raised and the slot stays held. Recovery starts a fresh full soak. |
-| A pin is unknown, then replaced by a valid pin | The unknown pin leaves the active target in place. The valid pin changes the target in the same slot. Unpinning resumes automatic rollout. |
+| HostedCluster stalls, sends stale feedback, then fails             | The target and slot survive a scheduler restart. The timeout gauge stays raised until valid completion, and the slot stays held through soak.                                                                               |
+| HostedCluster loses health during soak                             | The soak gauge is raised and the slot stays held. Recovery starts a fresh full soak.                                                                                                                                        |
+| A pin is unknown, then replaced by a valid pin                     | The unknown pin leaves the active target in place. The valid pin changes the target in the same slot. Unpinning resumes automatic rollout.                                                                                  |
 
 The pin case replays the persisted label change from an approved action. ZOA approval is outside this fixture.
 

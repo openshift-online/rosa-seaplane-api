@@ -16,7 +16,7 @@ zero-egress operator mirrors behind the `RosaHcpZeroEgressOperatorMirrors`
 toggle with `RosaHcpZeroEgressProtectedRegistries`. In v1 the cluster opts in
 with a cluster property set at create time: `--properties zero_egress:true`.
 
-User journey (per feature owner): potentially *create a cluster*.
+User journey (per feature owner): potentially _create a cluster_.
 
 ## What this delivery contains
 

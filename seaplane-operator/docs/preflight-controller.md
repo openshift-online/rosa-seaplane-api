@@ -78,10 +78,10 @@ aggregate `condition` of type `Preflight` and the initial-admission marker.
 Run/check timestamps and execution phase remain on the internal
 PreflightResource, not the Cluster.
 
-| Check | Successful result | Failure examples |
-| --- | --- | --- |
-| `InstallerRoleAssociation` | A current association matches the account, environment, derived role ARN, and approved configuration revision. | Missing, corrupt, stale, or unreadable association. |
-| `AssumeInstallerRole` | The operator completes both STS role assumptions. | Jump/customer-role access denied or a transient STS failure. |
+| Check                      | Successful result                                                                                              | Failure examples                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `InstallerRoleAssociation` | A current association matches the account, environment, derived role ARN, and approved configuration revision. | Missing, corrupt, stale, or unreadable association.          |
+| `AssumeInstallerRole`      | The operator completes both STS role assumptions.                                                              | Jump/customer-role access denied or a transient STS failure. |
 
 The internal `PreflightResource.status.phase` is `Succeeded` when all checks
 pass, `Failed` when a check reports an actionable false result, and `Retrying`
