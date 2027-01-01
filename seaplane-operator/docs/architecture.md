@@ -49,10 +49,10 @@ See individual controller docs for detailed creation/deletion flows:
 
 The operator is the **inverse** of kube-applier-aws:
 
-|                         | Specs tables | Status tables |
-| ----------------------- | ------------ | ------------- |
+|                       | Specs tables | Status tables |
+| --------------------- | ------------ | ------------- |
 | **seaplane-operator** | writes       | reads         |
-| **kube-applier-aws**    | reads        | writes        |
+| **kube-applier-aws**  | reads        | writes        |
 
 Per management cluster, there are 4 DynamoDB tables:
 
@@ -86,17 +86,22 @@ ManagementCluster CRs in PostgreSQL serve as the registry of available managemen
 The operator runs as a StatefulSet, deployed via a Helm chart through ArgoCD. It connects to PostgreSQL for CR storage and to DynamoDB for desire management. The StatefulSet provides stable pod ordinals used for [namespace-hash sharding](sharding.md).
 
 ```
-charts/seaplane-operator/
+seaplane-operator/charts/
 ├── Chart.yaml
 ├── values.yaml
-├── crds/                    # Auto-synced from config/crd/bases/ by make manifests
 └── templates/
     ├── statefulset.yaml
+    ├── compactor-deployment.yaml
     ├── headless-service.yaml
     ├── serviceaccount.yaml
-    ├── clusterrole.yaml
-    └── clusterrolebinding.yaml
+    ├── servicemonitor.yaml
+    ├── installer-role-configmap.yaml
+    └── upgrade-catalog.yaml
 ```
+
+The chart ships no CRDs and no Kubernetes RBAC: the operator stores CRs in PostgreSQL
+through `seaplane-db`, and the generated CRD schemas in `api/crds/` are embedded at
+build time for validation only.
 
 Required configuration:
 

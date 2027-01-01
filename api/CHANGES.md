@@ -35,7 +35,7 @@
 
 - ROSAENG-75447: feat(api): add operator role discovery endpoint
 - ROSAENG-65153 | feat: Day 2 image mirrors (IDMS) for ROSA HCP clusters
-- ROSAENG-76030: feat: add featuregate resource support Signed-off-by: marcolan018 <llan@redhat.com>
+- ROSAENG-76030: feat: add featuregate resource support
 - exposing the etcd backup KMS keys setting as a passthrough parameter
 - feat(seaplane-operator): place each HostedCluster on an HCP slot (ROSAENG-75066)
 

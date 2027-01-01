@@ -26,11 +26,11 @@ they begin accepting gated fields.
 
 The canonical registry is `featuregate/registry.go`. The feature-set hierarchy is:
 
-| Feature set | Enables |
-| --- | --- |
-| `Default` | GA gates |
-| `TechPreviewNoUpgrade` | GA and TechPreview gates |
-| `DevPreviewNoUpgrade` | GA, TechPreview, and DevPreview gates |
+| Feature set            | Enables                               |
+| ---------------------- | ------------------------------------- |
+| `Default`              | GA gates                              |
+| `TechPreviewNoUpgrade` | GA and TechPreview gates              |
+| `DevPreviewNoUpgrade`  | GA, TechPreview, and DevPreview gates |
 
 Unknown gates fail closed. An account override can enable or disable a known gate,
 but cannot make an unknown gate valid.
@@ -351,4 +351,3 @@ Seaplane API, ROSA CLI, and HyperShift/operator flow.
 E2E coverage can be added later to exercise real product use cases with the
 selected gated field. Gate-aware write-mode behavior is an independent extension
 and is not required for the initial product-field feature-gate flow.
-

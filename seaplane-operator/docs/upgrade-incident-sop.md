@@ -13,22 +13,22 @@ This procedure uses `4.20.14` as the affected release and `4.20.13` as an exampl
 
 Use these [operator metrics](../internal/controller/upgrade_metrics.go) in each region to cross-check the Channel records. Missing telemetry leaves containment unverified.
 
-| Prometheus query | Expected result |
-| --- | --- |
+| Prometheus query                                            | Expected result                 |
+| ----------------------------------------------------------- | ------------------------------- |
 | `seaplane_channel_excluded_version{version="4.20.14"} == 1` | Every affected channel appears. |
-| `seaplane_channel_default_version{version="4.20.14"} == 1` | No channel appears. |
-| `seaplane_channel_release_source_unreadable == 1` | No affected channel appears. |
+| `seaplane_channel_default_version{version="4.20.14"} == 1`  | No channel appears.             |
+| `seaplane_channel_release_source_unreadable == 1`           | No affected channel appears.    |
 
 ## 2. Identify exposed clusters
 
 Find clusters where the affected release appears in the pin, reservation, desired image, running version or recent control-plane history. Use approved fleet and control-plane observations. Check reservations even if `TargetedForUpgrade` is absent. Exclusion leaves existing reservations intact, and a lower default never automatically downgrades a cluster.
 
-| Evidence | Response |
-| --- | --- |
-| Only queued, with no reservation, install or image change | Verify the next selection uses a safe default. Investigate any pin still pointing at the bad image. |
-| Reserved, upgrading or soaking on `4.20.14` | Treat a return to `4.20.13` as a rollback **even if `status.version` still says `4.20.13`**. The control plane may already have changed components. |
-| Already running `4.20.14` | Assess impact and whether a fixed forward release is available. Moving back requires the same rollback approval. |
-| Initial install with no previous healthy release, or conflicting observations | Escalate for a recovery plan. Do not assume a safe rollback target exists. |
+| Evidence                                                                      | Response                                                                                                                                            |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Only queued, with no reservation, install or image change                     | Verify the next selection uses a safe default. Investigate any pin still pointing at the bad image.                                                 |
+| Reserved, upgrading or soaking on `4.20.14`                                   | Treat a return to `4.20.13` as a rollback **even if `status.version` still says `4.20.13`**. The control plane may already have changed components. |
+| Already running `4.20.14`                                                     | Assess impact and whether a fixed forward release is available. Moving back requires the same rollback approval.                                    |
+| Initial install with no previous healthy release, or conflicting observations | Escalate for a recovery plan. Do not assume a safe rollback target exists.                                                                          |
 
 ## 3. Obtain approval before changing a target
 

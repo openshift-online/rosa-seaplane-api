@@ -90,11 +90,11 @@ prior account enrollment, Cedar permissions, Red Hat login, or organization
 mapping. Role discovery requires the enrolled account's `DescribeRoleDiscovery`
 Cedar permission.
 
-| Method | Route | Behavior |
-| --- | --- | --- |
-| GET | `/api/v0/seaplane_discovery/role_policy_mapping` | List the role mapping. Select the `InstallerRole` entry in `spec.roles`; no database or customer AWS calls. |
-| POST | `/api/v0/cloud_discovery/aws-probe-role-association` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
-| GET | `/api/v0/cloud_discovery/vpcs` | Resolve the registered assignment and list customer VPCs in the API region through both role hops. |
+| Method | Route                                                | Behavior                                                                                                                                                                                                                                                          |
+| ------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v0/seaplane_discovery/role_policy_mapping`     | List the role mapping. Select the `InstallerRole` entry in `spec.roles`; no database or customer AWS calls.                                                                                                                                                       |
+| POST   | `/api/v0/cloud_discovery/aws-probe-role-association` | Create an `AWSAccountAssociation` after client-side AWS setup succeeds, supplying `metadata.name: installer` and `spec.prefix`, `spec.path`, and `spec.configurationRevision`; 201 created, 200 same selection, 409 conflicting selection or stale configuration. |
+| GET    | `/api/v0/cloud_discovery/vpcs`                       | Resolve the registered assignment and list customer VPCs in the API region through both role hops.                                                                                                                                                                |
 
 ROSA first lists the role mapping and selects the entry with
 `spec.roles[].kind: InstallerRole`. The entry's `name` is the fixed installer-role
@@ -222,20 +222,20 @@ kubectl delete namespace platform-api
 
 ### Application Configuration
 
-| Parameter                          | Description                          | Default                            |
-| ---------------------------------- | ------------------------------------ | ---------------------------------- |
-| `namespace`            | Namespace to deploy into             | `platform-api`                     |
-| `app.name`             | Application name                     | `platform-api`                     |
-| `app.image.registry`   | Explicit registry override; empty uses shared ECR | `""`              |
-| `app.image.repository` | Repository path without registry    | `rosa-seaplane-api`                |
-| `app.image.tag`        | Container image tag or digest ref   | Set by release                     |
-| `app.args.logLevel`    | Log level (debug, info, warn, error) | `info`                             |
-| `deployment.replicas`  | Number of replicas                   | `1`                                |
+| Parameter              | Description                                       | Default             |
+| ---------------------- | ------------------------------------------------- | ------------------- |
+| `namespace`            | Namespace to deploy into                          | `platform-api`      |
+| `app.name`             | Application name                                  | `platform-api`      |
+| `app.image.registry`   | Explicit registry override; empty uses shared ECR | `""`                |
+| `app.image.repository` | Repository path without registry                  | `rosa-seaplane-api` |
+| `app.image.tag`        | Container image tag or digest ref                 | Set by release      |
+| `app.args.logLevel`    | Log level (debug, info, warn, error)              | `info`              |
+| `deployment.replicas`  | Number of replicas                                | `1`                 |
 
 ### Target Group Configuration
 
-| Parameter                            | Description                  | Default         |
-| ------------------------------------ | ---------------------------- | --------------- |
+| Parameter                | Description                  | Default         |
+| ------------------------ | ---------------------------- | --------------- |
 | `targetGroup.arn`        | AWS Target Group ARN         | `"PLACEHOLDER"` |
 | `targetGroup.targetType` | Target type (ip or instance) | `ip`            |
 

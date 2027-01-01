@@ -28,8 +28,9 @@ live in `api/crds/` (embedded via `api/crds/embed.go`).
   `ClusterRoleBinding` templates — `make verify` fails if they reappear. See
   the "No Kubernetes RBAC" note in the repo-root `CLAUDE.md`.
 
-## Why only `bases/` lives here
+## Why this directory holds only this README
 
 The kubebuilder kustomize scaffold (`config/{default,manager,rbac,…}`) was
 removed because nothing consumes it — Helm is the deploy path and the operator
-needs no k8s RBAC. Only `bases/` remains because the tests above depend on it.
+needs no k8s RBAC. The generated CRDs moved to `api/crds/` so both
+`seaplane-api` and `seaplane-operator` can embed them.

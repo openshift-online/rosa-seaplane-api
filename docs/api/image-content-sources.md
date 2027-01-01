@@ -9,10 +9,10 @@ to the guest cluster's `spec.imageContentSources`.
 
 ### Configuration
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `SERVICE_IMAGE_CONTENT_SOURCES` | empty | JSON array of `{source, mirrors}` entries merged into every HostedCluster. |
-| `ECR_MIRROR_*` | disabled | Platform ECR mirror entries; see [operator configuration](../operator/configuration.md). |
+| Variable                        | Default       | Description                                                                                                                                                    |
+| ------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_IMAGE_CONTENT_SOURCES` | empty         | JSON array of `{source, mirrors}` entries merged into every HostedCluster.                                                                                     |
+| `ECR_MIRROR_*`                  | disabled      | Platform ECR mirror entries; see [operator configuration](../operator/configuration.md).                                                                       |
 | `PROTECTED_REPOSITORY_PREFIXES` | built-in list | Comma-separated registry namespaces that customer mirrors must not reference; read by both the API server and the operator. Empty keeps the built-in defaults. |
 
 Example:
@@ -21,9 +21,7 @@ Example:
 [
   {
     "source": "quay.io/openshift-release-dev/ocp-release",
-    "mirrors": [
-      "123456789012.dkr.ecr.us-east-1.amazonaws.com/ocp-release"
-    ]
+    "mirrors": ["123456789012.dkr.ecr.us-east-1.amazonaws.com/ocp-release"]
   }
 ]
 ```
@@ -53,13 +51,13 @@ ROSA HCP clusters can redirect image pulls by digest using ImageDigestMirrorSet
 
 ### Endpoints
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `POST` | `/api/v0/clusters/{cluster_id}/image_mirrors` | Create a mirror entry (cluster must be `Ready`). |
-| `GET` | `/api/v0/clusters/{cluster_id}/image_mirrors` | List mirror entries (sorted by `id`). |
-| `GET` | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Get one entry. |
-| `PATCH` | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Replace the entry's `mirrors` list. |
-| `DELETE` | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Delete the entry. |
+| Method   | Path                                                      | Description                                      |
+| -------- | --------------------------------------------------------- | ------------------------------------------------ |
+| `POST`   | `/api/v0/clusters/{cluster_id}/image_mirrors`             | Create a mirror entry (cluster must be `Ready`). |
+| `GET`    | `/api/v0/clusters/{cluster_id}/image_mirrors`             | List mirror entries (sorted by `id`).            |
+| `GET`    | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Get one entry.                                   |
+| `PATCH`  | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Replace the entry's `mirrors` list.              |
+| `DELETE` | `/api/v0/clusters/{cluster_id}/image_mirrors/{mirror_id}` | Delete the entry.                                |
 
 ### Payload
 

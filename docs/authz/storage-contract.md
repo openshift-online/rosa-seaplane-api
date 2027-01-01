@@ -55,16 +55,17 @@ remain listable and deletable for repair.
 ## Pre-production seed
 
 Management requires stored grants, so pre-production CI writes each account's
-first grants directly (rosa-seaplane `ci/e2e-tests.sh`). `TestCISeed` pins this
+first grants directly (rosa-seaplane `scripts/dev/seed-authz-grants.sh`, run from its
+`ci/e2e-hooks/before-suites.sh`). `TestCISeed` pins this
 format. Each grant is one policy and one global attachment for an IAM role,
 sharing a fixed ID. The policy and the attachment's two rows are separate
 conditional writes, so a rerun skips existing records and recreates deleted
 ones. Every attribute is a string; each `Put` uses `attribute_not_exists(pk)`:
 
-| Table    | `pk`                                    | `sk`              | `revision` | `record`                                                                                      |
-| -------- | --------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------------------------- |
-| policies | `ACCOUNT#<acct>`                        | `POLICY#<id>`     | `R1`       | `{"ID":"<id>","OwnerAccountID":"<acct>","Content":"<cedar>","Revision":"R1","Kind":"custom"}` |
-| global   | `ACCOUNT#<acct>`                        | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
+| Table    | `pk`                                         | `sk`              | `revision` | `record`                                                                                      |
+| -------- | -------------------------------------------- | ----------------- | ---------- | --------------------------------------------------------------------------------------------- |
+| policies | `ACCOUNT#<acct>`                             | `POLICY#<id>`     | `R1`       | `{"ID":"<id>","OwnerAccountID":"<acct>","Content":"<cedar>","Revision":"R1","Kind":"custom"}` |
+| global   | `ACCOUNT#<acct>`                             | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
 | global   | `ACCOUNT#<acct>#ROLE#aws/<acct>/<role-name>` | `ATTACHMENT#<id>` | `R2`       | `A`                                                                                           |
 
 `R1` and `R2` are random UUIDs. `A` is
